@@ -1,0 +1,920 @@
+/// Core lexer contract, embedding protocol, and zero-closure [TokenScanner].
+library;
+
+import 'dart:typed_data';
+
+import 'char_table.dart';
+import 'registry.dart';
+import 'state_table.dart';
+import 'token.dart';
+import 'word_table.dart';
+
+/// Stateless line-by-line lexer for one language.
+///
+/// Implementations hold no mutable fields: a single `const` instance lexes any
+/// number of sources concurrently across isolates.
+abstract class Lexer {
+  /// Creates a stateless lexer.
+  const Lexer();
+
+  /// Lexes the line currently bound to [s] starting in [state] and returns the
+  /// [StateId] in which the line ends.
+  StateId lexLine(TokenScanner s, StateId state);
+
+  /// Advances state across the line in [s] without emitting tokens, returning
+  /// the same ending [StateId] as [lexLine].
+  ///
+  /// Languages override this with a fast state-only scan so checkpoint catch-up
+  /// avoids word classification, number parsing, and token buffer writes.
+  StateId skipLine(TokenScanner s, StateId state) => lexLine(s, state);
+}
+
+/// Specifies how a guest language embedded inside a host language terminates.
+sealed class EmbedExit {
+  const EmbedExit();
+}
+
+/// A host delimiter that ends an embedded guest regardless of guest syntax
+/// (for example `</script>`, Markdown closing fences, or heredoc labels).
+abstract base class RawEmbedExit extends EmbedExit {
+  /// Creates a raw delimiter exit.
+  const RawEmbedExit();
+
+  /// Finds the offset in `[from, limit)` where the host delimiter starts, or
+  /// returns [limit] when the guest continues past this line.
+  int findExit(
+    TokenScanner s,
+    int from,
+    int limit,
+    LexStateNode hostFrame,
+  );
+}
+
+/// A bracket-balanced exit where an unmatched [closeChar] in guest code returns
+/// control to the host (for example `${...}`, `$(...)`, or JSX `{...}`).
+final class BalancedEmbedExit extends EmbedExit {
+  /// Creates a balanced exit counting [openChar] against [closeChar].
+  const BalancedEmbedExit({required this.openChar, required this.closeChar});
+
+  /// Code unit of the opening bracket.
+  final int openChar;
+
+  /// Code unit of the unmatched closing bracket that exits the guest.
+  final int closeChar;
+}
+
+/// Flag set in [TokenScanner.wordFlags] when every unit in the last scanned
+/// word was lowercase ASCII (`a`–`z`).
+const wordAllLower = 1;
+
+/// Flag set in [TokenScanner.wordFlags] when the first unit after any leading
+/// `_` or `$` in the last scanned word was uppercase ASCII (`A`–`Z`).
+const wordStartsUpper = 2;
+
+/// Flag set in [TokenScanner.wordFlags] when any unit in the last scanned word
+/// was lowercase ASCII (`a`–`z`).
+const wordHasLower = 4;
+
+/// Zero-closure, dual-backing scanner over one line of source text.
+///
+/// A scanner can read either a slice of a [String] (`resetRange`) or a slice
+/// of a pure-ASCII [Uint8List] (`resetAsciiBytes`) without materializing a
+/// line [String]. All hot scan helpers are monomorphic and avoid closures and
+/// regular expressions.
+final class TokenScanner {
+  /// Creates a scanner bound initially to [line].
+  TokenScanner(
+    String line, [
+    StateTable? states,
+    LanguageRegistry? registry,
+  ]) : states = states ?? StateTable(),
+       registry = registry ?? LanguageRegistry.standard {
+    _setString(line, 0, line.length);
+  }
+
+  /// Language registry consulted for embedded guests (e.g. Markdown fences).
+  final LanguageRegistry registry;
+
+  /// Shared interning table for states produced while lexing one source.
+  final StateTable states;
+
+  /// Per-line scratch slot shared by a host lexer and its embedded guests on
+  /// the same line; cleared automatically on every reset.
+  Object? scratch;
+
+  /// When `true`, [emit], [emitLength], [emitRest], and [put] only advance
+  /// [pos] without writing to the packed token buffer.
+  var skipTokens = false;
+
+  /// Exact 30-bit hash computed by the most recent [scanWord] call.
+  var wordHash = 0;
+
+  /// ASCII-folded 30-bit hash computed by the most recent [scanWord] call.
+  var wordFoldedHash = 0;
+
+  /// Bit flags ([wordAllLower], [wordStartsUpper], [wordHasLower]) computed by
+  /// the most recent [scanWord] call.
+  var wordFlags = 0;
+
+  /// Number of times [line] had to materialize a [String] from a range or
+  /// ASCII byte slice.
+  var linesSliced = 0;
+
+  var _text = '';
+  Uint8List _bytes = _emptyBytes;
+  var _hasBytes = false;
+  var _start = 0;
+  var _len = 0;
+  String? _made;
+
+  static final _emptyBytes = Uint8List(0);
+
+  /// Materializes and caches the current line as a [String] when first asked.
+  String get line {
+    final made = _made;
+    if (made != null) {
+      return made;
+    }
+    linesSliced++;
+    return _made = _hasBytes
+        ? String.fromCharCodes(_bytes, _start, _start + _len)
+        : _text.substring(_start, _start + _len);
+  }
+
+  /// Binds this scanner to the whole [line].
+  void reset(String line, {bool first = false}) {
+    _setString(line, 0, line.length);
+    _begin(first);
+  }
+
+  /// Binds this scanner to `[start, end)` of [text] without slicing a string.
+  void resetRange(String text, int start, int end, {bool first = false}) {
+    RangeError.checkValidRange(start, end, text.length);
+    _setString(text, start, end);
+    _begin(first);
+  }
+
+  /// Binds this scanner to pure-ASCII `[start, end)` of [bytes] without
+  /// decoding or allocating a [String].
+  void resetAsciiBytes(
+    Uint8List bytes,
+    int start,
+    int end, {
+    bool first = false,
+  }) {
+    RangeError.checkValidRange(start, end, bytes.length);
+    _text = '';
+    _bytes = bytes;
+    _hasBytes = true;
+    _start = start;
+    var len = end - start;
+    if (len > maxTokenizedLineLength) {
+      len = maxTokenizedLineLength;
+    }
+    _len = len;
+    _made = null;
+    _begin(first);
+  }
+
+  void _setString(String text, int start, int end) {
+    _text = text;
+    _bytes = _emptyBytes;
+    _hasBytes = false;
+    _start = start;
+    var len = end - start;
+    if (len > maxTokenizedLineLength) {
+      final high = text.codeUnitAt(start + maxTokenizedLineLength - 1);
+      len = high >= 0xD800 && high < 0xDC00
+          ? maxTokenizedLineLength - 1
+          : maxTokenizedLineLength;
+    }
+    _len = len;
+    _made = start == 0 && len == text.length ? text : null;
+  }
+
+  void _begin(bool first) {
+    _first = first;
+    _pos = 0;
+    _count = 0;
+    scratch = null;
+    _exit = null;
+    _exited = false;
+    _balance = 0;
+  }
+
+  /// Whether this is the first line of its source (for `#!` or front matter).
+  bool get isFirstLine => _first;
+  var _first = false;
+
+  /// Current UTF-16 offset within the line.
+  int get pos => _pos;
+  var _pos = 0;
+
+  /// Advances [pos] by [n] units without emitting a token.
+  @pragma('vm:prefer-inline')
+  void advance([int n = 1]) {
+    _pos += n;
+  }
+
+  /// Length of the visible line in UTF-16 code units (at most
+  /// [maxTokenizedLineLength]).
+  @pragma('vm:prefer-inline')
+  int get length => _len;
+
+  /// Whether lexing has reached or passed [length].
+  @pragma('vm:prefer-inline')
+  bool get atEnd => _pos >= _len;
+
+  /// Raw code unit read at line-relative [index] (no bounds check).
+  @pragma('vm:prefer-inline')
+  int _rawAt(int index) =>
+      _hasBytes ? _bytes[_start + index] : _text.codeUnitAt(_start + index);
+
+  /// Code unit at [index], or `-1` outside `[0, length)`.
+  @pragma('vm:prefer-inline')
+  int unitAt(int index) => index >= 0 && index < _len ? _rawAt(index) : -1;
+
+  /// Code unit at [pos], or `-1` at end of line.
+  @pragma('vm:prefer-inline')
+  int get current => _pos < _len ? _rawAt(_pos) : -1;
+
+  /// Code unit at `pos + offset`, or `-1` outside `[0, length)`.
+  @pragma('vm:prefer-inline')
+  int peek(int offset) {
+    final i = _pos + offset;
+    return i >= 0 && i < _len ? _rawAt(i) : -1;
+  }
+
+  /// End offset of the character starting at [index] (2 units for a valid
+  /// surrogate pair, otherwise 1).
+  @pragma('vm:prefer-inline')
+  int characterEnd(int index) {
+    if (index >= _len) {
+      return index;
+    }
+    if (_hasBytes) {
+      return index + 1;
+    }
+    final unit = _text.codeUnitAt(_start + index);
+    return unit >= 0xD800 && unit < 0xDC00 && index + 1 < _len
+        ? index + 2
+        : index + 1;
+  }
+
+  // ---- Zero-closure scanning primitives ----
+
+  /// Returns the first offset from [from] (default [pos]) that is not space or
+  /// tab.
+  @pragma('vm:prefer-inline')
+  int skipBlanks([int? from]) {
+    var i = from ?? _pos;
+    final len = _len;
+    if (_hasBytes) {
+      final b = _bytes;
+      final s = _start;
+      while (i < len) {
+        final c = b[s + i];
+        if (c != 0x20 && c != 0x09) {
+          break;
+        }
+        i++;
+      }
+      return i;
+    }
+    final t = _text;
+    final s = _start;
+    while (i < len) {
+      final c = t.codeUnitAt(s + i);
+      if (c != 0x20 && c != 0x09) {
+        break;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  /// Returns the first offset from [from] (default [pos]) whose character-class
+  /// flags do not intersect [mask].
+  @pragma('vm:prefer-inline')
+  int scanFlags(int mask, [int? from]) {
+    var i = from ?? _pos;
+    final len = _len;
+    final flags = asciiFlags;
+    if (_hasBytes) {
+      final b = _bytes;
+      final s = _start;
+      while (i < len) {
+        final c = b[s + i];
+        if (c < 128
+            ? (flags[c] & mask) == 0
+            : (nonAsciiIdentFlags & mask) == 0) {
+          break;
+        }
+        i++;
+      }
+      return i;
+    }
+    final t = _text;
+    final s = _start;
+    while (i < len) {
+      final c = t.codeUnitAt(s + i);
+      if (c < 128 ? (flags[c] & mask) == 0 : (nonAsciiIdentFlags & mask) == 0) {
+        break;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  /// Advances from [from] (default [pos]) over identifier continuation units.
+  @pragma('vm:prefer-inline')
+  int scanIdentifier([int? from]) => scanFlags(charIdentPart, from);
+
+  /// Advances from [from] (default [pos]) over identifier units including `$`.
+  @pragma('vm:prefer-inline')
+  int scanDollarIdentifier([int? from]) => scanFlags(charDollarIdentPart, from);
+
+  /// Scans an identifier starting at [pos] in a single pass, populating
+  /// [wordHash], [wordFoldedHash], and [wordFlags], and returning its end
+  /// offset.
+  int scanWord({bool allowDollar = false}) {
+    var i = _pos;
+    final len = _len;
+    final partMask = allowDollar ? charDollarIdentPart : charIdentPart;
+    final flagsTable = asciiFlags;
+    var h = 0;
+    var fh = 0;
+    var wf = wordAllLower;
+    var sawFirstNonPrefix = false;
+    final start = _start;
+    if (_hasBytes) {
+      final b = _bytes;
+      while (i < len) {
+        final c = b[start + i];
+        if (c < 128 && (flagsTable[c] & partMask) == 0) {
+          break;
+        }
+        h = (h * 31 + c) & 0x3FFFFFFF;
+        final fc = c >= 0x41 && c <= 0x5A ? c | 0x20 : c;
+        fh = (fh * 31 + fc) & 0x3FFFFFFF;
+        if (c >= 0x61 && c <= 0x7A) {
+          wf |= wordHasLower;
+        } else {
+          wf &= ~wordAllLower;
+        }
+        if (!sawFirstNonPrefix && c != 0x5F && c != 0x24) {
+          sawFirstNonPrefix = true;
+          if (c >= 0x41 && c <= 0x5A) {
+            wf |= wordStartsUpper;
+          }
+        }
+        i++;
+      }
+    } else {
+      final t = _text;
+      while (i < len) {
+        final c = t.codeUnitAt(start + i);
+        if (c < 128 && (flagsTable[c] & partMask) == 0) {
+          break;
+        }
+        h = (h * 31 + c) & 0x3FFFFFFF;
+        final fc = c >= 0x41 && c <= 0x5A ? c | 0x20 : c;
+        fh = (fh * 31 + fc) & 0x3FFFFFFF;
+        if (c >= 0x61 && c <= 0x7A) {
+          wf |= wordHasLower;
+        } else {
+          wf &= ~wordAllLower;
+        }
+        if (!sawFirstNonPrefix && c != 0x5F && c != 0x24) {
+          sawFirstNonPrefix = true;
+          if (c >= 0x41 && c <= 0x5A) {
+            wf |= wordStartsUpper;
+          }
+        }
+        i++;
+      }
+    }
+    wordHash = h;
+    wordFoldedHash = fh;
+    wordFlags = wf;
+    return i;
+  }
+
+  /// Looks up `[start, end)` in [table] reusing the hash from [scanWord].
+  @pragma('vm:prefer-inline')
+  int lookupLastWord(WordTable table, int start, int end) {
+    final hash = table.caseless ? wordFoldedHash : wordHash;
+    return _hasBytes
+        ? table.lookupAscii(
+            _bytes,
+            _start + start,
+            _start + end,
+            precomputedHash: hash,
+          )
+        : table.lookupString(
+            _text,
+            _start + start,
+            _start + end,
+            precomputedHash: hash,
+          );
+  }
+
+  /// Looks up `[from, to)` of the line in [table].
+  @pragma('vm:prefer-inline')
+  int lookupRange(WordTable table, int from, int to) => _hasBytes
+      ? table.lookupAscii(_bytes, _start + from, _start + to)
+      : table.lookupString(_text, _start + from, _start + to);
+
+  /// Whether `[from, to)` of the line is in [words].
+  @pragma('vm:prefer-inline')
+  bool hasWord(WordSet words, int from, int to) =>
+      lookupRange(words.table, from, to) != 0;
+
+  /// Advances from [from] (default [pos]) while the code unit equals [unit].
+  @pragma('vm:prefer-inline')
+  int scanRunOf(int unit, [int? from]) {
+    var i = from ?? _pos;
+    final len = _len;
+    final s = _start;
+    if (_hasBytes) {
+      final b = _bytes;
+      while (i < len && b[s + i] == unit) {
+        i++;
+      }
+      return i;
+    }
+    final t = _text;
+    while (i < len && t.codeUnitAt(s + i) == unit) {
+      i++;
+    }
+    return i;
+  }
+
+  /// Finds the next occurrence of single code unit [unit] from [from] (default
+  /// [pos]), or `-1` if absent.
+  @pragma('vm:prefer-inline')
+  int indexOfChar(int unit, [int? from]) {
+    var i = from ?? _pos;
+    final len = _len;
+    final s = _start;
+    if (_hasBytes) {
+      final b = _bytes;
+      while (i < len) {
+        if (b[s + i] == unit) {
+          return i;
+        }
+        i++;
+      }
+      return -1;
+    }
+    final t = _text;
+    while (i < len) {
+      if (t.codeUnitAt(s + i) == unit) {
+        return i;
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  /// Scans from [from] (default [pos]) until reaching [a] or [b], or [length].
+  @pragma('vm:prefer-inline')
+  int scanUntil2(int a, int b, [int? from]) {
+    var i = from ?? _pos;
+    final len = _len;
+    final s = _start;
+    if (_hasBytes) {
+      final bytes = _bytes;
+      while (i < len) {
+        final c = bytes[s + i];
+        if (c == a || c == b) {
+          break;
+        }
+        i++;
+      }
+      return i;
+    }
+    final t = _text;
+    while (i < len) {
+      final c = t.codeUnitAt(s + i);
+      if (c == a || c == b) {
+        break;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  /// Scans from [from] (default [pos]) until reaching [a], [b], or [c], or
+  /// [length].
+  @pragma('vm:prefer-inline')
+  int scanUntil3(int a, int b, int c, [int? from]) {
+    var i = from ?? _pos;
+    final len = _len;
+    final s = _start;
+    if (_hasBytes) {
+      final bytes = _bytes;
+      while (i < len) {
+        final u = bytes[s + i];
+        if (u == a || u == b || u == c) {
+          break;
+        }
+        i++;
+      }
+      return i;
+    }
+    final t = _text;
+    while (i < len) {
+      final u = t.codeUnitAt(s + i);
+      if (u == a || u == b || u == c) {
+        break;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  /// Scans from [from] (default [pos]) until reaching [a], [b], [c], or [d],
+  /// or [length].
+  @pragma('vm:prefer-inline')
+  int scanUntil4(int a, int b, int c, int d, [int? from]) {
+    var i = from ?? _pos;
+    final len = _len;
+    final s = _start;
+    if (_hasBytes) {
+      final bytes = _bytes;
+      while (i < len) {
+        final u = bytes[s + i];
+        if (u == a || u == b || u == c || u == d) {
+          break;
+        }
+        i++;
+      }
+      return i;
+    }
+    final t = _text;
+    while (i < len) {
+      final u = t.codeUnitAt(s + i);
+      if (u == a || u == b || u == c || u == d) {
+        break;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  /// Finds the closing long-bracket delimiter `]` + (`=` * [level]) + `]`
+  /// starting at or after [from], returning the offset of its first `]` or
+  /// `-1` without allocating a string.
+  int indexOfClosingBracket(int from, int level) {
+    final needed = level + 2;
+    final limit = _len - needed;
+    var i = from;
+    while (i <= limit) {
+      final close = indexOfChar(0x5D, i);
+      if (close < 0 || close > limit) {
+        return -1;
+      }
+      if (hasClosingBracketRun(close, level)) {
+        return close;
+      }
+      i = close + 1;
+    }
+    return -1;
+  }
+
+  /// Whether `]` followed by exactly [level] `=` characters and `]` occurs at
+  /// [at], with zero allocations.
+  bool hasClosingBracketRun(int at, int level) {
+    if (at < 0 || at + level + 2 > _len || _rawAt(at) != 0x5D) {
+      return false;
+    }
+    for (var k = 1; k <= level; k++) {
+      if (_rawAt(at + k) != 0x3D) {
+        return false;
+      }
+    }
+    return _rawAt(at + level + 1) == 0x5D;
+  }
+
+  /// Whether [text] matches the line at [index].
+  bool startsWithAt(String text, int index) {
+    final n = text.length;
+    if (index < 0 || index + n > _len) {
+      return false;
+    }
+    if (!_hasBytes) {
+      return _text.startsWith(text, _start + index);
+    }
+    final b = _bytes;
+    final base = _start + index;
+    for (var i = 0; i < n; i++) {
+      if (b[base + i] != text.codeUnitAt(i)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Whether [text] matches at `pos + offset`.
+  @pragma('vm:prefer-inline')
+  bool startsWith(String text, [int offset = 0]) =>
+      startsWithAt(text, _pos + offset);
+
+  /// Whether `[from, to)` of the line equals [word].
+  @pragma('vm:prefer-inline')
+  bool isWord(int from, int to, String word) =>
+      to - from == word.length && startsWithAt(word, from);
+
+  /// Whether lowercase ASCII [lower] matches the line at [at] in any ASCII
+  /// case.
+  bool hasLowerAt(String lower, int at) {
+    final n = lower.length;
+    if (at < 0 || at + n > _len) {
+      return false;
+    }
+    final base = _start + at;
+    if (_hasBytes) {
+      final b = _bytes;
+      for (var i = 0; i < n; i++) {
+        if (foldAscii(b[base + i]) != lower.codeUnitAt(i)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    final t = _text;
+    for (var i = 0; i < n; i++) {
+      if (foldAscii(t.codeUnitAt(base + i)) != lower.codeUnitAt(i)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Whether `[from, to)` starts with an uppercase ASCII letter after any
+  /// leading `_` or `$`.
+  @pragma('vm:prefer-inline')
+  bool startsWithCapitalAt(int from, int to) => _hasBytes
+      ? startsWithCapitalAscii(_bytes, _start + from, _start + to)
+      : startsWithCapital(_text, _start + from, _start + to);
+
+  /// Finds the next occurrence of [text] at or after [from], or `-1`.
+  int indexFrom(String text, int from) {
+    final n = text.length;
+    if (n == 0) {
+      return from <= _len ? from : -1;
+    }
+    if (n == 1) {
+      return indexOfChar(text.codeUnitAt(0), from);
+    }
+    if (!_hasBytes) {
+      final at = _text.indexOf(text, _start + from);
+      return at < 0 || at - _start + n > _len ? -1 : at - _start;
+    }
+    final first = text.codeUnitAt(0);
+    final limit = _len - n;
+    var i = from;
+    while (i <= limit) {
+      final at = indexOfChar(first, i);
+      if (at < 0 || at > limit) {
+        return -1;
+      }
+      var match = true;
+      for (var k = 1; k < n; k++) {
+        if (_bytes[_start + at + k] != text.codeUnitAt(k)) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        return at;
+      }
+      i = at + 1;
+    }
+    return -1;
+  }
+
+  /// Finds the next occurrence of [text] from [pos], or `-1`.
+  @pragma('vm:prefer-inline')
+  int indexOf(String text) => indexFrom(text, _pos);
+
+  /// Returns `[from, to)` of the line as a [String].
+  String substring(int from, int to) {
+    RangeError.checkValidRange(from, to, _len);
+    return _hasBytes
+        ? String.fromCharCodes(_bytes, _start + from, _start + to)
+        : _text.substring(_start + from, _start + to);
+  }
+
+  /// Returns the end offset of a C-like numeric literal at [pos], or [pos] if
+  /// no number begins there.
+  int numberEnd() {
+    var i = _pos;
+    final first = current;
+    if (first == 0x30 && i + 1 < _len) {
+      final prefix = _rawAt(i + 1) | 0x20;
+      if (prefix == 0x78 || prefix == 0x62 || prefix == 0x6F) {
+        return scanFlags(charIdentPart, i + 2);
+      }
+    }
+    if (isDigitUnit(first)) {
+      i = scanFlags(charDigitSep, i);
+    } else if (first != 0x2E || !isDigitUnit(peek(1))) {
+      return _pos;
+    }
+    if (unitAt(i) == 0x2E && isDigitUnit(unitAt(i + 1))) {
+      i = scanFlags(charDigitSep, i + 1);
+    }
+    if ((unitAt(i) | 0x20) == 0x65) {
+      var j = i + 1;
+      if (unitAt(j) == 0x2B || unitAt(j) == 0x2D) {
+        j++;
+      }
+      if (isDigitUnit(unitAt(j))) {
+        i = scanFlags(charDigitSep, j);
+      }
+    }
+    return scanFlags(charIdentPart, i);
+  }
+
+  // ---- Packed token output ----
+
+  var _words = Uint32List(16);
+  var _count = 0;
+
+  /// Current byte size of the scanner's reusable packed token buffer.
+  int get bufferBytes => _words.lengthInBytes;
+
+  /// Releases an oversized token buffer back to its small baseline size.
+  void trim() {
+    if (_words.length > _keptWords) {
+      _words = Uint32List(16);
+      _count = 0;
+    }
+  }
+
+  static const _keptWords = 4096;
+
+  /// Emits `[pos, end)` as [kind] and moves [pos] to [end].
+  ///
+  /// Adjacent runs of the same [kind] merge into a single word. When
+  /// [skipTokens] is `true`, only [pos] advances.
+  @pragma('vm:prefer-inline')
+  void emit(TokenKind kind, int end) {
+    assert(end >= _pos && end <= _len, 'emit to $end from $_pos');
+    if (end <= _pos) {
+      return;
+    }
+    if (skipTokens) {
+      _pos = end;
+      return;
+    }
+    final k = kind.index;
+    final count = _count;
+    if (count > 0 && (_words[count - 1] & 0xFF) == k) {
+      _words[count - 1] = (end << 8) | k;
+    } else {
+      if (count == _words.length) {
+        _words = Uint32List(count * 2)..setRange(0, count, _words);
+      }
+      _words[count] = (end << 8) | k;
+      _count = count + 1;
+    }
+    _pos = end;
+  }
+
+  /// Emits `[pos, pos + length)` as [kind].
+  @pragma('vm:prefer-inline')
+  void emitLength(TokenKind kind, int length) => emit(kind, _pos + length);
+
+  /// Emits `[pos, length)` as [kind].
+  @pragma('vm:prefer-inline')
+  void emitRest(TokenKind kind) => emit(kind, _len);
+
+  /// Emits `[start, end)` as [kind], filling any gap `[pos, start)` as plain.
+  @pragma('vm:prefer-inline')
+  void put(TokenKind kind, int start, int end) {
+    if (end <= start || end <= _pos) {
+      return;
+    }
+    if (start > _pos) {
+      emit(TokenKind.plain, start);
+    }
+    emit(kind, end);
+  }
+
+  /// Number of explicit packed token words (excluding an implicit trailing
+  /// plain token).
+  int get packedCount {
+    var count = _count;
+    if (count > 0 && (_words[count - 1] & 0xFF) == 0) {
+      count--;
+    }
+    return count;
+  }
+
+  /// Copies the explicit packed tokens of this line into [dst] at [dstOffset]
+  /// and returns the number of words copied.
+  int copyPackedInto(Uint32List dst, int dstOffset) {
+    final count = packedCount;
+    if (count > 0) {
+      dst.setRange(dstOffset, dstOffset + count, _words);
+    }
+    return count;
+  }
+
+  /// A zero-copy [LineTokens] view over this scanner's internal buffer, valid
+  /// until the next [reset], [resetRange], [resetAsciiBytes], or [emit].
+  LineTokens get packed => LineTokens(_words, 0, packedCount);
+
+  /// Materializes the current line's tokens into [Token] instances.
+  List<Token> tokens() => packed.toTokens(line);
+
+  // ---- Embedded guest language protocol ----
+
+  BalancedEmbedExit? _exit;
+  var _balance = 0;
+  var _exited = false;
+  var _embedDepth = 0;
+  LexStateNode? _suspended;
+
+  /// Delegates the rest of the line (up to [exit]) to guest [lexer].
+  ///
+  /// Returns [frame] updated with the guest's ending state when the guest
+  /// continues past this line, or [LexStateNode.parent] when [exit] ended it.
+  LexStateNode? embed(Lexer lexer, LexStateNode frame, EmbedExit exit) {
+    if (_embedDepth >= StateTable.maxDepth) {
+      emitRest(TokenKind.plain);
+      return frame;
+    }
+    _embedDepth++;
+    final fullLength = _len;
+    final fullMade = _made;
+    final outerExit = _exit;
+    final outerBalance = _balance;
+    final outerExited = _exited;
+    var rawEnd = fullLength;
+    switch (exit) {
+      case RawEmbedExit():
+        rawEnd = exit.findExit(this, _pos, fullLength, frame);
+        if (rawEnd < _pos || rawEnd > fullLength) {
+          rawEnd = fullLength;
+        }
+        _exit = null;
+      case BalancedEmbedExit():
+        _exit = exit;
+        _balance = frame.flags;
+    }
+    _exited = false;
+    if (rawEnd < fullLength) {
+      _len = rawEnd;
+      _made = null;
+    }
+    final innerId = states.idOf(frame.inner);
+    final guest = skipTokens
+        ? lexer.skipLine(this, innerId)
+        : lexer.lexLine(this, innerId);
+    final ended = _exited || rawEnd < fullLength;
+    emitRest(TokenKind.plain);
+    final flags = exit is BalancedEmbedExit ? _balance : frame.flags;
+    _embedDepth--;
+    _len = fullLength;
+    _made = fullMade;
+    _exit = outerExit;
+    _balance = outerBalance;
+    _exited = outerExited;
+    final resumed = frame.withInner(states[guest], flags: flags);
+    _suspended = ended && exit is RawEmbedExit ? resumed : null;
+    return ended ? frame.parent : resumed;
+  }
+
+  /// Suspended host frame with the guest's state after a [RawEmbedExit] cut
+  /// the guest short, or `null` after any other [embed].
+  LexStateNode? get suspended => _suspended;
+
+  /// Updates bracket nesting when lexing code inside a [BalancedEmbedExit].
+  ///
+  /// Returns `true` when an unmatched closing bracket ends the guest, clamping
+  /// [length] to [pos] so the host can consume the delimiter.
+  @pragma('vm:prefer-inline')
+  bool balance() {
+    final exit = _exit;
+    if (exit == null) {
+      return false;
+    }
+    final c = current;
+    if (c == exit.openChar) {
+      _balance++;
+    } else if (c == exit.closeChar) {
+      if (_balance == 0) {
+        _len = _pos;
+        _made = null;
+        _exited = true;
+        return true;
+      }
+      _balance--;
+    }
+    return false;
+  }
+}

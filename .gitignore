@@ -1,1 +1,4 @@
 .claude/worktrees/
+.dart_tool/
+build/
+coverage/

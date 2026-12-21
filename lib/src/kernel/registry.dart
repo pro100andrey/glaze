@@ -1,0 +1,289 @@
+/// Fast language lookup registry: [LanguageRegistry].
+library;
+
+import 'char_table.dart';
+import 'language.dart';
+import 'scanner.dart';
+import 'word_table.dart';
+
+/// Maps language names, aliases, extensions, file names, prefixes, and shebang
+/// interpreters to [Language] instances and stable integer ids.
+///
+/// [standard] is immutable; call [fork] to add or override languages.
+final class LanguageRegistry {
+  LanguageRegistry._(this._mutable);
+
+  factory LanguageRegistry._buildStandard() {
+    final registry = LanguageRegistry._(true).._register(Language.plain);
+    for (final language in _standardLanguages) {
+      registry._register(language);
+    }
+    registry._mutable = false;
+    return registry;
+  }
+
+  /// Immutable standard registry containing [Language.plain] (and built-in
+  /// languages registered via [setDefaultLanguages]).
+  static final standard = LanguageRegistry._buildStandard();
+
+  static List<Language> _standardLanguages = const [];
+
+  /// Installs the default built-in language list before [standard] is first
+  /// initialized.
+  static void setDefaultLanguages(List<Language> languages) {
+    _standardLanguages = languages;
+  }
+
+  bool _mutable;
+
+  final _list = <Language>[];
+  final _ids = <Language, int>{};
+  final _byName = <String, Language>{};
+  final _byExtension = <String, Language>{};
+  final _byFileName = <String, Language>{};
+  final _byPrefix = <(String, Language)>[];
+  final _byInterpreter = <String, Language>{};
+  WordTable? _nameTable;
+
+  /// Creates a mutable copy of this registry.
+  LanguageRegistry fork() {
+    final copy = LanguageRegistry._(true);
+    for (final language in _list) {
+      copy._register(language);
+    }
+    return copy;
+  }
+
+  /// Unmodifiable list of all registered languages, indexed by [idOf].
+  List<Language> get all => List.unmodifiable(_list);
+
+  /// Registers or replaces [language] and claims all of its names, extensions,
+  /// file names, prefixes, and interpreters.
+  void register(Language language) {
+    if (!_mutable) {
+      throw StateError('this registry cannot be changed: fork() it first');
+    }
+    _register(language);
+  }
+
+  /// Registers every language in [languages].
+  void registerAll(Iterable<Language> languages) {
+    for (final language in languages) {
+      register(language);
+    }
+  }
+
+  void _register(Language language) {
+    final existing = _byName[language.name];
+    if (existing != null) {
+      final id = _ids.remove(existing)!;
+      _ids[language] = id;
+      _list[id] = language;
+      _byName.removeWhere((_, l) => identical(l, existing));
+      _byExtension.removeWhere((_, l) => identical(l, existing));
+      _byFileName.removeWhere((_, l) => identical(l, existing));
+      _byPrefix.removeWhere((pair) => identical(pair.$2, existing));
+      _byInterpreter.removeWhere((_, l) => identical(l, existing));
+    } else {
+      _ids[language] = _list.length;
+      _list.add(language);
+    }
+    _byName[language.name] = language;
+    for (final alias in language.aliases) {
+      _byName[alias] = language;
+    }
+    for (final extension in language.extensions) {
+      _byExtension[extension] = language;
+    }
+    for (final fileName in language.fileNames) {
+      _byFileName[fileName] = language;
+    }
+    for (final prefix in language.filePrefixes) {
+      _byPrefix
+        ..removeWhere((pair) => pair.$1 == prefix)
+        ..add((prefix, language));
+    }
+    for (final interpreter in language.interpreters) {
+      _byInterpreter[interpreter] = language;
+    }
+    _nameTable = null;
+  }
+
+  WordTable get _names => _nameTable ??= WordTable.of({
+    for (final entry in _byName.entries) entry.key: _ids[entry.value]! + 1,
+  }, caseless: true);
+
+  /// Stable integer id of [language] in this registry, or `-1` if absent.
+  @pragma('vm:prefer-inline')
+  int idOf(Language language) => _ids[language] ?? -1;
+
+  /// Returns the language registered at [id].
+  @pragma('vm:prefer-inline')
+  Language at(int id) => _list[id];
+
+  /// Looks up a language by name or alias (case-insensitive), or `null`.
+  Language? byName(String name) => byNameRange(name, 0, name.length);
+
+  /// Zero-substring case-insensitive lookup of `[start, end)` in [source].
+  Language? byNameRange(String source, int start, int end) {
+    final tag = _names.lookupString(source, start, end);
+    return tag == 0 ? null : _list[tag - 1];
+  }
+
+  /// Zero-substring case-insensitive lookup of `[start, end)` directly from
+  /// [scanner] (works for both `String` and pure-ASCII `Uint8List` backing).
+  Language? byScannerRange(TokenScanner scanner, int start, int end) {
+    final tag = scanner.lookupRange(_names, start, end);
+    return tag == 0 ? null : _list[tag - 1];
+  }
+
+  /// Returns [byName] if found, otherwise [Language.plain].
+  Language named(String name) => byName(name) ?? Language.plain;
+
+  /// Detects a language from file [path] using exact base name, prefix match,
+  /// or longest matching extension.
+  Language? byFile(String path) {
+    var start = 0;
+    for (var i = path.length - 1; i >= 0; i--) {
+      final c = path.codeUnitAt(i);
+      if (c == 0x2F || c == 0x5C) {
+        start = i + 1;
+        break;
+      }
+    }
+    final name = _lower(start == 0 ? path : path.substring(start));
+    final whole = _byFileName[name];
+    if (whole != null) {
+      return whole;
+    }
+    for (final (prefix, language) in _byPrefix) {
+      if (name.startsWith(prefix)) {
+        return language;
+      }
+    }
+    for (
+      var dot = name.length > 1 ? name.indexOf('.', 1) : -1;
+      dot >= 0;
+      dot = name.indexOf('.', dot + 1)
+    ) {
+      final found = _byExtension[name.substring(dot + 1)];
+      if (found != null) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  /// Detects a language from a `#!` shebang line without regular expressions.
+  Language? byShebang(String firstLine) {
+    if (firstLine.length < 3 ||
+        firstLine.codeUnitAt(0) != 0x23 ||
+        firstLine.codeUnitAt(1) != 0x21) {
+      return null;
+    }
+    final len = firstLine.length;
+    var i = _skipSpace(firstLine, 2, len);
+    var wordEnd = _scanNonSpace(firstLine, i, len);
+    if (wordEnd == i) {
+      return null;
+    }
+    var program = _base(firstLine, i, wordEnd);
+    if (program == 'env') {
+      i = wordEnd;
+      while (i < len) {
+        i = _skipSpace(firstLine, i, len);
+        wordEnd = _scanNonSpace(firstLine, i, len);
+        if (wordEnd == i) {
+          return null;
+        }
+        if (firstLine.codeUnitAt(i) != 0x2D &&
+            !_containsUnit(firstLine, i, wordEnd, 0x3D)) {
+          program = _base(firstLine, i, wordEnd);
+          break;
+        }
+        i = wordEnd;
+      }
+      if (program == 'env') {
+        return null;
+      }
+    }
+    for (String? name = program; name != null; name = _shorter(name)) {
+      final found = _byInterpreter[name];
+      if (found != null) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  /// Detects the language of [path], falling back to [firstLine] shebang and
+  /// finally [Language.plain].
+  Language forFile(String path, {String? firstLine}) =>
+      byFile(path) ??
+      (firstLine == null ? null : byShebang(firstLine)) ??
+      Language.plain;
+
+  static int _skipSpace(String s, int i, int len) {
+    var p = i;
+    while (p < len && _isSpace(s.codeUnitAt(p))) {
+      p++;
+    }
+    return p;
+  }
+
+  static int _scanNonSpace(String s, int i, int len) {
+    var p = i;
+    while (p < len && !_isSpace(s.codeUnitAt(p))) {
+      p++;
+    }
+    return p;
+  }
+
+  static bool _isSpace(int c) =>
+      c == 0x20 || c == 0x09 || c == 0x0D || c == 0x0A;
+
+  static bool _containsUnit(String s, int from, int to, int unit) {
+    for (var i = from; i < to; i++) {
+      if (s.codeUnitAt(i) == unit) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static String _base(String s, int from, int to) {
+    var start = from;
+    for (var i = to - 1; i >= from; i--) {
+      final c = s.codeUnitAt(i);
+      if (c == 0x2F || c == 0x5C) {
+        start = i + 1;
+        break;
+      }
+    }
+    return _lower(s.substring(start, to));
+  }
+
+  static String? _shorter(String name) {
+    var end = name.length;
+    while (end > 0 && isDigitUnit(name.codeUnitAt(end - 1))) {
+      end--;
+    }
+    if (end == name.length || end == 0) {
+      return null;
+    }
+    if (name.codeUnitAt(end - 1) == 0x2E) {
+      end--;
+    }
+    return end == 0 ? null : name.substring(0, end);
+  }
+
+  static String _lower(String s) {
+    for (var i = 0; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      if (c >= 0x41 && c <= 0x5A) {
+        return s.toLowerCase();
+      }
+    }
+    return s;
+  }
+}

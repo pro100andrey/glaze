@@ -1,0 +1,48 @@
+/// Task runner entry point: `dart run tool/xtask.dart <gate|task>`.
+library;
+
+import 'dart:io';
+
+import 'package:xtask/xtask.dart';
+
+Future<void> main(List<String> args) async {
+  exitCode = await runXtask(args, verbs: {'bench': _bench});
+}
+
+Future<int> _bench(VerbContext c) async {
+  final tmpDir = Directory.systemTemp.createTempSync('glaze_bench_');
+  final exePath = '${tmpDir.path}/glaze_benchmark';
+  try {
+    final compileCode = await c.run([
+      'dart',
+      'compile',
+      'exe',
+      'benchmark/glaze_benchmark.dart',
+      '-o',
+      exePath,
+    ]);
+    if (compileCode != 0) {
+      return ExitCode.taskFailed;
+    }
+    final runCode = await c.run([exePath]);
+    if (runCode != 0) {
+      return ExitCode.taskFailed;
+    }
+    final allocFile = File('${c.root}/benchmark/alloc_benchmark.dart');
+    if (allocFile.existsSync()) {
+      final allocCode = await c.run([
+        'dart',
+        'run',
+        'benchmark/alloc_benchmark.dart',
+      ]);
+      if (allocCode != 0) {
+        return ExitCode.taskFailed;
+      }
+    }
+    return ExitCode.success;
+  } finally {
+    if (tmpDir.existsSync()) {
+      tmpDir.deleteSync(recursive: true);
+    }
+  }
+}

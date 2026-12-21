@@ -1,0 +1,44 @@
+version: 1
+entry: tool/xtask.dart
+
+gates: [quick, check]
+
+tasks:
+  validate:
+    desc: validate xtask.yaml
+    gate: [quick, check]
+    run: [dart, run, tool/xtask.dart, --validate]
+
+  get:
+    desc: resolve dev dependencies
+    run: [dart, pub, get]
+
+  format:
+    desc: check formatting across lib, test, tool, and benchmark
+    gate: [quick, check]
+    run:
+      - dart
+      - format
+      - --output=none
+      - --set-exit-if-changed
+      - lib
+      - test
+      - tool
+      - benchmark
+
+  analyze:
+    desc: run static analysis with fatal infos
+    gate: [quick, check]
+    needs: [get]
+    run: [dart, analyze, --fatal-infos]
+
+  test:
+    desc: run unit, oracle, and invariant test suites
+    gate: [check]
+    needs: [get]
+    run: [dart, test, --reporter=expanded]
+
+  bench:
+    desc: compile and run AOT throughput and VM Service allocation benchmarks
+    needs: [get]
+    do: bench
