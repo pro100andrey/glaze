@@ -102,6 +102,9 @@ final class TokenScanner {
   /// the same line; cleared automatically on every reset.
   Object? scratch;
 
+  /// Per-scanner reusable helper slot preserved across line resets.
+  Object? lexerScratch;
+
   /// When `true`, [emit], [emitLength], [emitRest], and [put] only advance
   /// [pos] without writing to the packed token buffer.
   var skipTokens = false;
@@ -343,20 +346,76 @@ final class TokenScanner {
     final partMask = allowDollar ? charDollarIdentPart : charIdentPart;
     final flagsTable = asciiFlags;
     var h = 0;
-    var fh = 0;
     var wf = wordAllLower;
     var sawFirstNonPrefix = false;
     final start = _start;
     if (_hasBytes) {
       final b = _bytes;
+      if (i < len) {
+        final c0 = b[start + i];
+        if (c0 >= 0x61 && c0 <= 0x7A) {
+          h = c0;
+          i++;
+          while (i < len) {
+            final c = b[start + i];
+            if (c < 0x61 || c > 0x7A) {
+              break;
+            }
+            h = (h * 31 + c) & 0x3FFFFFFF;
+            i++;
+          }
+          if (i >= len) {
+            wordHash = h;
+            wordFoldedHash = h;
+            wordFlags = wordAllLower | wordHasLower;
+            return i;
+          }
+          final next = b[start + i];
+          if (next < 128 && (flagsTable[next] & partMask) == 0) {
+            wordHash = h;
+            wordFoldedHash = h;
+            wordFlags = wordAllLower | wordHasLower;
+            return i;
+          }
+          while (i < len) {
+            final c = b[start + i];
+            if (c < 128 && (flagsTable[c] & partMask) == 0) {
+              break;
+            }
+            h = (h * 31 + c) & 0x3FFFFFFF;
+            i++;
+          }
+          wordHash = h;
+          wordFoldedHash = -1;
+          wordFlags = wordHasLower;
+          return i;
+        } else if (c0 >= 0x41 && c0 <= 0x5A) {
+          h = c0;
+          wf = wordStartsUpper;
+          i++;
+          while (i < len) {
+            final c = b[start + i];
+            if (c < 128 && (flagsTable[c] & partMask) == 0) {
+              break;
+            }
+            h = (h * 31 + c) & 0x3FFFFFFF;
+            if (c >= 0x61 && c <= 0x7A) {
+              wf = wordStartsUpper | wordHasLower;
+            }
+            i++;
+          }
+          wordHash = h;
+          wordFoldedHash = -1;
+          wordFlags = wf;
+          return i;
+        }
+      }
       while (i < len) {
         final c = b[start + i];
         if (c < 128 && (flagsTable[c] & partMask) == 0) {
           break;
         }
         h = (h * 31 + c) & 0x3FFFFFFF;
-        final fc = c >= 0x41 && c <= 0x5A ? c | 0x20 : c;
-        fh = (fh * 31 + fc) & 0x3FFFFFFF;
         if (c >= 0x61 && c <= 0x7A) {
           wf |= wordHasLower;
         } else {
@@ -372,14 +431,71 @@ final class TokenScanner {
       }
     } else {
       final t = _text;
+      if (i < len) {
+        final c0 = t.codeUnitAt(start + i);
+        if (c0 >= 0x61 && c0 <= 0x7A) {
+          h = c0;
+          i++;
+          while (i < len) {
+            final c = t.codeUnitAt(start + i);
+            if (c < 0x61 || c > 0x7A) {
+              break;
+            }
+            h = (h * 31 + c) & 0x3FFFFFFF;
+            i++;
+          }
+          if (i >= len) {
+            wordHash = h;
+            wordFoldedHash = h;
+            wordFlags = wordAllLower | wordHasLower;
+            return i;
+          }
+          final next = t.codeUnitAt(start + i);
+          if (next < 128 && (flagsTable[next] & partMask) == 0) {
+            wordHash = h;
+            wordFoldedHash = h;
+            wordFlags = wordAllLower | wordHasLower;
+            return i;
+          }
+          while (i < len) {
+            final c = t.codeUnitAt(start + i);
+            if (c < 128 && (flagsTable[c] & partMask) == 0) {
+              break;
+            }
+            h = (h * 31 + c) & 0x3FFFFFFF;
+            i++;
+          }
+          wordHash = h;
+          wordFoldedHash = -1;
+          wordFlags = wordHasLower;
+          return i;
+        } else if (c0 >= 0x41 && c0 <= 0x5A) {
+          h = c0;
+          wf = wordStartsUpper;
+          i++;
+          while (i < len) {
+            final c = t.codeUnitAt(start + i);
+            if (c < 128 && (flagsTable[c] & partMask) == 0) {
+              break;
+            }
+            h = (h * 31 + c) & 0x3FFFFFFF;
+            if (c >= 0x61 && c <= 0x7A) {
+              wf = wordStartsUpper | wordHasLower;
+            }
+            i++;
+          }
+          wordHash = h;
+          wordFoldedHash = -1;
+          wordFlags = wf;
+          return i;
+        }
+      }
       while (i < len) {
         final c = t.codeUnitAt(start + i);
         if (c < 128 && (flagsTable[c] & partMask) == 0) {
           break;
         }
         h = (h * 31 + c) & 0x3FFFFFFF;
-        final fc = c >= 0x41 && c <= 0x5A ? c | 0x20 : c;
-        fh = (fh * 31 + fc) & 0x3FFFFFFF;
         if (c >= 0x61 && c <= 0x7A) {
           wf |= wordHasLower;
         } else {
@@ -395,7 +511,7 @@ final class TokenScanner {
       }
     }
     wordHash = h;
-    wordFoldedHash = fh;
+    wordFoldedHash = (wf & wordAllLower) != 0 ? h : -1;
     wordFlags = wf;
     return i;
   }
@@ -405,18 +521,8 @@ final class TokenScanner {
   int lookupLastWord(WordTable table, int start, int end) {
     final hash = table.caseless ? wordFoldedHash : wordHash;
     return _hasBytes
-        ? table.lookupAscii(
-            _bytes,
-            _start + start,
-            _start + end,
-            precomputedHash: hash,
-          )
-        : table.lookupString(
-            _text,
-            _start + start,
-            _start + end,
-            precomputedHash: hash,
-          );
+        ? table.lookupAscii(_bytes, _start + start, _start + end, hash)
+        : table.lookupString(_text, _start + start, _start + end, hash);
   }
 
   /// Looks up `[from, to)` of the line in [table].
@@ -816,10 +922,12 @@ final class TokenScanner {
 
   /// Copies the explicit packed tokens of this line into [dst] at [dstOffset]
   /// and returns the number of words copied.
+  @pragma('vm:prefer-inline')
   int copyPackedInto(Uint32List dst, int dstOffset) {
     final count = packedCount;
-    if (count > 0) {
-      dst.setRange(dstOffset, dstOffset + count, _words);
+    final words = _words;
+    for (var i = 0; i < count; i++) {
+      dst[dstOffset + i] = words[i];
     }
     return count;
   }
@@ -884,9 +992,68 @@ final class TokenScanner {
     _exit = outerExit;
     _balance = outerBalance;
     _exited = outerExited;
-    final resumed = frame.withInner(states[guest], flags: flags);
-    _suspended = ended && exit is RawEmbedExit ? resumed : null;
-    return ended ? frame.parent : resumed;
+    if (ended) {
+      _suspended = exit is RawEmbedExit
+          ? frame.withInner(states[guest], flags: flags)
+          : null;
+      return frame.parent;
+    }
+    _suspended = null;
+    return frame.withInner(states[guest], flags: flags);
+  }
+
+  /// Ending bracket balance of the most recent unclosed [embedBalanced] call.
+  var embedBalance = 0;
+
+  /// Ending guest state of the most recent unclosed [embedBalanced] call.
+  StateId embedGuest = StateId.root;
+
+  /// Runs guest [lexer] inside [exit] starting with [balance] and [inner].
+  ///
+  /// Returns `true` when [exit]'s unmatched closing bracket was reached on
+  /// this line (leaving [pos] at that closing bracket), or `false` when the
+  /// guest continues past end-of-line (populating [embedBalance] and
+  /// [embedGuest]).
+  bool embedBalanced(
+    Lexer lexer,
+    BalancedEmbedExit exit, {
+    int balance = 0,
+    StateId inner = StateId.root,
+    bool skip = false,
+  }) {
+    if (_embedDepth >= StateTable.maxDepth) {
+      emitRest(TokenKind.plain);
+      embedBalance = balance;
+      embedGuest = inner;
+      return false;
+    }
+    _embedDepth++;
+    final fullLength = _len;
+    final fullMade = _made;
+    final outerExit = _exit;
+    final outerBalance = _balance;
+    final outerExited = _exited;
+    _exit = exit;
+    _balance = balance;
+    _exited = false;
+    final guest = skipTokens || skip
+        ? lexer.skipLine(this, inner)
+        : lexer.lexLine(this, inner);
+    final ended = _exited;
+    emitRest(TokenKind.plain);
+    final endBalance = _balance;
+    _embedDepth--;
+    _len = fullLength;
+    _made = fullMade;
+    _exit = outerExit;
+    _balance = outerBalance;
+    _exited = outerExited;
+    _suspended = null;
+    if (!ended) {
+      embedBalance = endBalance;
+      embedGuest = guest;
+    }
+    return ended;
   }
 
   /// Suspended host frame with the guest's state after a [RawEmbedExit] cut

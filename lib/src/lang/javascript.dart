@@ -97,21 +97,35 @@ final class _ScriptLexer extends Lexer {
 
   StateId _run(TokenScanner s, StateId state, {required bool skip}) {
     final outer = s.scratch;
-    final line = outer is _Line && identical(outer.lexer, this)
-        ? outer
-        : _Line(s, this);
-    final savedSkip = line.skip;
-    line.skip = skip;
+    if (outer is _Line && identical(outer.lexer, this)) {
+      final savedSkip = outer.skip;
+      outer.skip = skip;
+      final end = _lex(s, outer, s.states[state]);
+      outer.skip = savedSkip;
+      return s.states.idOf(end);
+    }
+    final pooled = s.lexerScratch;
+    final _Line line;
+    if (pooled is _Line) {
+      s.lexerScratch = null;
+      line = pooled..reset(this, skip: skip);
+    } else {
+      line = _Line(s, this)..skip = skip;
+    }
     s.scratch = line;
     final end = _lex(s, line, s.states[state]);
-    line.skip = savedSkip;
-    s.scratch = outer;
+    s
+      ..scratch = outer
+      ..lexerScratch = line;
     return s.states.idOf(end);
   }
 
   LexStateNode? _lex(TokenScanner s, _Line line, LexStateNode? start) {
     var frame = start;
-    if (frame == null && s.pos == 0 && s.startsWith('#!')) {
+    if (frame == null &&
+        s.pos == 0 &&
+        s.current == _hash &&
+        s.peek(1) == 0x21) {
       s.emitRest(TokenKind.comment);
       return null;
     }
@@ -147,71 +161,122 @@ final class _Line {
   _Line(this.s, this.lexer);
 
   final TokenScanner s;
-  final _ScriptLexer lexer;
+  _ScriptLexer lexer;
   bool get typescript => lexer.typescript;
 
   var skip = false;
   var regex = true;
+  var _tagEnd = 0;
+  var _tagDotted = false;
   Int32List? _regexEnds;
 
+  void reset(_ScriptLexer nextLexer, {required bool skip}) {
+    lexer = nextLexer;
+    this.skip = skip;
+    regex = true;
+    _tagEnd = 0;
+    _tagDotted = false;
+    _regexEnds = null;
+  }
+
   LexStateNode? interpolation(LexStateNode frame) {
-    final next = s.embed(lexer, frame, _braces);
-    if (identical(next, frame.parent)) {
+    final ended = s.embedBalanced(
+      lexer,
+      _braces,
+      balance: frame.flags,
+      inner: s.states.idOf(frame.inner),
+      skip: skip,
+    );
+    if (ended) {
       s.emitLength(TokenKind.interpolation, 1);
       regex = false;
+      return frame.parent;
     }
-    return next;
+    return s.states.node(
+      _interpolation,
+      flags: s.embedBalance,
+      parent: frame.parent,
+      inner: s.states[s.embedGuest],
+    );
   }
 
   LexStateNode? code() {
     while (!s.atEnd) {
       final c = s.current;
-      final next = s.peek(1);
-      if (isBlankUnit(c)) {
+      if (c == 0x20 || c == 0x09) {
         s.emit(TokenKind.plain, s.skipBlanks());
         continue;
       }
       var value = false;
       var regexEnd = -1;
-      if (c == _slash && next == _slash) {
-        s.emitRest(TokenKind.comment);
-        return null;
-      } else if (c == _slash && next == _star) {
-        final doc = s.peek(2) == _star && s.peek(3) != _slash;
-        s.emitLength(doc ? TokenKind.docComment : TokenKind.comment, 2);
-        return s.states.node(_comment, flags: doc ? 1 : 0);
-      } else if (c == _slash && regex && (regexEnd = _regexEnd()) > 0) {
-        s.emit(TokenKind.regex, regexEnd);
-        value = true;
-      } else if (c == _quote || c == _doubleQuote) {
-        s.emitLength(TokenKind.string, 1);
-        regex = false;
-        return s.states.node(_string, flags: c);
-      } else if (c == _backtick) {
-        s.emitLength(TokenKind.string, 1);
-        return s.states.node(_template);
-      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(next)) {
-        s.emit(TokenKind.number, s.numberEnd());
-        value = true;
-      } else if (_isNameStart(c)) {
+      if (_isNameStart(c)) {
         value = _name();
-      } else if (c == _hash && _isNameStart(next)) {
-        s.emit(TokenKind.plain, s.scanDollarIdentifier(s.pos + 1));
-        value = true;
-      } else if (c == _at && _isNameStart(next)) {
-        s.emit(TokenKind.annotation, _dottedNameEnd(s.pos + 1));
       } else if (c == _openBrace || c == _closeBrace) {
         if (s.balance()) {
           return null;
         }
         s.emitLength(TokenKind.punctuation, 1);
         value = c == _closeBrace;
-      } else if ((c == _plus || c == _minus) && next == c) {
+      } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 && c != _dot) {
+        s.emitLength(TokenKind.punctuation, 1);
+        value = c == _closeParen || c == _closeBracket;
+      } else if (c == _quote || c == _doubleQuote) {
+        final stop = s.scanUntil2(c, _backslash, s.pos + 1);
+        if (stop < s.length && s.unitAt(stop) == c) {
+          s.emit(TokenKind.string, stop + 1);
+          value = true;
+        } else {
+          s.emit(TokenKind.string, stop);
+          regex = false;
+          return s.states.node(_string, flags: c);
+        }
+      } else if (c == _backtick) {
+        s.emitLength(TokenKind.string, 1);
+        return s.states.node(_template);
+      } else if (c == _slash) {
+        final next = s.peek(1);
+        if (next == _slash) {
+          s.emitRest(TokenKind.comment);
+          return null;
+        } else if (next == _star) {
+          final doc = s.peek(2) == _star && s.peek(3) != _slash;
+          final kind = doc ? TokenKind.docComment : TokenKind.comment;
+          final close = s.indexFrom('*/', s.pos + 2);
+          if (close >= 0) {
+            s.emit(kind, close + 2);
+            continue;
+          }
+          s.emitRest(kind);
+          return s.states.node(_comment, flags: doc ? 1 : 0);
+        } else if (regex && (regexEnd = _regexEnd()) > 0) {
+          s.emit(TokenKind.regex, regexEnd);
+          value = true;
+        } else {
+          s.emitLength(TokenKind.operator, 1);
+        }
+      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(s.peek(1))) {
+        s.emit(TokenKind.number, s.numberEnd());
+        value = true;
+      } else if (c == _hash && _isNameStart(s.peek(1))) {
+        s.emit(TokenKind.plain, s.scanDollarIdentifier(s.pos + 1));
+        value = true;
+      } else if (c == _at && _isNameStart(s.peek(1))) {
+        s.emit(TokenKind.annotation, _dottedNameEnd(s.pos + 1));
+      } else if ((c == _plus || c == _minus) && s.peek(1) == c) {
         s.emitLength(TokenKind.operator, 2);
         value = !regex;
       } else if (c == _less && regex && _startsTag()) {
+        final first = s.peek(1);
+        if (first == _greater) {
+          s.emitLength(TokenKind.punctuation, 2);
+          return s.states.node(_jsxChildren);
+        }
         s.emitLength(TokenKind.punctuation, 1);
-        return s.states.node(_jsxTag);
+        s.emit(
+          isLowerUnit(first) && !_tagDotted ? TokenKind.tag : TokenKind.type,
+          _tagEnd,
+        );
+        return s.states.node(_jsxTag, flags: _named);
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
         s.emitLength(TokenKind.operator, 1);
       } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0) {
@@ -234,7 +299,7 @@ final class _Line {
       return false;
     }
     final from = s.pos + 1;
-    final end = _scanTagNamePart(from);
+    final end = _scanTagName(from);
     final after = end < s.length ? s.unitAt(end) : -1;
     if (after != -1 &&
         after != _greater &&
@@ -254,17 +319,23 @@ final class _Line {
     return true;
   }
 
-  int _scanTagNamePart(int from) {
-    var i = from;
+  int _scanTagName(int from) {
+    var dotted = false;
+    var i = s.scanDollarIdentifier(from);
     final len = s.length;
     while (i < len) {
       final u = s.unitAt(i);
-      if (!_isTagNamePart(u)) {
+      if (u == _minus || u == _colon) {
+        i = s.scanDollarIdentifier(i + 1);
+      } else if (u == _dot) {
+        dotted = true;
+        i = s.scanDollarIdentifier(i + 1);
+      } else {
         break;
       }
-      i++;
     }
-    return i;
+    _tagDotted = dotted;
+    return _tagEnd = i;
   }
 
   LexStateNode? _endElement(LexStateNode? frame) {
@@ -292,16 +363,29 @@ final class _Line {
         return s.states.node(_jsxChildren, parent: frame.parent);
       } else if (c == _openBrace) {
         s.emitLength(TokenKind.punctuation, 1);
-        return s.states.node(_jsxExpression, parent: current);
+        if (s.embedBalanced(lexer, _braces, skip: skip)) {
+          s.emitLength(TokenKind.punctuation, 1);
+        } else {
+          return s.states.node(
+            _jsxExpression,
+            flags: s.embedBalance,
+            parent: current,
+            inner: s.states[s.embedGuest],
+          );
+        }
       } else if (c == _quote || c == _doubleQuote) {
-        s.emitLength(TokenKind.string, 1);
-        return s.states.node(_jsxString, flags: c, parent: current);
+        final close = s.indexOfChar(c, s.pos + 1);
+        if (close >= 0) {
+          s.emit(TokenKind.string, close + 1);
+        } else {
+          s.emitRest(TokenKind.string);
+          return s.states.node(_jsxString, flags: c, parent: current);
+        }
       } else if (_isNameStart(c)) {
-        final end = _scanTagNamePart(s.pos);
+        final end = _scanTagName(s.pos);
         if (current.flags & _named == 0) {
           final lower = isLowerUnit(c);
-          final dotted = _hasDot(s, s.pos, end);
-          s.emit(lower && !dotted ? TokenKind.tag : TokenKind.type, end);
+          s.emit(lower && !_tagDotted ? TokenKind.tag : TokenKind.type, end);
           current = current.withFlags(current.flags | _named);
         } else {
           s.emit(TokenKind.attribute, end);
@@ -324,9 +408,37 @@ final class _Line {
       final next = s.peek(1);
       if (s.current == _openBrace) {
         s.emitLength(TokenKind.punctuation, 1);
-        return s.states.node(_jsxExpression, parent: frame);
+        if (s.embedBalanced(lexer, _braces, skip: skip)) {
+          s.emitLength(TokenKind.punctuation, 1);
+          continue;
+        }
+        return s.states.node(
+          _jsxExpression,
+          flags: s.embedBalance,
+          parent: frame,
+          inner: s.states[s.embedGuest],
+        );
       }
       if (next == _slash) {
+        final third = s.peek(2);
+        if (third == _greater) {
+          s.emitLength(TokenKind.punctuation, 3);
+          return _endElement(frame.parent);
+        }
+        if (_isNameStart(third)) {
+          final nameEnd = _scanTagName(s.pos + 2);
+          if (nameEnd < s.length && s.unitAt(nameEnd) == _greater) {
+            s.emitLength(TokenKind.punctuation, 2);
+            s.emit(
+              isLowerUnit(third) && !_tagDotted
+                  ? TokenKind.tag
+                  : TokenKind.type,
+              nameEnd,
+            );
+            s.emitLength(TokenKind.punctuation, 1);
+            return _endElement(frame.parent);
+          }
+        }
         s.emitLength(TokenKind.punctuation, 2);
         return s.states.node(_jsxTag, flags: _closing, parent: frame);
       }
@@ -340,11 +452,23 @@ final class _Line {
   }
 
   LexStateNode? jsxExpression(LexStateNode frame) {
-    final next = s.embed(lexer, frame, _braces);
-    if (identical(next, frame.parent)) {
+    final ended = s.embedBalanced(
+      lexer,
+      _braces,
+      balance: frame.flags,
+      inner: s.states.idOf(frame.inner),
+      skip: skip,
+    );
+    if (ended) {
       s.emitLength(TokenKind.punctuation, 1);
+      return frame.parent;
     }
-    return next;
+    return s.states.node(
+      _jsxExpression,
+      flags: s.embedBalance,
+      parent: frame.parent,
+      inner: s.states[s.embedGuest],
+    );
   }
 
   LexStateNode? jsxString(LexStateNode frame) {
@@ -357,12 +481,12 @@ final class _Line {
     final start = s.pos;
     final end = s.scanWord(allowDollar: true);
     final member = s.peek(-1) == _dot && s.peek(-2) != _dot;
-    final tag = s.lookupLastWord(_words, start, end);
     if (skip) {
       s.emit(TokenKind.plain, end);
       if (member) {
         return true;
       }
+      final tag = s.lookupLastWord(_words, start, end);
       final isKw =
           (tag & _reservedBit) != 0 ||
           (tag & _contextualBit) != 0 ||
@@ -377,10 +501,13 @@ final class _Line {
     final typeOrPlain = (s.wordFlags & wordStartsUpper) != 0
         ? TokenKind.type
         : TokenKind.plain;
-    final TokenKind kind;
     if (member) {
-      kind = call ? TokenKind.function : typeOrPlain;
-    } else if (typescript && (tag & _tsTypeBit) != 0) {
+      s.emit(call ? TokenKind.function : typeOrPlain, end);
+      return true;
+    }
+    final tag = s.lookupLastWord(_words, start, end);
+    final TokenKind kind;
+    if (typescript && (tag & _tsTypeBit) != 0) {
       kind = TokenKind.type;
     } else if ((tag & _reservedBit) != 0) {
       kind = TokenKind.keyword;
@@ -488,7 +615,17 @@ final class _Line {
       } else if (c == _dollar && s.peek(1) == _openBrace) {
         s.emitLength(TokenKind.interpolation, 2);
         regex = true;
-        return s.states.node(_interpolation, parent: frame);
+        if (s.embedBalanced(lexer, _braces, skip: skip)) {
+          s.emitLength(TokenKind.interpolation, 1);
+          regex = false;
+        } else {
+          return s.states.node(
+            _interpolation,
+            flags: s.embedBalance,
+            parent: frame,
+            inner: s.states[s.embedGuest],
+          );
+        }
       } else if (c == _dollar) {
         s.emitLength(TokenKind.string, 1);
       }
@@ -512,15 +649,6 @@ final class _Line {
     }
     return end;
   }
-}
-
-bool _hasDot(TokenScanner s, int from, int to) {
-  for (var i = from; i < to; i++) {
-    if (s.unitAt(i) == _dot) {
-      return true;
-    }
-  }
-  return false;
 }
 
 int _escapeEnd(TokenScanner s) {
@@ -587,15 +715,6 @@ int _hexEnd(TokenScanner s, int from, int count) {
 bool _isNameStart(int unit) => unit >= 0 && unit < 128
     ? (asciiFlags[unit] & charDollarIdentStart) != 0
     : unit >= 0x80;
-
-@pragma('vm:prefer-inline')
-bool _isTagNamePart(int unit) =>
-    (unit >= 0 && unit < 128
-        ? (asciiFlags[unit] & charDollarIdentPart) != 0
-        : unit >= 0x80) ||
-    unit == _dot ||
-    unit == _minus ||
-    unit == _colon;
 
 const _slash = 0x2F;
 const _plus = 0x2B;

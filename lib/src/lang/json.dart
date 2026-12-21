@@ -104,9 +104,20 @@ final class _JsonLexer extends Lexer {
   }
 
   void _string(TokenScanner s) {
+    final len = s.length;
+    final firstStop = s.scanUntil2(_quote, _backslash, s.pos + 1);
+    if (firstStop < len && s.unitAt(firstStop) == _quote) {
+      final end = firstStop + 1;
+      final after = s.skipBlanks(end);
+      final kind = after < len && s.unitAt(after) == _colon
+          ? TokenKind.key
+          : TokenKind.string;
+      s.emit(kind, end);
+      return;
+    }
     final end = _stringEnd(s);
     final after = s.skipBlanks(end);
-    final kind = after < s.length && s.unitAt(after) == _colon
+    final kind = after < len && s.unitAt(after) == _colon
         ? TokenKind.key
         : TokenKind.string;
     while (s.pos < end) {

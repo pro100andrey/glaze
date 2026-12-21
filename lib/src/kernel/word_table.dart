@@ -85,6 +85,9 @@ final class WordTable {
     this._lenMask0,
     this._lenMask1,
     this._hasLong,
+    this._firstLowerMask,
+    this._firstUpperMask,
+    this._hasOtherStart,
     this.caseless,
     this._extra,
   );
@@ -98,6 +101,9 @@ final class WordTable {
     var lenMask0 = 0;
     var lenMask1 = 0;
     var hasLong = false;
+    var firstLowerMask = 0;
+    var firstUpperMask = 0;
+    var hasOtherStart = false;
     Map<String, int>? extra;
     for (final entry in merged.entries) {
       final word = entry.key;
@@ -123,6 +129,14 @@ final class WordTable {
         lenMask1 |= 1 << (len - 30);
       } else {
         hasLong = true;
+      }
+      final c0 = word.codeUnitAt(0);
+      if (c0 >= 0x61 && c0 <= 0x7A) {
+        firstLowerMask |= 1 << (c0 - 0x61);
+      } else if (c0 >= 0x41 && c0 <= 0x5A) {
+        firstUpperMask |= 1 << (c0 - 0x41);
+      } else {
+        hasOtherStart = true;
       }
     }
     var size = 16;
@@ -165,6 +179,9 @@ final class WordTable {
       lenMask0,
       lenMask1,
       hasLong,
+      firstLowerMask,
+      firstUpperMask,
+      hasOtherStart,
       caseless,
       extra,
     );
@@ -177,6 +194,9 @@ final class WordTable {
   final int _lenMask0;
   final int _lenMask1;
   final bool _hasLong;
+  final int _firstLowerMask;
+  final int _firstUpperMask;
+  final bool _hasOtherStart;
 
   /// Whether lookups fold ASCII uppercase letters to lowercase.
   final bool caseless;
@@ -200,21 +220,39 @@ final class WordTable {
 
   /// Looks up `[from, to)` of [s], returning its tag or `0` if absent.
   ///
-  /// Passing [precomputedHash] avoids rehashing characters already scanned.
-  int lookupString(String s, int from, int to, {int? precomputedHash}) {
+  /// Passing a non-negative [precomputedHash] avoids rehashing characters
+  /// already scanned.
+  int lookupString(String s, int from, int to, [int precomputedHash = -1]) {
     final len = to - from;
-    if (_mayHaveLength(len)) {
-      var h = precomputedHash ?? -1;
+    final extra = _extra;
+    if (!_mayHaveLength(len)) {
+      if (extra == null) {
+        return 0;
+      }
+      final raw = s.substring(from, to);
+      return extra[caseless ? raw.toLowerCase() : raw] ?? 0;
+    }
+    if (extra == null) {
+      final first = s.codeUnitAt(from);
+      final c0 = caseless ? foldAscii(first) : first;
+      if (c0 >= 0x61 && c0 <= 0x7A) {
+        if ((_firstLowerMask & (1 << (c0 - 0x61))) == 0) {
+          return 0;
+        }
+      } else if (c0 >= 0x41 && c0 <= 0x5A) {
+        if ((_firstUpperMask & (1 << (c0 - 0x41))) == 0) {
+          return 0;
+        }
+      } else if (!_hasOtherStart) {
+        return 0;
+      }
+    }
+    var h = precomputedHash;
+    if (caseless) {
       if (h < 0) {
         h = 0;
-        if (caseless) {
-          for (var i = from; i < to; i++) {
-            h = (h * 31 + foldAscii(s.codeUnitAt(i))) & 0x3FFFFFFF;
-          }
-        } else {
-          for (var i = from; i < to; i++) {
-            h = (h * 31 + s.codeUnitAt(i)) & 0x3FFFFFFF;
-          }
+        for (var i = from; i < to; i++) {
+          h = (h * 31 + foldAscii(s.codeUnitAt(i))) & 0x3FFFFFFF;
         }
       }
       var slot = h & _mask;
@@ -226,19 +264,38 @@ final class WordTable {
         if ((meta & 0xFF) == len) {
           final off = meta >>> 8;
           var match = true;
-          if (caseless) {
-            for (var i = 0; i < len; i++) {
-              if (foldAscii(s.codeUnitAt(from + i)) != _bytes[off + i]) {
-                match = false;
-                break;
-              }
+          for (var i = 0; i < len; i++) {
+            if (foldAscii(s.codeUnitAt(from + i)) != _bytes[off + i]) {
+              match = false;
+              break;
             }
-          } else {
-            for (var i = 0; i < len; i++) {
-              if (s.codeUnitAt(from + i) != _bytes[off + i]) {
-                match = false;
-                break;
-              }
+          }
+          if (match) {
+            return _slotTag[slot];
+          }
+        }
+        slot = (slot + 1) & _mask;
+      }
+    } else {
+      if (h < 0) {
+        h = 0;
+        for (var i = from; i < to; i++) {
+          h = (h * 31 + s.codeUnitAt(i)) & 0x3FFFFFFF;
+        }
+      }
+      var slot = h & _mask;
+      while (true) {
+        final meta = _slotMeta[slot];
+        if (meta == -1) {
+          break;
+        }
+        if ((meta & 0xFF) == len) {
+          final off = meta >>> 8;
+          var match = true;
+          for (var i = 0; i < len; i++) {
+            if (s.codeUnitAt(from + i) != _bytes[off + i]) {
+              match = false;
+              break;
             }
           }
           if (match) {
@@ -248,7 +305,6 @@ final class WordTable {
         slot = (slot + 1) & _mask;
       }
     }
-    final extra = _extra;
     if (extra != null) {
       final raw = s.substring(from, to);
       return extra[caseless ? raw.toLowerCase() : raw] ?? 0;
@@ -259,21 +315,44 @@ final class WordTable {
   /// Looks up `[from, to)` of ASCII [bytes], returning its tag or `0` if
   /// absent.
   ///
-  /// Passing [precomputedHash] avoids rehashing bytes already scanned.
-  int lookupAscii(Uint8List bytes, int from, int to, {int? precomputedHash}) {
+  /// Passing a non-negative [precomputedHash] avoids rehashing bytes already
+  /// scanned.
+  int lookupAscii(
+    Uint8List bytes,
+    int from,
+    int to, [
+    int precomputedHash = -1,
+  ]) {
     final len = to - from;
-    if (_mayHaveLength(len)) {
-      var h = precomputedHash ?? -1;
+    final extra = _extra;
+    if (!_mayHaveLength(len)) {
+      if (extra == null) {
+        return 0;
+      }
+      final raw = String.fromCharCodes(bytes, from, to);
+      return extra[caseless ? raw.toLowerCase() : raw] ?? 0;
+    }
+    if (extra == null) {
+      final first = bytes[from];
+      final c0 = caseless ? foldAscii(first) : first;
+      if (c0 >= 0x61 && c0 <= 0x7A) {
+        if ((_firstLowerMask & (1 << (c0 - 0x61))) == 0) {
+          return 0;
+        }
+      } else if (c0 >= 0x41 && c0 <= 0x5A) {
+        if ((_firstUpperMask & (1 << (c0 - 0x41))) == 0) {
+          return 0;
+        }
+      } else if (!_hasOtherStart) {
+        return 0;
+      }
+    }
+    var h = precomputedHash;
+    if (caseless) {
       if (h < 0) {
         h = 0;
-        if (caseless) {
-          for (var i = from; i < to; i++) {
-            h = (h * 31 + foldAscii(bytes[i])) & 0x3FFFFFFF;
-          }
-        } else {
-          for (var i = from; i < to; i++) {
-            h = (h * 31 + bytes[i]) & 0x3FFFFFFF;
-          }
+        for (var i = from; i < to; i++) {
+          h = (h * 31 + foldAscii(bytes[i])) & 0x3FFFFFFF;
         }
       }
       var slot = h & _mask;
@@ -285,19 +364,38 @@ final class WordTable {
         if ((meta & 0xFF) == len) {
           final off = meta >>> 8;
           var match = true;
-          if (caseless) {
-            for (var i = 0; i < len; i++) {
-              if (foldAscii(bytes[from + i]) != _bytes[off + i]) {
-                match = false;
-                break;
-              }
+          for (var i = 0; i < len; i++) {
+            if (foldAscii(bytes[from + i]) != _bytes[off + i]) {
+              match = false;
+              break;
             }
-          } else {
-            for (var i = 0; i < len; i++) {
-              if (bytes[from + i] != _bytes[off + i]) {
-                match = false;
-                break;
-              }
+          }
+          if (match) {
+            return _slotTag[slot];
+          }
+        }
+        slot = (slot + 1) & _mask;
+      }
+    } else {
+      if (h < 0) {
+        h = 0;
+        for (var i = from; i < to; i++) {
+          h = (h * 31 + bytes[i]) & 0x3FFFFFFF;
+        }
+      }
+      var slot = h & _mask;
+      while (true) {
+        final meta = _slotMeta[slot];
+        if (meta == -1) {
+          break;
+        }
+        if ((meta & 0xFF) == len) {
+          final off = meta >>> 8;
+          var match = true;
+          for (var i = 0; i < len; i++) {
+            if (bytes[from + i] != _bytes[off + i]) {
+              match = false;
+              break;
             }
           }
           if (match) {
@@ -307,7 +405,6 @@ final class WordTable {
         slot = (slot + 1) & _mask;
       }
     }
-    final extra = _extra;
     if (extra != null) {
       final raw = String.fromCharCodes(bytes, from, to);
       return extra[caseless ? raw.toLowerCase() : raw] ?? 0;
@@ -336,13 +433,17 @@ final class WordSet {
 
   /// Whether `[from, to)` of [s] is present in this set.
   @pragma('vm:prefer-inline')
-  bool has(String s, int from, int to, {int? precomputedHash}) =>
-      table.lookupString(s, from, to, precomputedHash: precomputedHash) != 0;
+  bool has(String s, int from, int to, [int precomputedHash = -1]) =>
+      table.lookupString(s, from, to, precomputedHash) != 0;
 
   /// Whether `[from, to)` of ASCII [bytes] is present in this set.
   @pragma('vm:prefer-inline')
-  bool hasAscii(Uint8List bytes, int from, int to, {int? precomputedHash}) =>
-      table.lookupAscii(bytes, from, to, precomputedHash: precomputedHash) != 0;
+  bool hasAscii(
+    Uint8List bytes,
+    int from,
+    int to, [
+    int precomputedHash = -1,
+  ]) => table.lookupAscii(bytes, from, to, precomputedHash) != 0;
 
   /// Whether [word] is present in this set.
   bool contains(String word) => table.lookup(word) != 0;

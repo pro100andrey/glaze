@@ -1,0 +1,345 @@
+/// Comprehensive invariants, fuzzing, static audits, and cross-mode
+/// equivalence tests covering all 33 built-in languages.
+@TestOn('vm')
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:glaze/glaze.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+const _samples = <String, String>{
+  'c': '#include <stdio.h>\n/* comment */\nint main(void) { return 0; }\n',
+  'cpp':
+      'export module demo;\n[[nodiscard]] auto s = R"x(\nraw\n)x";\n'
+      'int f() { return std::min(1, 2); }\n',
+  'csharp':
+      '/// <summary>Doc</summary>\n'
+      'public record Item(string Name);\n'
+      'var s = \$"hello {1 + 2}";\n',
+  'java':
+      '/** Javadoc */\npublic class A {\n'
+      '  String s = """\nhello\n""";\n}\n',
+  'kotlin':
+      '/* outer /* inner */\nend */\n'
+      'fun main() { val s = "\${1 + 2} \$x" }\n',
+  'groovy':
+      '#!/usr/bin/env groovy\ndef m = [a: 1]\n'
+      'def s = """\n\$a.b \${m}\n"""\n',
+  'swift':
+      '/* a /* b */\nc */\n@MainActor struct App {\n'
+      '  let s = #"hi \\#(1)"#\n}\n',
+  'dart':
+      '/// Doc\n/* a /* b */ c */\n'
+      'final s = r"raw";\nfinal t = "\${1 + 2} \$s";\n',
+  'javascript':
+      '/** JSDoc */\nconst r = /a[/*]b/g;\n'
+      'const el = <div className="x">{`v=\${1}`}</div>;\n',
+  'typescript':
+      'type Id = string | number;\n'
+      'const x = <string>"hi";\n'
+      'export const App = () => <span>{x}</span>;\n',
+  'rust':
+      "/// doc\n//! inner\nfn f<'a>(s: &'a str) {\n"
+      '  println!(r#"hi "# there"#);\n}\n',
+  'go':
+      '//go:build linux\npackage main\n'
+      'func main() { s := `\nraw\n`; _ = s }\n',
+  'gomod':
+      'module example.com/app\ngo 1.24\nrequire (\n'
+      '  example.com/lib v1.2.3 // indirect\n)\n',
+  'python':
+      '@dec\ndef f(x: int) -> str:\n'
+      '    return rf"hi {x!r:>4}"\n'
+      'match x:\n    case 1: pass\n',
+  'json':
+      '/* jsonc */\n{"a": -1.5e+2, "b": 0xFF, "c": [true, null, "hi\\n"]}\n',
+  'yaml':
+      '---\nname: glaze\ncount: 1_000\ninf: .Inf\n'
+      'body: |\n  line 1\n  line 2\n',
+  'toml':
+      '[package]\nname = "glaze"\nnum = 0x10_20\n'
+      'ts = 2026-01-02T03:04:05Z\nmulti = """\nhi\n"""\n',
+  'ini':
+      '[section]\n# comment\nexport FOO = "bar" # tail\n'
+      'url = http://a/#b\n',
+  'dotenv': 'API_KEY=secret\nMULTI="line 1\nline 2"\nPORT=8080\n',
+  'sql':
+      '/* a /* b */\nc */\nCREATE TABLE t (id INT PRIMARY KEY, key TEXT);\n'
+      "SELECT \$\$hello\nworld\$\$, E'a\\'b';\n",
+  'bash':
+      '#!/usr/bin/env bash\ncat <<\'JSON\'\n{"a": 1}\nJSON\n'
+      'echo "\$(expr 1 + 2)" \$HOME\n',
+  'ruby':
+      '=begin\ndoc\n=end\nclass A\n  def f(k: :sym)\n'
+      '    "hi #{k} #{@x}"\n  end\nend\n',
+  'lua':
+      '--[=[\ncomment ]]\n]=]\nlocal s = [==[\nstr\n]==]\n'
+      'local n = 0x1.fp+2\n',
+  'assembly':
+      '.text\n.globl main\nmain:\n  /* c */\n'
+      '  mov rax, xmm7\n  add r8d, #42\n',
+  'ld':
+      '/* ld */\nENTRY(_start)\nMEMORY { RAM (rwx) : org = 0x1000, len = 64K }\n'
+      'SECTIONS { .text : { *(.text) } /DISCARD/ : { *(.note) } }\n',
+  'diff':
+      'diff --git a/a b/a\nindex 1..2 100644\n'
+      '@@ -1,2 +1,2 @@ fn()\n--- old\n+++ new\n-gone\n',
+  'css': '/* css */\n.card > a:hover {\n  --c: #09f;\n  width: 100px;\n}\n',
+  'html':
+      '<!DOCTYPE html>\n<div style="color: red">\n'
+      '<script type="importmap">{"a": 1}</script>\n'
+      '<script>const x = 1;</script>\n'
+      '<style>.a { margin: 2px; }</style>\n</div>\n',
+  'php':
+      '<div class="<?php echo \$c; ?>">\n<?php\n/** doc */\n'
+      '\$s = "hi {\$a}";\n?>\n<span>ok</span></div>\n',
+  'cmake':
+      '#[[ bracket\ncomment ]]\ncmake_minimum_required(VERSION 3.20)\n'
+      'set(VAR [==[hello]==] "\${OTHER}")\n',
+  'dockerfile':
+      '# syntax=docker/dockerfile:1\nFROM alpine AS base\n'
+      'ENV A=1 B="two"\nRUN echo \$A\n',
+  'makefile': '.PHONY: all\nCC := gcc\nall: main.c\n\t@echo \$(CC) \$@\n',
+  'markdown':
+      '---\ntitle: demo\n---\n# Title\n**bold** *it* `code` '
+      '<https://example.com>\n```dart\nfinal x = 1;\n```\n',
+};
+
+const _alphabet =
+    'aZ_09 \t\n\r\n\'"`\$\\{}[]()#:-*/<>|&;=@!?.,~%^+rfbu#!---``` '
+    '<<EOF\n\${"""\'\'\'/*//**/<!--';
+
+String? _checkInvariants(
+  Language lang,
+  String source, {
+  bool checkEdits = true,
+  bool checkAsciiUtf8 = true,
+}) {
+  final doc = SourceDocument.fromString(source);
+  final batch = lang.highlight(source);
+  final inc = Highlighter(lang, doc);
+  final states = StateTable();
+  final sFull = TokenScanner('', states);
+  final sSkip = TokenScanner('', states)..skipTokens = true;
+  final sAgain = TokenScanner('', states);
+  var state = StateId.root;
+  final startStates = <StateId>[];
+  final endStates = <StateId>[];
+
+  for (var i = 0; i < doc.lineCount; i++) {
+    startStates.add(state);
+    final lineText = doc.line(i);
+    doc
+      ..feedScanner(sFull, i, first: i == 0)
+      ..feedScanner(sSkip, i, first: i == 0);
+    final nextFull = lang.lexer.lexLine(sFull, state);
+    final nextSkip = lang.lexer.skipLine(sSkip, state);
+    if (nextSkip != nextFull) {
+      return 'line $i: skipLine state $nextSkip != lexLine state $nextFull';
+    }
+    final packed = sFull.packed;
+    var pos = 0;
+    var lastKind = -1;
+    for (var t = 0; t < packed.count; t++) {
+      final end = packed.tokenEnd(t);
+      final kind = packed.tokenKindIndex(t);
+      if (end <= pos) {
+        return 'line $i: non-increasing token end $end after $pos';
+      }
+      if (end > sFull.length) {
+        return 'line $i: token end $end > line length ${sFull.length}';
+      }
+      if (kind == lastKind) {
+        return 'line $i: adjacent duplicate TokenKind index $kind at $pos';
+      }
+      pos = end;
+      lastKind = kind;
+    }
+    // Determinism check.
+    doc.feedScanner(sAgain, i, first: i == 0);
+    final againState = lang.lexer.lexLine(sAgain, state);
+    if (againState != nextFull || sAgain.packedCount != packed.count) {
+      return 'line $i: non-deterministic lexing';
+    }
+    for (var t = 0; t < packed.count; t++) {
+      if (sAgain.packed.arena[t] != packed.arena[t]) {
+        return 'line $i: non-deterministic packed word $t';
+      }
+    }
+    // Highlighted vs Highlighter parity.
+    final bTok = batch.lineTokens(i);
+    final hTok = inc.lineTokens(i);
+    if (bTok.count != hTok.count) {
+      return 'line $i: Highlighted count ${bTok.count} != Highlighter '
+          '${hTok.count}';
+    }
+    for (var t = 0; t < bTok.count; t++) {
+      if (bTok.arena[bTok.offset + t] != hTok.arena[hTok.offset + t]) {
+        return 'line $i: Highlighted/Highlighter mismatch at token $t '
+            '($lineText)';
+      }
+    }
+    endStates.add(nextFull);
+    state = nextFull;
+  }
+
+  // Mid-file resumption check.
+  if (doc.lineCount >= 2) {
+    final from = doc.lineCount ~/ 2;
+    var resumed = startStates[from];
+    for (var i = from; i < doc.lineCount; i++) {
+      doc.feedScanner(sFull, i, first: i == 0);
+      resumed = lang.lexer.lexLine(sFull, resumed);
+      if (resumed != endStates[i]) {
+        return 'resumed at line $from: line $i state mismatch';
+      }
+    }
+  }
+
+  // Pure-ASCII UTF-8 zero-string check.
+  if (checkAsciiUtf8 && doc.isAscii) {
+    final bytes = utf8.encode(source);
+    final utf8Batch = lang.highlightUtf8(bytes);
+    if (utf8Batch.runCount != batch.runCount) {
+      return 'UTF-8 batch runCount mismatch';
+    }
+    final utf8Doc = SourceDocument.fromUtf8(bytes);
+    final utf8H = Highlighter(lang, utf8Doc)..catchUp(1000);
+    for (var i = 0; i < utf8Doc.lineCount; i++) {
+      final ut = utf8H.lineTokens(i);
+      final bt = batch.lineTokens(i);
+      if (ut.count != bt.count) {
+        return 'line $i: UTF-8 Highlighter token count mismatch';
+      }
+      for (var t = 0; t < ut.count; t++) {
+        if (ut.arena[ut.offset + t] != bt.arena[bt.offset + t]) {
+          return 'line $i: UTF-8 Highlighter token word mismatch at $t';
+        }
+      }
+    }
+    if (utf8Doc.linesMade != 0) {
+      return 'ASCII UTF-8 materialized ${utf8Doc.linesMade} line strings';
+    }
+    if (utf8H.linesSliced != 0) {
+      return 'ASCII UTF-8 scanner sliced ${utf8H.linesSliced} strings';
+    }
+  }
+
+  // Incremental edit convergence check.
+  if (checkEdits && doc.lineCount >= 3) {
+    final editable = EditableSourceDocument(source);
+    final h = Highlighter(lang, editable);
+    final start = doc.lineCount ~/ 3;
+    final removeEnd = editable.lineStart(start + 1);
+    final removeStart = editable.lineStart(start);
+    editable.replaceRange(removeStart, removeEnd, '/* edited */\n');
+    final expected = lang.highlight(editable.text);
+    for (var i = 0; i < expected.lineCount; i++) {
+      final got = h.lineTokens(i);
+      final want = expected.lineTokens(i);
+      if (got.count != want.count) {
+        return 'edit line $i: token count mismatch';
+      }
+      for (var t = 0; t < got.count; t++) {
+        if (got.arena[got.offset + t] != want.arena[want.offset + t]) {
+          return 'edit line $i: token word mismatch at $t';
+        }
+      }
+    }
+    h.dispose();
+  }
+  return null;
+}
+
+List<String> _libDartFiles() {
+  final out = <String>[];
+  for (final entity in Directory('lib').listSync(recursive: true)) {
+    if (entity is File && entity.path.endsWith('.dart')) {
+      out.add(entity.path);
+    }
+  }
+  out.sort();
+  return out;
+}
+
+void main() {
+  test('registers all 33 built-in languages', () {
+    expect(languages.length, 33);
+    expect(LanguageRegistry.standard.all.length, 34);
+    expect(
+      {for (final l in languages) l.name},
+      _samples.keys.toSet(),
+    );
+  });
+
+  test('lib/ contains zero RegExp references and zero >= 32-bit shifts', () {
+    final violations = <String>[];
+    for (final path in _libDartFiles()) {
+      final text = File(path).readAsStringSync();
+      final snap = dartLanguage.highlight(text);
+      for (var line = 0; line < snap.lineCount; line++) {
+        final lt = snap.lineText(line);
+        final runs = snap.runsOf(line);
+        for (var i = 0; i < runs.length; i++) {
+          final r = runs[i];
+          if (r.kind == TokenKind.comment ||
+              r.kind == TokenKind.docComment ||
+              r.kind == TokenKind.string) {
+            continue;
+          }
+          final slice = lt.substring(r.start, r.end);
+          if (slice == 'RegExp') {
+            violations.add('${p.relative(path)}:${line + 1}: RegExp usage');
+          }
+          if (r.kind == TokenKind.operator &&
+              (slice == '<<' || slice == '>>' || slice == '>>>') &&
+              i + 1 < runs.length &&
+              runs[i + 1].kind == TokenKind.number) {
+            final numText = lt
+                .substring(runs[i + 1].start, runs[i + 1].end)
+                .replaceAll('_', '');
+            final amount = int.tryParse(numText);
+            if (amount != null && amount >= 32) {
+              violations.add(
+                '${p.relative(path)}:${line + 1}: shift by $amount',
+              );
+            }
+          }
+        }
+      }
+    }
+    expect(violations, isEmpty, reason: violations.join('\n'));
+  });
+
+  for (final lang in languages) {
+    final sample = _samples[lang.name]!;
+    group(lang.name, () {
+      test('fixture and truncations satisfy all invariants', () {
+        expect(_checkInvariants(lang, sample), isNull);
+        final rng = Random(lang.name.hashCode & 0xFFFF);
+        for (var k = 0; k < 20; k++) {
+          final cut = sample.substring(0, rng.nextInt(sample.length));
+          final err = _checkInvariants(lang, cut, checkEdits: false);
+          expect(err, isNull, reason: 'cut ${cut.length}: $err');
+        }
+      });
+
+      test('1,500 random fuzz inputs satisfy all invariants', () {
+        final rng = Random((lang.name.hashCode & 0xFFFF) + 77);
+        for (var n = 0; n < 1500; n++) {
+          final len = rng.nextInt(120);
+          final source = String.fromCharCodes([
+            for (var i = 0; i < len; i++)
+              _alphabet.codeUnitAt(rng.nextInt(_alphabet.length)),
+          ]);
+          final err = _checkInvariants(lang, source);
+          expect(err, isNull, reason: 'fuzz #$n: $err');
+        }
+      });
+    });
+  }
+}

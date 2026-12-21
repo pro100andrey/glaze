@@ -255,23 +255,20 @@ abstract base class CFamilyLexer extends Lexer {
     var typeNext = false;
     while (!s.atEnd) {
       final c = s.current;
-      final next = s.peek(1);
       final afterIntroducer = typeNext;
-      if (!isBlankUnit(c)) {
-        typeNext = false;
-      }
-      if (isBlankUnit(c)) {
+      if (c == 0x20 || c == 0x09) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _slash && next == _slash) {
-        final doc = s.peek(2) == _slash && s.peek(3) != _slash;
-        s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
-        if (lineContinuation && s.unitAt(s.length - 1) == _backslash) {
-          return s.states.node(_lineComment, flags: doc ? 1 : 0);
+        continue;
+      }
+      typeNext = false;
+      if (isIdentStartUnit(c)) {
+        final raw = skip
+            ? _skipNameOrPrefix(s)
+            : _nameOrPrefix(s, afterIntroducer);
+        if (raw is LexStateNode) {
+          return raw;
         }
-      } else if (c == _slash && next == _star) {
-        final doc = s.peek(2) == _star && s.peek(3) != _slash;
-        s.emitLength(doc ? TokenKind.docComment : TokenKind.comment, 2);
-        return s.states.node(_comment, flags: 2 | (doc ? 1 : 0));
+        typeNext = raw == true;
       } else if (c == _doubleQuote) {
         return _openString(s, s.pos);
       } else if (c == _quote) {
@@ -282,16 +279,23 @@ abstract base class CFamilyLexer extends Lexer {
         } else {
           s.emitLength(TokenKind.plain, 1);
         }
-      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(next)) {
-        s.emit(TokenKind.number, s.numberEnd());
-      } else if (isIdentStartUnit(c)) {
-        final raw = skip
-            ? _skipNameOrPrefix(s)
-            : _nameOrPrefix(s, afterIntroducer);
-        if (raw is LexStateNode) {
-          return raw;
+      } else if (c == _slash) {
+        final next = s.peek(1);
+        if (next == _slash) {
+          final doc = s.peek(2) == _slash && s.peek(3) != _slash;
+          s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
+          if (lineContinuation && s.unitAt(s.length - 1) == _backslash) {
+            return s.states.node(_lineComment, flags: doc ? 1 : 0);
+          }
+        } else if (next == _star) {
+          final doc = s.peek(2) == _star && s.peek(3) != _slash;
+          s.emitLength(doc ? TokenKind.docComment : TokenKind.comment, 2);
+          return s.states.node(_comment, flags: 2 | (doc ? 1 : 0));
+        } else {
+          s.emitLength(TokenKind.operator, 1);
         }
-        typeNext = raw == true;
+      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(s.peek(1))) {
+        s.emit(TokenKind.number, s.numberEnd());
       } else if (c == _at) {
         final string = csharpStrings ? _csharpString(s) : null;
         if (string != null) {
@@ -317,7 +321,9 @@ abstract base class CFamilyLexer extends Lexer {
           return null;
         }
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (c == _openBracket && next == _openBracket && cppAttributes) {
+      } else if (c == _openBracket &&
+          cppAttributes &&
+          s.peek(1) == _openBracket) {
         if (skip) {
           s.emitLength(TokenKind.punctuation, 2);
           continue;

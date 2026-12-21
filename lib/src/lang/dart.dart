@@ -103,48 +103,51 @@ final class _DartLexer extends Lexer {
   LexStateNode? _code(TokenScanner s, {required bool skip}) {
     while (!s.atEnd) {
       final c = s.current;
-      final next = s.peek(1);
-      if (isBlankUnit(c)) {
+      if (c == 0x20 || c == 0x09) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _slash && next == _slash) {
-        final doc = s.peek(2) == _slash && s.peek(3) != _slash;
-        s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
-      } else if (c == _slash && next == _star) {
-        final doc = s.peek(2) == _star && s.peek(3) != _slash;
-        s.emitLength(doc ? TokenKind.docComment : TokenKind.comment, 2);
-        return s.states.node(_comment, flags: 2 | (doc ? 1 : 0));
-      } else if (c == _quote || c == _doubleQuote) {
-        return _openString(s, 0);
-      } else if (c == _r && (next == _quote || next == _doubleQuote)) {
-        return _openString(s, 1);
-      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(next)) {
-        s.emit(TokenKind.number, s.numberEnd());
       } else if (_isNameStart(c)) {
+        if (c == _r) {
+          final next = s.peek(1);
+          if (next == _quote || next == _doubleQuote) {
+            return _openString(s, 1);
+          }
+        }
         if (skip) {
           s.emit(TokenKind.plain, s.scanDollarIdentifier());
         } else {
           _name(s);
-        }
-      } else if (c == _at) {
-        if (skip) {
-          s.emitLength(TokenKind.plain, 1);
-        } else {
-          s.emit(TokenKind.annotation, _dottedNameEnd(s, s.pos + 1));
-        }
-      } else if (c == _hash) {
-        if (skip) {
-          s.emitLength(TokenKind.plain, 1);
-        } else {
-          final end = _isNameStart(next)
-              ? _dottedNameEnd(s, s.pos + 1)
-              : s.scanFlags(charCOp, s.pos + 1);
-          s.emit(TokenKind.constant, end);
         }
       } else if (c == _openBrace || c == _closeBrace) {
         if (s.balance()) {
           return null;
         }
         s.emitLength(TokenKind.punctuation, 1);
+      } else if (c == _quote || c == _doubleQuote) {
+        return _openString(s, 0);
+      } else if (c == _slash) {
+        final next = s.peek(1);
+        if (next == _slash) {
+          final doc = s.peek(2) == _slash && s.peek(3) != _slash;
+          s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
+        } else if (next == _star) {
+          final doc = s.peek(2) == _star && s.peek(3) != _slash;
+          s.emitLength(doc ? TokenKind.docComment : TokenKind.comment, 2);
+          return s.states.node(_comment, flags: 2 | (doc ? 1 : 0));
+        } else {
+          s.emitLength(TokenKind.operator, 1);
+        }
+      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(s.peek(1))) {
+        s.emit(TokenKind.number, s.numberEnd());
+      } else if (c == _at) {
+        s.emit(
+          skip ? TokenKind.plain : TokenKind.annotation,
+          _dottedNameEnd(s, s.pos + 1),
+        );
+      } else if (c == _hash) {
+        final end = _isNameStart(s.peek(1))
+            ? _dottedNameEnd(s, s.pos + 1)
+            : s.scanFlags(charCOp, s.pos + 1);
+        s.emit(skip ? TokenKind.plain : TokenKind.constant, end);
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
         s.emitLength(TokenKind.operator, 1);
       } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0) {
@@ -164,12 +167,13 @@ final class _DartLexer extends Lexer {
     final call =
         after == _openParen || after == _less && _hasGenericCall(s, end);
     final wf = s.wordFlags;
-    final typeOrPlain = (wf & wordStartsUpper) != 0
-        ? TokenKind.type
-        : TokenKind.plain;
+    final startsUpper = (wf & wordStartsUpper) != 0;
+    final typeOrPlain = startsUpper ? TokenKind.type : TokenKind.plain;
     final TokenKind kind;
     if (member) {
       kind = call ? TokenKind.function : typeOrPlain;
+    } else if (startsUpper) {
+      kind = TokenKind.type;
     } else {
       final tag = s.lookupLastWord(_words, start, end);
       if ((tag & _reservedBit) != 0) {
@@ -180,10 +184,10 @@ final class _DartLexer extends Lexer {
         kind = TokenKind.type;
       } else if (!call && (tag & _contextualBit) != 0) {
         kind = TokenKind.keyword;
-      } else if (call && (wf & wordStartsUpper) == 0) {
+      } else if (call) {
         kind = TokenKind.function;
       } else {
-        kind = typeOrPlain;
+        kind = TokenKind.plain;
       }
     }
     s.emit(kind, end);

@@ -430,16 +430,19 @@ final class Highlighter {
         _slotRef[slot] = 1;
         if (_activeTop + count <= _slabWords) {
           final newOffset = _activeTop;
-          _activeSlab.setRange(
-            newOffset,
-            newOffset + count,
-            _warmSlab,
-            oldOffset,
-          );
+          final active = _activeSlab;
+          final warm = _warmSlab;
+          if (count <= 32) {
+            for (var i = 0; i < count; i++) {
+              active[newOffset + i] = warm[oldOffset + i];
+            }
+          } else {
+            active.setRange(newOffset, newOffset + count, warm, oldOffset);
+          }
           _activeTop = newOffset + count;
           _slotGen[slot] = _generation;
           _slotOffset[slot] = newOffset;
-          return LineTokens(_activeSlab, newOffset, count);
+          return LineTokens(active, newOffset, count);
         }
         return LineTokens(_warmSlab, oldOffset, count);
       }

@@ -1,0 +1,96 @@
+/// Isolated worker executed by `benchmark/alloc_benchmark.dart` so VM Service
+/// allocation profiling never mixes RPC/JSON traffic with glaze hot loops.
+library;
+
+import 'dart:convert';
+import 'dart:developer';
+import 'dart:isolate';
+
+import 'package:glaze/glaze.dart';
+
+const _lines = 12000;
+
+const _dartChunk = r'''
+/// Doc comment line.
+final class Item {
+  const Item(this.id);
+  final int id;
+  int hash(int x) => (x * 31 + id + 1_000) & 0x3FFFFFFF;
+  String format() => 'item=$id';
+}
+''';
+
+String _buildText(int lines, String prefix) {
+  final chunkLines = '\n'.allMatches(_dartChunk).length;
+  final repeats = (lines + chunkLines - 1) ~/ chunkLines;
+  final buf = StringBuffer(prefix);
+  for (var i = 0; i < repeats; i++) {
+    buf.write(_dartChunk);
+  }
+  return buf.toString().split('\n').take(lines).join('\n');
+}
+
+void main(List<String> args, SendPort parent) {
+  final commands = ReceivePort();
+  final textA = _buildText(_lines, '//a\n');
+  final textB = _buildText(_lines, '//b\n');
+  final bytesA = utf8.encode(textA);
+  final bytesB = utf8.encode(textB);
+
+  final scrollDoc = SourceDocument.fromString(textA);
+  final scrollH = Highlighter(dartLanguage, scrollDoc)..catchUp(1000);
+
+  final utf8DocA = SourceDocument.fromUtf8(bytesA);
+  final utf8DocB = SourceDocument.fromUtf8(bytesB);
+  final utf8H = Highlighter(dartLanguage, utf8DocA)..catchUp(1000);
+  var flip = false;
+
+  var scrollChecksum = 0;
+  var catchUpChecksum = 0;
+
+  void runScroll() {
+    var acc = 0;
+    for (var start = 0; start < 4000; start += 60) {
+      for (var line = start; line < start + 60; line++) {
+        acc += scrollH.lineTokens(line).count;
+      }
+    }
+    scrollChecksum ^= acc;
+  }
+
+  void runCatchUp() {
+    flip = !flip;
+    utf8H
+      ..updateSource(flip ? utf8DocB : utf8DocA)
+      ..catchUp(1000);
+    catchUpChecksum ^= utf8H.isCaughtUp ? 1 : 0;
+  }
+
+  commands.listen((message) {
+    final cmd = message as int;
+    if (cmd == 0) {
+      for (var i = 0; i < 10; i++) {
+        runScroll();
+        runCatchUp();
+      }
+      parent.send(scrollChecksum ^ catchUpChecksum);
+    } else if (cmd == 1) {
+      runScroll();
+      parent.send(scrollChecksum);
+    } else if (cmd == 2) {
+      runCatchUp();
+      parent.send(catchUpChecksum);
+    } else if (cmd == 3) {
+      parent.send(utf8DocA.linesMade + utf8DocB.linesMade + utf8H.linesSliced);
+    } else if (cmd == 9) {
+      parent.send(0);
+    } else {
+      commands.close();
+      parent.send(0);
+    }
+  });
+
+  parent
+    ..send(Service.getIsolateId(Isolate.current))
+    ..send(commands.sendPort);
+}
