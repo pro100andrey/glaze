@@ -1,0 +1,6 @@
+# This repository's project in tm, written by
+# `tm project use`. Committed on purpose: it is what lets
+# the CLI and the claim hook agree on which project this
+# checkout means, instead of each guessing.
+version: 1
+project: 01a29a85-8308-7ee9-b052-5efb0a47f4ea  # glaze
