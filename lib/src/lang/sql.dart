@@ -1,0 +1,527 @@
+/// SQL language definition and lexer.
+library;
+
+import '../kernel/char_table.dart';
+import '../kernel/language.dart';
+import '../kernel/scanner.dart';
+import '../kernel/state_table.dart';
+import '../kernel/token.dart';
+import '../kernel/word_table.dart';
+
+/// SQL across PostgreSQL, MySQL, SQLite, and SQL Server dialects:
+/// case-insensitive keywords/types/literals via one caseless [WordTable],
+/// zero-substring `key` disambiguation, doubled-quote strings, `E'...'`
+/// escapes, `$$...$$` / `$tag$...$tag$` dollar-quoted strings, nested block
+/// comments, placeholders, and `::` casts.
+const sqlLanguage = Language(
+  name: 'sql',
+  aliases: [
+    'psql',
+    'pgsql',
+    'postgresql',
+    'postgres',
+    'mysql',
+    'sqlite',
+    'tsql',
+    'plsql',
+  ],
+  extensions: ['sql', 'psql', 'pgsql'],
+  lexer: _SqlLexer(),
+);
+
+const _comment = 0; // flags: nesting depth
+const _string = 1; // flags: 1 when backslash escapes enabled
+const _dollarQuoted = 2; // text: closing `$tag$`
+
+const _kwBit = 1;
+const _typeBit = 2;
+const _litBit = 4;
+const _fnBit = 8;
+const _keyBit = 16;
+
+final _words = WordTable.combine(
+  const [
+    (
+      [
+        'add', 'alter', 'analyze', 'and', 'any', 'as', 'asc', //
+        'auto_increment', 'autoincrement', 'begin', 'between', 'by', 'cascade',
+        'case', 'cast', 'check', 'collate', 'column', 'commit', 'conflict',
+        'constraint', 'copy', 'create', 'cross', 'cube', 'current_date',
+        'current_time', 'current_timestamp', 'current_user', 'database',
+        'declare', 'default', 'delete', 'desc', 'distinct', 'do', 'drop',
+        'else', 'elseif', 'elsif', 'end', 'escape', 'except', 'exception',
+        'exec', 'execute', 'exists', 'explain', 'fetch', 'filter', 'first',
+        'following', 'for', 'foreign', 'from', 'full', 'function', 'generated',
+        'grant', 'group', 'grouping', 'having', 'identity', 'if', 'ilike',
+        'in', 'index', 'inner', 'insert', 'intersect', 'into', 'is', 'isnull',
+        'join', 'key', 'language', 'last', 'lateral', 'left', 'like', 'limit',
+        'lock', 'loop', 'materialized', 'matched', 'merge', 'natural', 'next',
+        'not', 'nothing', 'notnull', 'nulls', 'of', 'offset', 'on', 'only',
+        'or', 'order', 'outer', 'over', 'partition', 'pragma', 'precision',
+        'preceding', 'primary', 'procedure', 'raise', 'range', 'recursive',
+        'references', 'release', 'rename', 'replace', 'restrict', 'return',
+        'returning', 'returns', 'revoke', 'right', 'rollback', 'row', 'rows',
+        'savepoint', 'schema', 'select', 'sequence', 'set', 'show', 'some',
+        'stored', 'table', 'tablesample', 'temp', 'temporary', 'then', 'to',
+        'top', 'transaction', 'trigger', 'truncate', 'unbounded', 'union',
+        'unique', 'unsigned', 'update', 'use', 'using', 'vacuum', 'values',
+        'varying', 'view', 'virtual', 'when', 'where', 'while', 'window',
+        'with', 'without', 'work', 'zone',
+      ],
+      _kwBit,
+    ),
+    (
+      [
+        'array', 'bigint', 'bigserial', 'binary', 'bit', 'blob', 'bool', //
+        'boolean', 'bytea', 'char', 'character', 'cidr', 'citext', 'clob',
+        'date', 'datetime', 'datetime2', 'decimal', 'double', 'enum', 'float',
+        'float4', 'float8', 'geometry', 'inet', 'int', 'int2', 'int4', 'int8',
+        'integer', 'interval', 'json', 'jsonb', 'longtext', 'macaddr',
+        'mediumint', 'mediumtext', 'money', 'nchar', 'number', 'numeric',
+        'nvarchar', 'nvarchar2', 'oid', 'real', 'serial', 'smalldatetime',
+        'smallint', 'smallserial', 'text', 'time', 'timestamp', 'timestamptz',
+        'timetz', 'tinyint', 'tsvector', 'uuid', 'varbinary', 'varchar',
+        'varchar2', 'xml',
+      ],
+      _typeBit,
+    ),
+    (['true', 'false', 'null'], _litBit),
+    (['left', 'replace', 'right'], _fnBit),
+    (['key'], _keyBit),
+  ],
+  caseless: true,
+);
+
+final class _SqlLexer extends Lexer {
+  const _SqlLexer();
+
+  @override
+  StateId lexLine(TokenScanner s, StateId state) {
+    final frame = s.states[state];
+    final line = _Line(s);
+    if (frame != null) {
+      final open = switch (frame.mode) {
+        _comment => line.commentRest(frame),
+        _string => line.stringRest(frame),
+        _ => line.dollarRest(frame),
+      };
+      if (open != null) {
+        return s.states.idOf(open);
+      }
+    }
+    return s.states.idOf(line.code());
+  }
+}
+
+final class _Line {
+  _Line(this.s);
+
+  final TokenScanner s;
+  var value = false;
+  var _noBracketClose = false;
+
+  LexStateNode? commentRest(LexStateNode frame) {
+    final depth = _commentFrom(s.pos, frame.flags);
+    return depth == 0 ? null : frame.withFlags(depth);
+  }
+
+  int _commentFrom(int from, int depth) {
+    var d = depth;
+    var i = from;
+    final len = s.length;
+    while (i < len && d > 0) {
+      final c = s.unitAt(i);
+      if (c == _star && i + 1 < len && s.unitAt(i + 1) == _slash) {
+        d--;
+        i += 2;
+      } else if (c == _slash && i + 1 < len && s.unitAt(i + 1) == _star) {
+        d++;
+        i += 2;
+      } else {
+        i++;
+      }
+    }
+    s.emit(TokenKind.comment, i);
+    return d;
+  }
+
+  LexStateNode? stringRest(LexStateNode frame) {
+    if (_stringFrom(s.pos, escapes: frame.flags == 1)) {
+      value = true;
+      return null;
+    }
+    return frame;
+  }
+
+  LexStateNode? dollarRest(LexStateNode frame) {
+    final close = s.indexOf(frame.text);
+    s.emit(TokenKind.string, close < 0 ? s.length : close + frame.text.length);
+    if (close < 0) {
+      return frame;
+    }
+    value = true;
+    return null;
+  }
+
+  LexStateNode? code() {
+    while (!s.atEnd) {
+      final c = s.current;
+      final next = s.peek(1);
+      if (isBlankUnit(c)) {
+        s.emit(TokenKind.plain, s.skipBlanks());
+      } else if (isIdentStartUnit(c)) {
+        final frame = _name();
+        if (frame != null) {
+          return frame;
+        }
+      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(next) && !value) {
+        _number();
+        value = true;
+      } else if (c == _squote) {
+        if (!_stringFrom(s.pos + 1, escapes: false)) {
+          return s.states.node(_string);
+        }
+        value = true;
+      } else if (c == _dquote || c == _backtick) {
+        _quotedName(c);
+      } else if (c == _openBracket) {
+        _bracket();
+      } else if (c == _minus && next == _minus) {
+        s.emitRest(TokenKind.comment);
+      } else if (c == _slash && next == _star) {
+        final depth = _commentFrom(s.pos + 2, 1);
+        if (depth > 0) {
+          return s.states.node(_comment, flags: depth);
+        }
+      } else if (c == _dollar) {
+        final frame = _dollarAt();
+        if (frame != null) {
+          return frame;
+        }
+      } else if (c == _colon) {
+        _colonAt();
+      } else if (c == _at) {
+        _atSign();
+      } else if (c == _question) {
+        if (next == _pipe || next == _amp) {
+          s.emitLength(TokenKind.punctuation, 1);
+          value = false;
+        } else {
+          s.emitLength(TokenKind.variable, 1);
+          value = true;
+        }
+      } else if (c == _closeParen || c == _closeBracket) {
+        s.emitLength(TokenKind.plain, 1);
+        value = true;
+      } else if (_isOperator(c)) {
+        s.emitLength(TokenKind.punctuation, 1);
+        value = false;
+      } else {
+        s.emitLength(TokenKind.plain, 1);
+        value = false;
+      }
+    }
+    return null;
+  }
+
+  static bool _isOperator(int c) => switch (c) {
+    0x3D || 0x2B || 0x2D || 0x2A || 0x2F || 0x25 || 0x3C || 0x3E => true,
+    0x21 || 0x26 || 0x7C || 0x5E || 0x7E || 0x3F || 0x3A => true,
+    _ => false,
+  };
+
+  LexStateNode? _name() {
+    final start = s.pos;
+    final end = s.scanWord(allowDollar: true);
+    final length = end - start;
+    final after = end < s.length ? s.unitAt(end) : -1;
+    if (after == _squote && length == 1) {
+      final p = foldAscii(s.unitAt(start));
+      if (p == 0x65 || p == 0x6E || p == 0x62 || p == 0x78) {
+        s.emit(TokenKind.string, end + 1);
+        return _prefixed(p == 0x65);
+      }
+    }
+    if (length == 1 &&
+        foldAscii(s.unitAt(start)) == 0x75 &&
+        after == _amp &&
+        end + 1 < s.length &&
+        s.unitAt(end + 1) == _squote) {
+      s.emit(TokenKind.string, end + 2);
+      return _prefixed(false);
+    }
+    value = true;
+    if (start > 0 && s.unitAt(start - 1) == _dot) {
+      s.emit(TokenKind.plain, end);
+      return null;
+    }
+    if (length < 2 || length > 17) {
+      s.emit(TokenKind.plain, end);
+      return null;
+    }
+    final tag = s.lookupLastWord(_words, start, end);
+    if ((tag & _kwBit) != 0) {
+      if ((after == _openParen && (tag & _fnBit) != 0) ||
+          ((tag & _keyBit) != 0 && !_keyIsKeyword(start))) {
+        s.emit(TokenKind.plain, end);
+        return null;
+      }
+      s.emit(TokenKind.keyword, end);
+      value = false;
+    } else if ((tag & _typeBit) != 0) {
+      s.emit(TokenKind.type, end);
+    } else if ((tag & _litBit) != 0) {
+      s.emit(TokenKind.constant, end);
+    } else {
+      s.emit(TokenKind.plain, end);
+    }
+    return null;
+  }
+
+  LexStateNode? _prefixed(bool escapes) {
+    if (_stringFrom(s.pos, escapes: escapes)) {
+      value = true;
+      return null;
+    }
+    return s.states.node(_string, flags: escapes ? 1 : 0);
+  }
+
+  /// Zero-substring check verifying `key` is preceded by `primary`, `foreign`,
+  /// or `unique`.
+  bool _keyIsKeyword(int start) {
+    var j = start - 1;
+    if (j < 0 || !isBlankUnit(s.unitAt(j))) {
+      return false;
+    }
+    while (j >= 0 && isBlankUnit(s.unitAt(j))) {
+      j--;
+    }
+    final end = j + 1;
+    while (j >= 0 && isAlphaUnit(s.unitAt(j))) {
+      j--;
+    }
+    final from = j + 1;
+    final len = end - from;
+    return (len == 7 && s.hasLowerAt('primary', from)) ||
+        (len == 7 && s.hasLowerAt('foreign', from)) ||
+        (len == 6 && s.hasLowerAt('unique', from));
+  }
+
+  void _number() {
+    var i = s.pos;
+    final radix = s.unitAt(i) == 0x30 ? foldAscii(s.unitAt(i + 1)) : 0;
+    if ((radix == 0x78 || radix == 0x62) && isHexUnit(s.unitAt(i + 2))) {
+      i = s.scanFlags(charHex | charDigitSep, i + 2);
+    } else {
+      i = _digits(i);
+      if (s.unitAt(i) == _dot) {
+        final next = s.unitAt(i + 1);
+        if (isDigitUnit(next) || !isIdentPartUnit(next) && next != _dot) {
+          i = _digits(i + 1);
+        }
+      }
+      if (foldAscii(s.unitAt(i)) == 0x65) {
+        final sign = s.unitAt(i + 1) == _plus || s.unitAt(i + 1) == _minus
+            ? 1
+            : 0;
+        if (isDigitUnit(s.unitAt(i + 1 + sign))) {
+          i = _digits(i + 1 + sign);
+        }
+      }
+    }
+    s.emit(TokenKind.number, i);
+  }
+
+  int _digits(int from) {
+    final len = s.length;
+    var i = from;
+    while (i < len) {
+      final c = s.unitAt(i);
+      if (!isDigitUnit(c) &&
+          !(c == _underscore && i + 1 < len && isDigitUnit(s.unitAt(i + 1)))) {
+        return i;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  bool _stringFrom(int from, {required bool escapes}) {
+    final len = s.length;
+    var i = from;
+    while (i < len) {
+      final c = s.unitAt(i);
+      if (c == _squote) {
+        if (i + 1 < len && s.unitAt(i + 1) == _squote) {
+          s
+            ..emit(TokenKind.string, i)
+            ..emit(TokenKind.escape, i + 2);
+          i += 2;
+          continue;
+        }
+        s.emit(TokenKind.string, i + 1);
+        return true;
+      }
+      if (c == _backslash && escapes) {
+        s.emit(TokenKind.string, i);
+        i = _escapeEnd(i + 1);
+        s.emit(TokenKind.escape, i);
+      } else {
+        i++;
+      }
+    }
+    s.emit(TokenKind.string, len);
+    return false;
+  }
+
+  int _escapeEnd(int at) {
+    final len = s.length;
+    final c = s.unitAt(at);
+    final digits = c == 0x78
+        ? 2
+        : c == 0x75
+        ? 4
+        : c == 0x55
+        ? 8
+        : 0;
+    if (digits > 0) {
+      var i = at + 1;
+      for (var n = 0; n < digits && i < len && isHexUnit(s.unitAt(i)); n++) {
+        i++;
+      }
+      return i;
+    }
+    if (isOctalUnit(c)) {
+      var i = at;
+      for (var n = 0; n < 3 && i < len && isOctalUnit(s.unitAt(i)); n++) {
+        i++;
+      }
+      return i;
+    }
+    return c == -1 ? at : s.characterEnd(at);
+  }
+
+  void _quotedName(int quote) {
+    final len = s.length;
+    var i = s.pos + 1;
+    while (i < len) {
+      final c = s.unitAt(i);
+      i++;
+      if (c == quote) {
+        if (i >= len || s.unitAt(i) != quote) {
+          break;
+        }
+        i++;
+      }
+    }
+    s.emit(TokenKind.plain, i);
+    value = true;
+  }
+
+  void _bracket() {
+    final len = s.length;
+    if (!value &&
+        !_noBracketClose &&
+        s.pos + 1 < len &&
+        isIdentStartUnit(s.unitAt(s.pos + 1))) {
+      var j = s.pos + 1;
+      while (j < len) {
+        if (s.unitAt(j) == _closeBracket) {
+          if (j + 1 < len && s.unitAt(j + 1) == _closeBracket) {
+            j += 2;
+            continue;
+          }
+          s.emit(TokenKind.plain, j + 1);
+          value = true;
+          return;
+        }
+        j++;
+      }
+      _noBracketClose = true;
+    }
+    s.emitLength(TokenKind.plain, 1);
+    value = false;
+  }
+
+  LexStateNode? _dollarAt() {
+    final start = s.pos;
+    if (isDigitUnit(s.peek(1))) {
+      s.emit(TokenKind.variable, s.scanFlags(charDigit, start + 1));
+      value = true;
+      return null;
+    }
+    var j = start + 1;
+    if (j < s.length && isIdentStartUnit(s.unitAt(j))) {
+      j = s.scanIdentifier(j);
+    }
+    if (j < s.length && s.unitAt(j) == _dollar) {
+      final tag = s.substring(start, j + 1);
+      final close = s.indexFrom(tag, j + 1);
+      value = true;
+      if (close < 0) {
+        s.emitRest(TokenKind.string);
+        return s.states.node(_dollarQuoted, text: tag);
+      }
+      s.emit(TokenKind.string, close + tag.length);
+      return null;
+    }
+    s.emitLength(TokenKind.plain, 1);
+    value = false;
+    return null;
+  }
+
+  void _colonAt() {
+    if (s.peek(1) == _colon) {
+      s.emitLength(TokenKind.punctuation, 2);
+      value = false;
+      return;
+    }
+    final before = s.peek(-1);
+    if (isIdentStartUnit(s.peek(1)) &&
+        !isIdentPartUnit(before) &&
+        before != _closeParen &&
+        before != _closeBracket &&
+        before != _colon) {
+      s.emit(TokenKind.variable, s.scanIdentifier(s.pos + 1));
+      value = true;
+      return;
+    }
+    s.emitLength(TokenKind.punctuation, 1);
+    value = false;
+  }
+
+  void _atSign() {
+    var j = s.pos + 1;
+    if (s.peek(1) == _at) {
+      j++;
+    }
+    if (j < s.length && isIdentStartUnit(s.unitAt(j))) {
+      s.emit(TokenKind.variable, s.scanIdentifier(j));
+      value = true;
+      return;
+    }
+    s.emitLength(TokenKind.plain, 1);
+    value = false;
+  }
+}
+
+const _squote = 0x27;
+const _dquote = 0x22;
+const _backtick = 0x60;
+const _slash = 0x2F;
+const _star = 0x2A;
+const _minus = 0x2D;
+const _plus = 0x2B;
+const _dot = 0x2E;
+const _dollar = 0x24;
+const _colon = 0x3A;
+const _at = 0x40;
+const _question = 0x3F;
+const _pipe = 0x7C;
+const _amp = 0x26;
+const _backslash = 0x5C;
+const _openBracket = 0x5B;
+const _closeBracket = 0x5D;
+const _closeParen = 0x29;
+const _openParen = 0x28;
+const _underscore = 0x5F;

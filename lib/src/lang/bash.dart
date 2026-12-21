@@ -1,0 +1,764 @@
+/// Bash and POSIX shell language definition and lexer.
+library;
+
+import '../kernel/char_table.dart';
+import '../kernel/language.dart';
+import '../kernel/scanner.dart';
+import '../kernel/state_table.dart';
+import '../kernel/token.dart';
+import '../kernel/word_table.dart';
+
+/// Bash / POSIX shell: commands, keywords, assignments, variables, parameter
+/// expansions, single/double/ANSI-C strings, `$(...)` balanced substitutions,
+/// arithmetic `((...))`, case patterns, and heredocs with lazy queue
+/// allocation, zero-`RegExp` delimiter unquoting, and guest language embedding
+/// when a quoted delimiter matches a registered language (e.g. `<<'JSON'`).
+const bashLanguage = Language(
+  name: 'bash',
+  aliases: ['sh', 'shell', 'zsh'],
+  extensions: ['sh', 'bash', 'zsh'],
+  fileNames: [
+    'pkgbuild',
+    '.bashrc',
+    '.bash_profile',
+    '.profile',
+    '.zshrc',
+    '.zshenv',
+  ],
+  interpreters: ['sh', 'bash', 'zsh', 'dash', 'ash', 'ksh'],
+  lexer: _BashLexer(),
+);
+
+const _command = 0; // $(...) guest
+const _backquote = 1;
+const _arithmetic = 2; // flags: nested parens
+const _double = 3;
+const _single = 4;
+const _ansi = 5;
+const _heredoc = 6; // text: delimiter; flags: _stripTabs | _literal
+
+const _stripTabs = 1;
+const _literal = 2;
+
+const _kwBit = 1;
+const _cmdKwBit = 2;
+
+final _words = WordTable.combine([
+  (
+    'if then else elif fi case esac for select while until do done function '
+            'time coproc'
+        .split(' '),
+    _kwBit,
+  ),
+  (
+    'if then else elif while until do time coproc'.split(' '),
+    _cmdKwBit,
+  ),
+]);
+
+const RawEmbedExit _heredocEnd = _HeredocEnd();
+
+const _parentheses = BalancedEmbedExit(
+  openChar: _openParen,
+  closeChar: _closeParen,
+);
+
+final class _HeredocEnd extends RawEmbedExit {
+  const _HeredocEnd();
+
+  @override
+  int findExit(TokenScanner s, int from, int limit, LexStateNode hostFrame) {
+    var start = 0;
+    if (hostFrame.flags & _stripTabs != 0) {
+      while (start < s.length && s.unitAt(start) == 0x09) {
+        start++;
+      }
+    }
+    return from == 0 &&
+            s.length - start == hostFrame.text.length &&
+            s.startsWithAt(hostFrame.text, start)
+        ? 0
+        : limit;
+  }
+}
+
+bool _isSpecialParameter(int unit) =>
+    isDigitUnit(unit) ||
+    switch (unit) {
+      0x40 || 0x2A || 0x23 || 0x3F || 0x24 || 0x21 || 0x2D || 0x5F => true,
+      _ => false,
+    };
+
+bool _isArithmeticOperator(int unit) => switch (unit) {
+  0x2B || 0x2D || 0x2A || 0x2F || 0x25 || 0x3C || 0x3E || 0x3D => true,
+  0x21 || 0x26 || 0x7C || 0x5E || 0x7E || 0x3F || 0x3A || 0x2C => true,
+  _ => false,
+};
+
+bool _isSpace(int unit) =>
+    unit == 0x20 ||
+    (unit >= 0x09 && unit <= 0x0D) ||
+    (unit > 0x7F &&
+        (unit == 0xA0 ||
+            unit == 0x1680 ||
+            (unit >= 0x2000 && unit <= 0x200A) ||
+            unit == 0x2028 ||
+            unit == 0x2029 ||
+            unit == 0x202F ||
+            unit == 0x205F ||
+            unit == 0x3000 ||
+            unit == 0xFEFF));
+
+bool _inPattern(int unit) =>
+    !_isSpace(unit) &&
+    unit != _openParen &&
+    unit != _closeParen &&
+    unit != _bar &&
+    unit != _semicolon &&
+    unit != _ampersand &&
+    unit != _less &&
+    unit != _greater;
+
+final class _BashLexer extends Lexer {
+  const _BashLexer();
+
+  @override
+  StateId lexLine(TokenScanner s, StateId state) => _run(s, state, skip: false);
+
+  @override
+  StateId skipLine(TokenScanner s, StateId state) => _run(s, state, skip: true);
+
+  StateId _run(TokenScanner s, StateId state, {required bool skip}) {
+    final outer = s.scratch;
+    final shared = outer is _Line && identical(outer.s, s);
+    final line = shared ? outer : _Line(s, this);
+    final savedSkip = line.skip;
+    line.skip = skip;
+    s.scratch = line;
+    final end = _lex(s, line, s.states[state], !shared);
+    line.skip = savedSkip;
+    s.scratch = outer;
+    return s.states.idOf(end);
+  }
+
+  LexStateNode? _lex(
+    TokenScanner s,
+    _Line line,
+    LexStateNode? start,
+    bool outermost,
+  ) {
+    var frame = start;
+    if (frame == null && s.pos == 0 && s.startsWith('#!')) {
+      s.emitRest(TokenKind.comment);
+      return null;
+    }
+    if (frame != null && frame.mode == _heredoc && frame.lang != 0) {
+      if (s.atEnd) {
+        return frame;
+      }
+      final next = s.embed(
+        s.registry.at(frame.lang - 1).lexer,
+        frame,
+        _heredocEnd,
+      );
+      if (identical(next, frame.parent)) {
+        s.emitRest(TokenKind.string);
+      }
+      return next;
+    }
+    if (frame != null && frame.mode == _heredoc) {
+      var end = 0;
+      if (frame.flags & _stripTabs != 0) {
+        end = s.scanRunOf(0x09);
+      }
+      if (s.length - end == frame.text.length &&
+          s.startsWithAt(frame.text, end)) {
+        s.emitRest(TokenKind.string);
+        return frame.parent;
+      }
+      if (frame.flags & _literal != 0) {
+        s.emitRest(TokenKind.string);
+        return frame;
+      }
+    }
+    while (!s.atEnd) {
+      frame = switch (frame?.mode) {
+        _command => line.substitution(frame!),
+        _double || _heredoc => line.expanding(frame!),
+        _single => line.single(frame!),
+        _ansi => line.ansi(frame!),
+        _arithmetic => line.arithmetic(frame!),
+        _ => line.code(frame),
+      };
+    }
+    final heredocs = line.heredocs;
+    if (outermost && heredocs != null) {
+      for (var i = heredocs.length - 1; i >= 0; i--) {
+        final (delimiter, flags, lang) = heredocs[i];
+        frame = s.states.node(
+          _heredoc,
+          flags: flags,
+          text: delimiter,
+          parent: frame,
+          lang: lang,
+        );
+      }
+    }
+    return frame;
+  }
+}
+
+final class _Line {
+  _Line(this.s, this.lexer);
+
+  final TokenScanner s;
+  final _BashLexer lexer;
+
+  var skip = false;
+  var _nested = 0;
+  var commandStarts = true;
+  var assignedAt = -1;
+  var nameNext = false;
+  var inTest = false;
+  var expectIn = false;
+  var _noPatternBefore = 0;
+
+  LexStateNode? _depthFrame;
+  var _depthKnown = 0;
+  var _depthNested = 0;
+
+  /// Lazily allocated only when a line opens at least one heredoc.
+  List<(String, int, int)>? heredocs;
+
+  int _depthOf(LexStateNode? frame) {
+    final known = _depthFrame;
+    if (_depthNested != _nested) {
+      _depthNested = _nested;
+      return _depthKnown = _countFrames(frame) + _nested;
+    }
+    var depth = -1;
+    if (identical(frame, known)) {
+      depth = _depthKnown;
+    } else if (frame != null && known != null) {
+      if (identical(frame.parent, known)) {
+        depth = _depthKnown + 1;
+      } else if (identical(frame, known.parent)) {
+        depth = _depthKnown - 1;
+      } else if (identical(frame.parent, known.parent)) {
+        depth = _depthKnown;
+      }
+    }
+    if (depth < 0) {
+      depth = _countFrames(frame) + _nested;
+    }
+    _depthFrame = frame;
+    return _depthKnown = depth;
+  }
+
+  int _countFrames(LexStateNode? frame) {
+    var depth = 0;
+    for (var f = frame; f != null; f = f.parent) {
+      depth++;
+    }
+    _depthFrame = frame;
+    return depth;
+  }
+
+  LexStateNode? substitution(LexStateNode frame) {
+    _nested++;
+    final next = s.embed(lexer, frame, _parentheses);
+    _nested--;
+    if (identical(next, frame.parent)) {
+      s.emitLength(TokenKind.punctuation, 1);
+      commandStarts = false;
+    }
+    return next;
+  }
+
+  LexStateNode? code(LexStateNode? frame) {
+    final current = frame;
+    while (!s.atEnd) {
+      final c = s.current;
+      final next = s.peek(1);
+      if (isBlankUnit(c)) {
+        s.emit(TokenKind.plain, s.skipBlanks());
+        if (assignedAt == _depthOf(current)) {
+          commandStarts = true;
+          assignedAt = -1;
+        }
+      } else if (c == _hash && _wordStarts(s.peek(-1))) {
+        s.emitRest(TokenKind.comment);
+      } else if (c == _backslash) {
+        _escape();
+        commandStarts = false;
+      } else if (c == _quote || c == _doubleQuote) {
+        s.emitLength(TokenKind.string, 1);
+        commandStarts = false;
+        return s.states.node(c == _quote ? _single : _double, parent: current);
+      } else if (c == _backtick) {
+        s.emitLength(TokenKind.punctuation, 1);
+        if (current?.mode == _backquote) {
+          commandStarts = false;
+          return current!.parent;
+        }
+        commandStarts = true;
+        return s.states.node(_backquote, parent: current);
+      } else if (c == _dollar) {
+        final opened = _dollarFrame(current);
+        if (opened != null) {
+          return opened;
+        }
+        commandStarts = false;
+      } else if (c == _openParen) {
+        if (commandStarts && next == _openParen) {
+          s.emitLength(TokenKind.punctuation, 2);
+          return s.states.node(_arithmetic, parent: current);
+        }
+        if (s.balance()) {
+          return current;
+        }
+        s.emitLength(TokenKind.punctuation, 1);
+        commandStarts = true;
+      } else if (c == _closeParen) {
+        if (s.balance()) {
+          return current;
+        }
+        s.emitLength(TokenKind.punctuation, 1);
+        commandStarts = false;
+      } else if (c == _less && next == _less && s.peek(2) != _less) {
+        _heredocStart();
+      } else if (c == _less ||
+          c == _greater ||
+          c == _ampersand && next == _greater) {
+        s.emit(TokenKind.operator, _scanRedirection());
+      } else if (c == _semicolon || c == _ampersand || c == _bar) {
+        s.emit(TokenKind.operator, _scanControl());
+        commandStarts = !inTest;
+        assignedAt = -1;
+      } else if (commandStarts &&
+          current == null &&
+          _nested == 0 &&
+          _casePattern()) {
+        commandStarts = true;
+      } else {
+        _word(current);
+      }
+    }
+    return current;
+  }
+
+  int _scanRedirection() {
+    var i = s.pos;
+    final len = s.length;
+    while (i < len) {
+      final u = s.unitAt(i);
+      if (u != _less && u != _greater && u != _ampersand) {
+        break;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  int _scanControl() {
+    var i = s.pos;
+    final len = s.length;
+    while (i < len) {
+      final u = s.unitAt(i);
+      if (!_isControl(u)) {
+        break;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  int _scanWordEnd(int from) {
+    var i = from;
+    final len = s.length;
+    while (i < len) {
+      final u = s.unitAt(i);
+      if (!_inWord(u)) {
+        break;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  void _word(LexStateNode? frame) {
+    final start = s.pos;
+    final c = s.current;
+    if (isDigitUnit(c) && _numberStarts(s.peek(-1))) {
+      final end = s.scanFlags(charDigit);
+      if (end == s.length || _endsWord(s.unitAt(end))) {
+        s.emit(TokenKind.number, end);
+        commandStarts = false;
+        return;
+      }
+    }
+    final nameEnd = s.scanIdentifier();
+    if (nameEnd > start && !isDigitUnit(c)) {
+      final assigns = s.startsWithAt('=', nameEnd)
+          ? 1
+          : s.startsWithAt('+=', nameEnd)
+          ? 2
+          : 0;
+      if (assigns > 0) {
+        s
+          ..emit(TokenKind.variable, nameEnd)
+          ..emitLength(TokenKind.operator, assigns);
+        if (commandStarts) {
+          assignedAt = _depthOf(frame);
+          commandStarts = false;
+        }
+        return;
+      }
+    }
+    final end = _scanWordEnd(start);
+    final whole = end == s.length || _endsWord(s.unitAt(end));
+    if (nameNext) {
+      nameNext = false;
+      s.emit(TokenKind.function, end);
+    } else if (expectIn && s.isWord(start, end, 'in') && whole) {
+      expectIn = false;
+      s.emit(TokenKind.keyword, end);
+    } else if ((s.isWord(start, end, '{') || s.isWord(start, end, '}')) &&
+        whole) {
+      s.emit(TokenKind.punctuation, end);
+      commandStarts = s.isWord(start, end, '{');
+    } else if ((s.isWord(start, end, ']') || s.isWord(start, end, ']]')) &&
+        whole) {
+      s.emit(TokenKind.punctuation, end);
+      inTest = false;
+    } else if (s.isWord(start, end, '!') && whole) {
+      s.emit(TokenKind.operator, end);
+    } else if (!commandStarts) {
+      s.emit(TokenKind.plain, end);
+    } else {
+      final tag = whole ? s.lookupRange(_words, start, end) : 0;
+      if ((tag & _kwBit) != 0) {
+        s.emit(TokenKind.keyword, end);
+        commandStarts = (tag & _cmdKwBit) != 0;
+        nameNext = s.isWord(start, end, 'function');
+        expectIn =
+            s.isWord(start, end, 'for') ||
+            s.isWord(start, end, 'select') ||
+            s.isWord(start, end, 'case');
+      } else if ((s.isWord(start, end, '[') || s.isWord(start, end, '[[')) &&
+          whole) {
+        s.emit(TokenKind.punctuation, end);
+        commandStarts = false;
+        inTest = s.isWord(start, end, '[[');
+      } else {
+        s.emit(TokenKind.function, end);
+        commandStarts = false;
+      }
+    }
+  }
+
+  int _patternEnd() {
+    final n = s.length;
+    var i = s.pos;
+    if (i < n && s.unitAt(i) == _openParen) {
+      i++;
+    }
+    while (true) {
+      while (i < n && _inPattern(s.unitAt(i))) {
+        i++;
+      }
+      var j = i;
+      while (j < n && _isSpace(s.unitAt(j))) {
+        j++;
+      }
+      if (j < n && s.unitAt(j) == _bar) {
+        i = j + 1;
+        while (i < n && _isSpace(s.unitAt(i))) {
+          i++;
+        }
+        continue;
+      }
+      if (i < n && s.unitAt(i) == _closeParen) {
+        return i + 1;
+      }
+      _noPatternBefore = i;
+      return -1;
+    }
+  }
+
+  bool _casePattern() {
+    if (s.pos < _noPatternBefore) {
+      return false;
+    }
+    final end = _patternEnd();
+    if (end < 0) {
+      return false;
+    }
+    while (s.pos < end - 1) {
+      final c = s.current;
+      if (c == _bar || c == _openParen) {
+        s.emitLength(c == _bar ? TokenKind.operator : TokenKind.punctuation, 1);
+      } else {
+        var nextBar = s.indexOfChar(_bar);
+        if (nextBar < 0 || nextBar > end - 1) {
+          nextBar = end - 1;
+        }
+        s.emit(TokenKind.plain, nextBar);
+      }
+    }
+    s.emitLength(TokenKind.punctuation, 1);
+    return true;
+  }
+
+  void _heredocStart() {
+    final strip = s.peek(2) == _dash;
+    s.emitLength(TokenKind.operator, strip ? 3 : 2);
+    s.emit(TokenKind.plain, s.skipBlanks());
+    final start = s.pos;
+    final len = s.length;
+    var end = start;
+    while (end < len) {
+      final u = s.unitAt(end);
+      if (isBlankUnit(u) ||
+          _isControl(u) ||
+          u == _less ||
+          u == _greater ||
+          u == _openParen ||
+          u == _closeParen) {
+        break;
+      }
+      end++;
+    }
+    if (end == start) {
+      return;
+    }
+    // Strip `'`, `"`, and `\` without RegExp.
+    var quoted = false;
+    final buf = StringBuffer();
+    for (var i = start; i < end; i++) {
+      final u = s.unitAt(i);
+      if (u == _quote || u == _doubleQuote || u == _backslash) {
+        quoted = true;
+      } else {
+        buf.writeCharCode(u);
+      }
+    }
+    final delimiter = buf.toString();
+    s.emit(TokenKind.string, end);
+    if (delimiter.isNotEmpty) {
+      var lang = 0;
+      if (quoted) {
+        final language = s.registry.byName(delimiter);
+        if (language != null && language != Language.plain) {
+          lang = s.registry.idOf(language) + 1;
+        }
+      }
+      (heredocs ??= <(String, int, int)>[]).add((
+        delimiter,
+        (strip ? _stripTabs : 0) | (quoted ? _literal : 0),
+        lang,
+      ));
+    }
+  }
+
+  LexStateNode? _dollarFrame(LexStateNode? outer) {
+    final next = s.peek(1);
+    if (next == _openParen && s.peek(2) == _openParen) {
+      s.emitLength(TokenKind.punctuation, 3);
+      return s.states.node(_arithmetic, parent: outer);
+    }
+    if (next == _openParen) {
+      s.emitLength(TokenKind.punctuation, 2);
+      commandStarts = true;
+      return s.states.node(_command, parent: outer);
+    }
+    if (next == _quote && outer?.mode != _double && outer?.mode != _heredoc) {
+      s.emitLength(TokenKind.string, 2);
+      return s.states.node(_ansi, parent: outer);
+    }
+    _variable();
+    return null;
+  }
+
+  void _variable() {
+    final next = s.peek(1);
+    if (next == _openBrace) {
+      var depth = 0;
+      var inSingle = false;
+      var inDouble = false;
+      final len = s.length;
+      var i = s.pos + 1;
+      for (; i < len; i++) {
+        final unit = s.unitAt(i);
+        if (!inSingle && unit == _backslash) {
+          i++;
+          continue;
+        }
+        if (!inDouble && unit == _quote) {
+          inSingle = !inSingle;
+          continue;
+        }
+        if (!inSingle && unit == _doubleQuote) {
+          inDouble = !inDouble;
+          continue;
+        }
+        if (!inSingle && !inDouble) {
+          if (unit == _openBrace) {
+            depth++;
+          } else if (unit == _closeBrace && --depth == 0) {
+            break;
+          }
+        }
+      }
+      s.emit(TokenKind.variable, i < len ? i + 1 : len);
+    } else if (isIdentStartUnit(next)) {
+      s.emit(TokenKind.variable, s.scanIdentifier(s.pos + 1));
+    } else if (_isSpecialParameter(next)) {
+      s.emitLength(TokenKind.variable, 2);
+    } else {
+      s.emitLength(TokenKind.plain, 1);
+    }
+  }
+
+  void _escape() => s.emit(TokenKind.escape, s.characterEnd(s.pos + 1));
+
+  LexStateNode? expanding(LexStateNode frame) {
+    final quoted = frame.mode == _double;
+    while (!s.atEnd) {
+      final end = quoted
+          ? s.scanUntil4(_backslash, _dollar, _backtick, _doubleQuote)
+          : s.scanUntil3(_backslash, _dollar, _backtick);
+      s.emit(TokenKind.string, end);
+      final c = s.current;
+      if (c == _doubleQuote) {
+        s.emitLength(TokenKind.string, 1);
+        return frame.parent;
+      } else if (c == _backslash) {
+        final next = s.peek(1);
+        if (next < 0 ||
+            next == _dollar ||
+            next == _backtick ||
+            next == _backslash ||
+            quoted && next == _doubleQuote) {
+          _escape();
+        } else {
+          s.emit(TokenKind.string, s.characterEnd(s.pos + 1));
+        }
+      } else if (c == _backtick) {
+        s.emitLength(TokenKind.punctuation, 1);
+        commandStarts = true;
+        return s.states.node(_backquote, parent: frame);
+      } else if (c == _dollar) {
+        final opened = _dollarFrame(frame);
+        if (opened != null) {
+          return opened;
+        }
+      }
+    }
+    return frame;
+  }
+
+  LexStateNode? single(LexStateNode frame) {
+    final close = s.indexOfChar(_quote);
+    s.emit(TokenKind.string, close < 0 ? s.length : close + 1);
+    return close < 0 ? frame : frame.parent;
+  }
+
+  LexStateNode? ansi(LexStateNode frame) {
+    while (!s.atEnd) {
+      s.emit(TokenKind.string, s.scanUntil2(_quote, _backslash));
+      if (s.current == _quote) {
+        s.emitLength(TokenKind.string, 1);
+        return frame.parent;
+      }
+      if (s.current == _backslash) {
+        _escape();
+      }
+    }
+    return frame;
+  }
+
+  LexStateNode? arithmetic(LexStateNode frame) {
+    var current = frame;
+    while (!s.atEnd) {
+      final c = s.current;
+      if (isBlankUnit(c)) {
+        s.emit(TokenKind.plain, s.skipBlanks());
+      } else if (isDigitUnit(c)) {
+        s.emit(TokenKind.number, s.numberEnd());
+      } else if (isIdentStartUnit(c)) {
+        s.emit(TokenKind.variable, s.scanIdentifier());
+      } else if (c == _dollar) {
+        final opened = _dollarFrame(current);
+        if (opened != null) {
+          return opened;
+        }
+      } else if (c == _openParen) {
+        s.emitLength(TokenKind.punctuation, 1);
+        current = current.withFlags(current.flags + 1);
+      } else if (c == _closeParen) {
+        if (current.flags == 0 && s.peek(1) == _closeParen) {
+          s.emitLength(TokenKind.punctuation, 2);
+          commandStarts = false;
+          return current.parent;
+        }
+        s.emitLength(TokenKind.punctuation, 1);
+        if (current.flags > 0) {
+          current = current.withFlags(current.flags - 1);
+        }
+      } else if (_isArithmeticOperator(c)) {
+        s.emitLength(TokenKind.operator, 1);
+      } else {
+        s.emitLength(TokenKind.plain, 1);
+      }
+    }
+    return current;
+  }
+}
+
+bool _wordStarts(int unit) =>
+    unit < 0 ||
+    isBlankUnit(unit) ||
+    _isControl(unit) ||
+    unit == _openParen ||
+    unit == _closeParen ||
+    unit == _backtick;
+
+bool _numberStarts(int unit) =>
+    _wordStarts(unit) || unit == _less || unit == _greater || unit == 0x3D;
+
+bool _endsWord(int unit) =>
+    isBlankUnit(unit) ||
+    _isControl(unit) ||
+    unit == _less ||
+    unit == _greater ||
+    unit == _openParen ||
+    unit == _closeParen ||
+    unit == _backtick;
+
+bool _inWord(int unit) =>
+    !_endsWord(unit) &&
+    unit != _quote &&
+    unit != _doubleQuote &&
+    unit != _backslash &&
+    unit != _dollar;
+
+bool _isControl(int unit) =>
+    unit == _semicolon || unit == _ampersand || unit == _bar;
+
+const _hash = 0x23;
+const _backslash = 0x5C;
+const _quote = 0x27;
+const _doubleQuote = 0x22;
+const _backtick = 0x60;
+const _dollar = 0x24;
+const _openParen = 0x28;
+const _closeParen = 0x29;
+const _openBrace = 0x7B;
+const _closeBrace = 0x7D;
+const _less = 0x3C;
+const _greater = 0x3E;
+const _ampersand = 0x26;
+const _semicolon = 0x3B;
+const _bar = 0x7C;
+const _dash = 0x2D;

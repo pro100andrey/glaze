@@ -22,8 +22,24 @@ void _assertSkipMatches(Language lang, String source) {
 
 void main() {
   test('registers all 14 core languages in LanguageRegistry.standard', () {
-    expect(languages.length, 14);
-    for (final lang in languages) {
+    const core = [
+      cLanguage,
+      cppLanguage,
+      csharpLanguage,
+      javaLanguage,
+      kotlinLanguage,
+      groovyLanguage,
+      swiftLanguage,
+      dartLanguage,
+      javascriptLanguage,
+      typescriptLanguage,
+      rustLanguage,
+      goLanguage,
+      gomodLanguage,
+      pythonLanguage,
+    ];
+    expect(languages.length, greaterThanOrEqualTo(core.length));
+    for (final lang in core) {
       expect(LanguageRegistry.standard.byName(lang.name), same(lang));
     }
     for (final ext in ['cppm', 'ixx', 'mpp', 'ccm', 'cxxm', 'c++m']) {
