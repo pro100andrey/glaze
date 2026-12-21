@@ -1,6 +1,10 @@
 /// Language descriptor: [Language].
 library;
 
+import 'dart:typed_data';
+
+import '../engine/highlighted.dart';
+import 'registry.dart';
 import 'scanner.dart';
 import 'state_table.dart';
 
@@ -50,6 +54,16 @@ final class Language {
 
   /// Stateless line lexer for this language.
   final Lexer lexer;
+
+  /// Highlights [source] into a flat 3-array [Highlighted] snapshot.
+  Highlighted highlight(String source, {LanguageRegistry? registry}) =>
+      buildHighlighted(this, source, registry: registry);
+
+  /// Highlights UTF-8 [bytes] into a flat 3-array [Highlighted] snapshot,
+  /// scanning pure-ASCII inputs directly on [bytes] with zero [String]
+  /// allocations.
+  Highlighted highlightUtf8(Uint8List bytes, {LanguageRegistry? registry}) =>
+      buildHighlightedUtf8(this, bytes, registry: registry);
 
   /// Whether this language matches [name] or one of its [aliases] in any case.
   bool isNamed(String name) {

@@ -1,6 +1,8 @@
 /// Pure Dart, zero-allocation syntax highlighting.
 library;
 
+export 'src/engine/highlighted.dart';
+export 'src/engine/highlighter.dart';
 export 'src/kernel/char_table.dart';
 export 'src/kernel/language.dart';
 export 'src/kernel/registry.dart';
