@@ -1,6 +1,7 @@
 /// Fast language lookup registry: [LanguageRegistry].
 library;
 
+import '../languages.dart';
 import 'char_table.dart';
 import 'language.dart';
 import 'scanner.dart';
@@ -26,7 +27,7 @@ final class LanguageRegistry {
   /// languages registered via [setDefaultLanguages]).
   static final standard = LanguageRegistry._buildStandard();
 
-  static List<Language> _standardLanguages = const [];
+  static List<Language> _standardLanguages = languages;
 
   /// Installs the default built-in language list before [standard] is first
   /// initialized.

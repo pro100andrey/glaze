@@ -10,4 +10,5 @@ export 'src/kernel/scanner.dart';
 export 'src/kernel/state_table.dart';
 export 'src/kernel/token.dart';
 export 'src/kernel/word_table.dart';
+export 'src/languages.dart';
 export 'src/source/source.dart';
