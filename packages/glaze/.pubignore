@@ -4,6 +4,7 @@
 AGENTS.md
 CLAUDE.md
 benchmark/
+test/
 tool/
 xtask.yaml
 build/

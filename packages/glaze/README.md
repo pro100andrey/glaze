@@ -50,6 +50,11 @@ and lazy incremental viewport highlighting:
     state-preserving edits, state-only `skipLine` across all 55 languages,
     speculative jumps with `onCorrected`, and live `EditableSourceDocument`
     listening.
+  - `LanguageRegistry.byFile` and `byNameRange` perform zero-substring
+    case-insensitive lookup via cached `WordTable`s.
+  - `Highlighted`, `Highlighter`, `LineSource`, and `EditableSourceDocument`
+    expose zero-allocation `lineLength`, `codeUnitAt`, and `isAsciiLine`
+    inspection helpers.
   - `visitLineRuns<S>` / `LineTokens.visitRuns<S>` (`LineRunVisitor<S>`) with
     O(log K) `[startCol, endCol)` horizontal clipping and UI-agnostic
     `TokenTable<T>` for zero-closure, O(1) style dispatch.
@@ -105,9 +110,11 @@ void _onRun(Object? _, int start, int end, TokenKind kind) {
 
 ### Adding Custom C-like Languages
 
-`CFamilyLexer`, `Interpolation`, and the `word*` role bitmasks are exported
-from `package:glaze/lexer.dart` (keeping `package:glaze/glaze.dart` focused on
-consumer APIs):
+`CFamilyLexer`, `Interpolation`, `word*` role bitmasks, shared `ch*` ASCII
+constants (`ascii.dart`), and reusable lexer helpers (`lexer_common.dart`:
+`scanHexUpTo`, `scanOctalUpTo`, `scanDottedIdent`, `hasGenericAngleCall`,
+`scanNestedSlashStarComment`) are exported from `package:glaze/lexer.dart`
+(keeping `package:glaze/glaze.dart` focused on consumer APIs):
 
 ```dart
 import 'package:glaze/lexer.dart';
@@ -152,18 +159,24 @@ automatic detection and Markdown fenced block highlighting.
 ## Benchmarks
 
 Measured with `dart run tool/xtask.dart bench` (Dart AOT, 12,000 lines,
-median of 7 runs; all 9 rows gated at `>= 2,000 lines/ms`):
+median of 7 runs; all 15 rows gated at `>= 2,000 lines/ms`):
 
 | Workload | Throughput | Bandwidth |
 | --- | ---: | ---: |
-| `dart batch highlight (String)` | 3,512 lines/ms | 85.9 MB/s |
-| `dart batch highlightUtf8 (ASCII)` | 3,989 lines/ms | 97.5 MB/s |
-| `ts/jsx batch highlight` | 2,407 lines/ms | 70.5 MB/s |
-| `json batch highlight` | 3,715 lines/ms | 99.2 MB/s |
-| `markdown+fences batch highlight` | 4,426 lines/ms | 73.4 MB/s |
-| `dart catchUp skipLine (ASCII UTF-8)` | 10,939 lines/ms | 267.4 MB/s |
-| `dart Highlighter scroll (60-line window)` | 93,023 lines/ms | 2,274.0 MB/s |
-| `dart visitLineRuns [20..100) horiz clip` | 17,118 lines/ms | 418.5 MB/s |
+| `dart batch highlight (String)` | 3,445 lines/ms | 84.2 MB/s |
+| `dart batch highlightUtf8 (ASCII)` | 3,993 lines/ms | 97.6 MB/s |
+| `ts/jsx batch highlight` | 2,524 lines/ms | 73.9 MB/s |
+| `json batch highlight` | 3,834 lines/ms | 102.4 MB/s |
+| `html batch highlight` | 2,017 lines/ms | 81.2 MB/s |
+| `markdown+fences batch highlight` | 4,340 lines/ms | 72.0 MB/s |
+| `dart catchUp skipLine (ASCII UTF-8)` | 10,762 lines/ms | 263.1 MB/s |
+| `ts/jsx catchUp skipLine (ASCII UTF-8)` | 6,652 lines/ms | 194.8 MB/s |
+| `python catchUp skipLine (ASCII UTF-8)` | 10,318 lines/ms | 254.0 MB/s |
+| `rust catchUp skipLine (ASCII UTF-8)` | 23,904 lines/ms | 630.9 MB/s |
+| `json catchUp skipLine (ASCII UTF-8)` | 26,201 lines/ms | 699.6 MB/s |
+| `html catchUp skipLine (ASCII UTF-8)` | 4,001 lines/ms | 161.0 MB/s |
+| `dart Highlighter scroll (60-line window)` | 93,750 lines/ms | 2,291.8 MB/s |
+| `dart visitLineRuns [20..100) horiz clip` | 16,598 lines/ms | 405.7 MB/s |
 | `dart Editable edit + 60-line viewport` | 15,000 lines/ms | 366.7 MB/s |
 
 `UTF-8 linesMade=0`, `scroll linesSliced=0`.
@@ -195,7 +208,7 @@ round-trips:
 ## Verification
 
 - `dart run tool/xtask.dart check` — validates `xtask.yaml`, checks formatting,
-  runs `dart analyze --fatal-infos`, and runs all 229 tests (including the
+  runs `dart analyze --fatal-infos`, and runs all 230 tests (including the
   `_fe_analyzer_shared` Dart SDK oracle, `skipLine` coverage audit, 55 × 1,500
   ASCII fuzz inputs, and 55 × 200 mixed-Unicode fuzz inputs).
 - `dart run tool/xtask.dart bench` — compiles and runs the AOT throughput

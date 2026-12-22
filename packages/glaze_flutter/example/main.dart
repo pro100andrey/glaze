@@ -90,8 +90,8 @@ class _GlazeExampleAppState extends State<GlazeExampleApp> {
               ),
               TextField(controller: _editing, maxLines: 4),
               Expanded(
-                child: GlazeCodeView(
-                  highlighted: _largeSnapshot,
+                child: GlazeCodeView.highlighted(
+                  _largeSnapshot,
                   searchController: _search,
                 ),
               ),

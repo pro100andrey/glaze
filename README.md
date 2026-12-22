@@ -12,8 +12,10 @@ Pub workspace hosting two packages:
   `theme_extensions_builder`, coalescing `GlazeSpanBuilder`, adaptive
   isolate/streaming/editing/search controllers, `GlazeText`, `GlazeCodeBlock`,
   virtualized `GlazeCodeView` / `SliverGlazeCode` with named constructors and
-  `GlazeLineDecoration` diff support, and composable render primitives
-  exported from `package:glaze_flutter/rendering.dart`).
+  `GlazeLineDecoration` diff support, and composable primitives
+  (`GlazeGutter`, `GlazeHorizontalShift`, `GlazeVirtualSelectable`). Low-level
+  `RenderGlaze*` render objects are exported separately from
+  `package:glaze_flutter/rendering.dart`).
 
 ## Quick Examples
 
@@ -36,8 +38,11 @@ Run from the repository root:
 - `flutter pub get` — resolve both packages in one shared lockfile.
 - `dart run tool/xtask.dart check` — validate `xtask.yaml`, format check,
   `dart analyze --fatal-infos`, `glaze` tests, and `glaze_flutter` tests.
-- `dart run tool/xtask.dart bench` — AOT throughput benchmark and 13-class VM
-  Service steady-state allocation verification for `packages/glaze`.
+- `dart run tool/xtask.dart bench` — compiles and runs the 15-row AOT
+  throughput benchmark and 13-class VM Service steady-state allocation check
+  for `packages/glaze`, plus the `packages/glaze_flutter` benchmark.
+- `dart run tool/xtask.dart codegen` — regenerates `theme_extensions_builder`
+  outputs for `packages/glaze_flutter`.
 
 ## Hard Rules
 

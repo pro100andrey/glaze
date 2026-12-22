@@ -7,26 +7,35 @@ of [`glaze`](../glaze/README.md).
 ## Architecture (4 Layers)
 
 1. **Themes (`theme_extensions_builder`)** — `GlazeThemeData`
-   (`ThemeExtension`), `GlazeTokenStyles` (all 31 `TokenKind`s -> O(1)
-   `TokenTable<TextStyle?>`), `GlazeGutterTheme`, `GlazeOverlayTheme`,
-   `GlazeBlockTheme`, `GlazeBracketPalette`, `GlazeTheme`, and synchronous
-   `const` presets (`GlazeThemes.dark`, `light`, `oneDark`, `githubDark`,
-   `githubLight`, `vsCodeDark`, `vsCodeLight`).
+   (`ThemeExtension`), `GlazeTokenStyles` (all 31 `TokenKind`s -> `Expando`-cached
+   O(1) `TokenTable<TextStyle?>`), `GlazeGutterTheme`, `GlazeOverlayTheme`,
+   `GlazeBlockTheme`, `GlazeBracketPalette`, `GlazeTheme` (honors
+   `MediaQuery.maybePlatformBrightnessOf` without requiring `MaterialApp`), and
+   synchronous `const` presets (`GlazeThemes.dark`, `light`, `oneDark`,
+   `githubDark`, `githubLight`, `vsCodeDark`, `vsCodeLight`).
 2. **Span builder & overlays** — `GlazeSpanBuilder` with zero-closure static
    `LineRunVisitor`, plain-line fast path, adjacent coalescing, foreground-only
-   ASCII space bridging, scoped rainbow brackets, horizontal `[startCol, endCol)`
-   clipping, and single-pass priority `GlazeLineOverlay` merging.
-3. **Controllers** — `GlazeIsolate` (adaptive sync/`Isolate.run` for `String`
-   and `Uint8List`), `GlazeStreamController` (prefix fast-path chunk streaming),
+   ASCII space bridging, cached rainbow-bracket `TextStyle` table with
+   zero-`String` `advanceHighlightedBracketDepth` /
+   `advanceHighlighterBracketDepth`, horizontal `[startCol, endCol)` clipping,
+   and single-pass priority `GlazeLineOverlay` merging.
+3. **Controllers** — `GlazeIsolate` (adaptive sync/`Isolate.run` for `String`,
+   `Uint8List`, `highlightAuto`, `highlightUtf8Auto`, and `searchHighlighted`),
+   `GlazeStreamController` (prefix fast-path chunk streaming),
    `GlazeEditingController` (minimal UTF-16 diff over `EditableSourceDocument`,
-   per-line `TextSpan` memoization, frame-budgeted `catchUp`, non-polluting IME
-   composing underline), and zero-`RegExp` `GlazeSearchController`.
+   per-line and O(1) root `TextSpan` memoization across caret moves,
+   `searchController` / `overlaysForLine` integration, frame-budgeted
+   `catchUp`, non-polluting IME composing underline), and zero-`RegExp`
+   `GlazeSearchController` (zero-`String` ASCII scanning plus `setQueryAsync`
+   isolate offload).
 4. **Widgets & render primitives** — `GlazeText`, `GlazeCodeBlock` (isolated
-   horizontal scroll, incremental stream caching, header with vector Copy icon,
-   optional line numbers), `GlazeCodeView` / `SliverGlazeCode` (virtualized
-   100,000+ line rendering with `.highlighted`, `.highlighter`, `.stream`, and
-   `.utf8` named constructors plus `GlazeLineDecoration` diff fills/dual line
-   numbers/marks), `GlazeCodeViewController`, `GlazeLine`, `GlazeGutter` /
+   horizontal scroll, O(1)-per-append incremental stream caching, header with
+   vector Copy icon, optional line numbers), `GlazeCodeView` / `SliverGlazeCode`
+   (virtualized 100,000+ line rendering with `.highlighted`, `.highlighter`,
+   `.stream`, and `.utf8` named constructors, `GlazeLineDecoration` diff
+   fills/dual line numbers/marks, `RawScrollbar`, and adaptive
+   `SelectionArea` / `SelectableRegion` / plain fallback without `MaterialApp`
+   or `Overlay`), `GlazeCodeViewController`, `GlazeLine`, `GlazeGutter` /
    `GlazeGutterGlyphs`, `GlazeHorizontalShift`, and `GlazeVirtualSelectable` /
    `GlazeSelectionController`. Low-level `RenderGlaze*` classes live in
    `package:glaze_flutter/rendering.dart`.
@@ -49,7 +58,7 @@ const block = GlazeCodeBlock(
 
 // 3. Virtualized code viewer for 100,000+ lines with search and selection.
 Widget viewer(Highlighted snapshot, GlazeSearchController search) =>
-    GlazeCodeView(highlighted: snapshot, searchController: search);
+    GlazeCodeView.highlighted(snapshot, searchController: search);
 
 // 4. Drop-in syntax-highlighted TextField controller.
 final controller = GlazeEditingController(
@@ -57,6 +66,36 @@ final controller = GlazeEditingController(
   language: dartLanguage,
 );
 ```
+
+## Diff & Line Decorations
+
+```dart
+Widget diffViewer(
+  Highlighted snapshot,
+  GlazeCodeViewController controller,
+) => GlazeCodeView.highlighted(
+  snapshot,
+  controller: controller,
+  dualLineNumbers: true,
+  showDiffMarks: true,
+  lineDecorationOf: (line) => line == 1
+      ? const GlazeLineDecoration(
+          backgroundColor: Color(0x2200FF00),
+          secondaryLineNumber: 1,
+          lineNumber: 2,
+          mark: '+',
+        )
+      : null,
+);
+```
+
+## Benchmarks
+
+Run `flutter test benchmark/flutter_benchmark.dart` (also executed by
+`dart run tool/xtask.dart bench` from the workspace root) to verify zero-`String`
+ASCII search and bracket scanning, rainbow-bracket `TextStyle` reuse,
+`Expando`-cached `TokenTable` identity, O(1) `GlazeEditingController` root
+`TextSpan` memoization, and incremental `GlazeCodeBlock` streaming.
 
 ## Theme Integration
 

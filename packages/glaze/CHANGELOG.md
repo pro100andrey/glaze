@@ -21,8 +21,19 @@
   per-slot `(startState, endState)` O(1) edit convergence, zero-allocation
   `lineTokenCount` / `forEachLineRun` visitors, state-only `skipLine`
   checkpoint `catchUp`, and speculative jump correction.
-- Exported `CFamilyLexer`, `Interpolation`, and `word*` role bitmasks from
-  `package:glaze/glaze.dart` for declarative external C-like languages.
+- Split public entrypoints into consumer API `package:glaze/glaze.dart` and
+  lexer authoring API `package:glaze/lexer.dart` (`Lexer`, `TokenScanner`,
+  `StateTable`, `WordTable`, `CFamilyLexer`, `Interpolation`, `word*` role
+  bitmasks, shared `ch*` ASCII constants in `ascii.dart`, and
+  `lexer_common.dart` helpers).
+- Added zero-allocation line accessors (`lineLength`, `codeUnitAt`,
+  `isAsciiLine`) across `Highlighted`, `Highlighter`, `LineSource`, and
+  `EditableSourceDocument`, plus zero-substring `WordTable`-backed
+  `LanguageRegistry.byFile` and `byNameRange`.
+- Deduplicated ASCII constants across 41 lexers, added `skipLine` fast paths
+  across JS/TS, Rust, JSON, Python, Go, and Bash, removed `StringBuffer` on
+  unquoted/outer-quoted Bash heredoc delimiters, added inline JSX/HTML tag and
+  attribute fast paths, and pooled JS regex tables.
 - Added 55 built-in languages (`c`, `cpp`, `csharp`, `java`, `kotlin`,
   `groovy`, `swift`, `dart`, `javascript`, `typescript`, `rust`, `go`, `gomod`,
   `python`, `json`, `yaml`, `toml`, `ini`, `dotenv`, `sql`, `bash`, `ruby`,
@@ -36,10 +47,11 @@
   paths across Dart, C-family, JS/TS/JSX, JSON, and Markdown.
 - Added `_fe_analyzer_shared` Dart SDK scanner oracle tests, 55-language
   truncation/PRNG fuzz/mixed-Unicode fuzz/`skipLine` audit/static-audit
-  invariant tests (229 tests total), AOT throughput benchmark (`>= 2,000
-  lines/ms` across all 9 rows: up to `3,989 lines/ms` ASCII UTF-8 batch,
-  `10,939 lines/ms` ASCII UTF-8 `skipLine`, `93,023 lines/ms` scroll,
-  `17,118 lines/ms` clipped `visitLineRuns`, and `15,000 lines/ms` live edit +
+  invariant tests (230 tests total), AOT throughput benchmark (`>= 2,000
+  lines/ms` across all 15 rows: up to `3,993 lines/ms` ASCII UTF-8 batch,
+  `26,201 lines/ms` JSON `skipLine`, `23,904 lines/ms` Rust `skipLine`,
+  `10,762 lines/ms` Dart `skipLine`, `93,750 lines/ms` scroll,
+  `16,598 lines/ms` clipped `visitLineRuns`, and `15,000 lines/ms` live edit +
   full 60-line `visitLineRuns`), and calibrated VM Service 13-class
   zero-allocation profiler (including `_Int32List`, `Int32List`,
   `_GrowableList`, and `_Closure` across 50 consecutive live edits and 3,000
