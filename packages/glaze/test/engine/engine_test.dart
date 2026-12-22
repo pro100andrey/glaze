@@ -181,6 +181,7 @@ void main() {
         h.catchUp(2);
       }
       expect(corrections, isNotEmpty);
+      expect(h.corrections, corrections.length);
       expect(h.tokens(900).single.kind, TokenKind.comment);
     });
 

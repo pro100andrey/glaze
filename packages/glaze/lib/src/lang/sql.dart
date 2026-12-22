@@ -1,6 +1,8 @@
 /// SQL language definition and lexer.
 library;
 
+import 'dart:typed_data';
+
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
@@ -33,13 +35,14 @@ const sqlLanguage = Language(
 const _comment = 0; // flags: nesting depth
 const _string = 1; // flags: 1 when backslash escapes enabled
 const _dollarQuoted = 2; // text: closing `$tag$`
-const _tableNext = 3; // the last line ended with `FROM` or the like
+const _tableNext = 3; // only blanks and comments since `FROM` or the like
 
 const _kwBit = 1;
 const _typeBit = 2;
 const _litBit = 4;
 const _fnBit = 8;
 const _keyBit = 16;
+const _tableBit = 32; // a table name follows
 
 final _words = WordTable.combine(
   const [
@@ -90,9 +93,26 @@ final _words = WordTable.combine(
     (['true', 'false', 'null'], _litBit),
     (['left', 'replace', 'right'], _fnBit),
     (['key'], _keyBit),
+    (
+      [
+        'delete', 'exists', 'from', 'insert', 'into', 'join', 'merge', //
+        'on', 'table', 'update', 'using',
+      ],
+      _tableBit,
+    ),
   ],
   caseless: true,
 );
+
+/// Units that keep a line off the fast path of `skipLine`: `'`, `/`, `$`, `#`,
+/// and `-`.
+final Uint8List _mayMatter = () {
+  final table = Uint8List(128);
+  for (final unit in const [0x27, 0x2F, 0x24, 0x23, 0x2D]) {
+    table[unit] = 1;
+  }
+  return table;
+}();
 
 /// Whether the line ends with a keyword that a table name follows.
 bool _endsBeforeTable(TokenScanner s) {
@@ -100,35 +120,11 @@ bool _endsBeforeTable(TokenScanner s) {
   while (end > 0 && isBlankUnit(s.unitAt(end - 1))) {
     end--;
   }
-  return _precedesTable(s, end);
-}
-
-/// Whether the word that ends at [end] is a keyword that a table name follows.
-bool _precedesTable(TokenScanner s, int end) {
   var from = end;
-  while (from > 0 && end - from < 7 && isAlphaUnit(s.unitAt(from - 1))) {
+  while (from > 0 && end - from < 7 && isIdentPartUnit(s.unitAt(from - 1))) {
     from--;
   }
-  if (from > 0 && isIdentPartUnit(s.unitAt(from - 1))) {
-    return false;
-  }
-  return switch (end - from) {
-    2 => s.hasLowerAt('on', from),
-    4 =>
-      s.hasLowerAt('from', from) ||
-          s.hasLowerAt('into', from) ||
-          s.hasLowerAt('join', from),
-    5 =>
-      s.hasLowerAt('table', from) ||
-          s.hasLowerAt('using', from) ||
-          s.hasLowerAt('merge', from),
-    6 =>
-      s.hasLowerAt('update', from) ||
-          s.hasLowerAt('exists', from) ||
-          s.hasLowerAt('delete', from) ||
-          s.hasLowerAt('insert', from),
-    _ => false,
-  };
+  return end > from && (s.lookupRange(_words, from, end) & _tableBit) != 0;
 }
 
 final class _SqlLexer extends Lexer {
@@ -138,7 +134,7 @@ final class _SqlLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil3(0x2F, 0x27, 0x24) == s.length &&
+        s.scanOutsideTable(_mayMatter) == s.length &&
         !_endsBeforeTable(s)) {
       return StateId.root;
     }
@@ -158,7 +154,7 @@ final class _SqlLexer extends Lexer {
     }
     LexStateNode? result;
     if (frame != null && frame.mode == _tableNext) {
-      line.tableNext = true;
+      line._tableFollows = true;
       result = line.code();
     } else if (frame != null) {
       final open = switch (frame.mode) {
@@ -182,8 +178,8 @@ final class _Line {
   var value = false;
   var _noBracketClose = false;
 
-  // Whether the previous line ended where a table name follows.
-  var tableNext = false;
+  // Whether only blanks and comments follow the last `FROM` or the like.
+  var _tableFollows = false;
 
   // Whether `\'` escapes on this line: `null` until a string needs to know.
   bool? _backslashQuotes;
@@ -192,7 +188,7 @@ final class _Line {
     s = scanner;
     value = false;
     _noBracketClose = false;
-    tableNext = false;
+    _tableFollows = false;
     _backslashQuotes = null;
   }
 
@@ -245,7 +241,11 @@ final class _Line {
       final next = s.peek(1);
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (isIdentStartUnit(c)) {
+        continue;
+      }
+      final tableHere = _tableFollows;
+      _tableFollows = false;
+      if (isIdentStartUnit(c)) {
         final frame = _name();
         if (frame != null) {
           return frame;
@@ -263,13 +263,15 @@ final class _Line {
       } else if (c == chOpenBracket) {
         _bracket();
       } else if (c == chMinus && next == chMinus ||
-          c == chHash && _hashComment()) {
+          c == chHash && _hashComment(tableHere: tableHere)) {
         s.emitRest(TokenKind.comment);
+        _tableFollows = tableHere;
       } else if (c == chSlash && next == chStar) {
         final depth = _commentFrom(s.pos + 2, 1);
         if (depth > 0) {
           return s.states.node(_comment, flags: depth);
         }
+        _tableFollows = tableHere;
       } else if (c == chDollar) {
         final frame = _dollarAt();
         if (frame != null) {
@@ -298,7 +300,7 @@ final class _Line {
         value = false;
       }
     }
-    return null;
+    return _tableFollows ? s.states.node(_tableNext) : null;
   }
 
   static bool _isOperator(int c) => switch (c) {
@@ -345,10 +347,7 @@ final class _Line {
       }
       s.emit(TokenKind.keyword, end);
       value = false;
-      if (s.skipBlanks(end) == s.length && _endsBeforeTable(s)) {
-        s.emitRest(TokenKind.plain);
-        return s.states.node(_tableNext);
-      }
+      _tableFollows = (tag & _tableBit) != 0;
     } else if ((tag & _typeBit) != 0) {
       s.emit(TokenKind.type, end);
     } else if ((tag & _litBit) != 0) {
@@ -429,7 +428,7 @@ final class _Line {
 
   /// Whether the `#` at [TokenScanner.pos] starts a MySQL comment rather
   /// than PostgreSQL's `#>`, `#>>`, `#-` or `#` operator, or a `#temp` name.
-  bool _hashComment() {
+  bool _hashComment({required bool tableHere}) {
     final before = s.peek(-1);
     if (before >= 0 && !isBlankUnit(before)) {
       return false;
@@ -438,7 +437,8 @@ final class _Line {
     if (next == chGreater || next == chMinus) {
       return false;
     }
-    if ((isIdentStartUnit(next) || next == chHash) && _namesTable()) {
+    if ((isIdentStartUnit(next) || next == chHash) &&
+        _namesTable(tableHere: tableHere)) {
       return false;
     }
     if (!value) {
@@ -461,7 +461,11 @@ final class _Line {
     }
     i = s.skipBlanks(i);
     final after = s.unitAt(i);
-    if (after == chSemicolon || after == chComma || after == chCloseParen) {
+    if (after == chSemicolon ||
+        after == chComma ||
+        after == chCloseParen ||
+        after == chColon && s.unitAt(i + 1) == chColon ||
+        _goesOn(after)) {
       return false;
     }
     // `a # b FROM t`, but not `a # total from last year`.
@@ -475,7 +479,7 @@ final class _Line {
 
   /// Whether the `#name` or `##name` at [TokenScanner.pos] is a temporary table
   /// of SQL Server.
-  bool _namesTable() {
+  bool _namesTable({required bool tableHere}) {
     var from = s.pos + 1;
     if (s.unitAt(from) == chHash) {
       from++;
@@ -487,25 +491,39 @@ final class _Line {
     if (s.unitAt(to) == chDot && _startsColumn(s.unitAt(to + 1))) {
       return true;
     }
+    if (tableHere) {
+      return true;
+    }
     var end = s.pos;
     while (end > 0 && isBlankUnit(s.unitAt(end - 1))) {
       end--;
     }
-    if (end == 0) {
-      return tableNext;
+    if (s.unitAt(end - 1) != chComma) {
+      return false;
     }
-    if (s.unitAt(end - 1) == chComma) {
-      // `FROM a, #b`, but not `id INT, #the key`.
-      final next = s.skipBlanks(to);
-      final after = s.unitAt(next);
-      return next >= s.length ||
-          after == chComma ||
-          after == chSemicolon ||
-          after == chCloseParen ||
-          s.scanIdentifier(next) == next + 5 && s.hasLowerAt('where', next);
-    }
-    return _precedesTable(s, end);
+    // `FROM a, #b`, but not `id INT, #the key`.
+    final next = s.skipBlanks(to);
+    final after = s.unitAt(next);
+    return next >= s.length ||
+        after == chComma ||
+        after == chSemicolon ||
+        after == chCloseParen ||
+        s.scanIdentifier(next) == next + 5 && s.hasLowerAt('where', next);
   }
+
+  /// Whether [unit] after `a # b` goes on with an expression rather than prose.
+  static bool _goesOn(int unit) =>
+      unit == chEquals ||
+      unit == chLess ||
+      unit == chGreater ||
+      unit == chPlus ||
+      unit == chStar ||
+      unit == chPercent ||
+      unit == chBar ||
+      unit == chAmp ||
+      unit == chBang ||
+      unit == chCaret ||
+      unit == chHash;
 
   static bool _startsColumn(int unit) =>
       isIdentStartUnit(unit) ||

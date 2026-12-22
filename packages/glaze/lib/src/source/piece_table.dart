@@ -5,6 +5,7 @@ library;
 import 'dart:typed_data';
 
 import '../kernel/scanner.dart';
+import 'line_index.dart';
 
 /// Text stored as ranges over an original immutable [String] and an append-only
 /// typed [Uint16List] buffer of inserted code units, indexed by unboxed
@@ -129,6 +130,33 @@ final class PieceTable {
     final i = _pieceAt(offset);
     final at = _pStart[i] + offset - _starts[i];
     return _pBuf[i] == 1 ? _added[at] : _original.codeUnitAt(at);
+  }
+
+  /// Offset in `[start, end)` of the first unit whose entry in [table] is not
+  /// zero, or `-1`.
+  int indexOfAny(Uint8List table, int start, int end) {
+    RangeError.checkValidRange(start, end, length);
+    if (start == end) {
+      return -1;
+    }
+    var piece = _pieceAt(start);
+    var inPiece = start - _starts[piece];
+    var at = start;
+    while (at < end) {
+      final rest = _pLen[piece] - inPiece;
+      final take = end - at < rest ? end - at : rest;
+      final from = _pStart[piece] + inPiece;
+      final hit = _pBuf[piece] == 1
+          ? indexInUnits(_added, table, from, from + take)
+          : indexInString(_original, table, from, from + take);
+      if (hit >= 0) {
+        return at + hit - from;
+      }
+      at += take;
+      piece++;
+      inPiece = 0;
+    }
+    return -1;
   }
 
   /// Whether every UTF-16 code unit in `[start, end)` is pure ASCII

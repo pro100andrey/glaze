@@ -228,6 +228,24 @@ void main() {
     expect(lines.last.map((t) => t.$1), contains(TokenKind.number));
   });
 
+  test('ocaml: @@ before a string and escaped quotes in comments', () {
+    _expectCode('ocaml', r'let _ = failwith @@"say \"hi\""');
+    _expectCode('ocaml', r'let p = @"c:\"');
+    _expectCode('ocaml', r'''(* '\"' *) let s = "x"''');
+    _expectCode('ocaml', r'''(* '"' '\'' *) let s = "x"''');
+  });
+
+  test('dockerfile: a test with one quoted operand is shell', () {
+    List<(TokenKind, String)> run(String rest) =>
+        _lex('dockerfile', 'RUN [ $rest').single;
+    expect(
+      run(r'"$DEBUG" ] && echo on'),
+      contains((TokenKind.operator, '&&')),
+    );
+    expect(run('"ls" ]').last.$1, TokenKind.punctuation);
+    expect(run('"ls", "-l" ]').last.$1, TokenKind.punctuation);
+  });
+
   test('ruby: a heredoc opened in closed interpolation has a body', () {
     for (final open in const [
       'q = "SELECT #{<<~COLS} FROM t"',
@@ -243,6 +261,43 @@ void main() {
         reason: open,
       );
     }
+  });
+
+  test('markdown: a guest starts where its fence does', () {
+    for (final (first, rest) in const [
+      ('> ', '> '),
+      ('>', '>'),
+      ('> > ', '> > '),
+      ('   ', '   '),
+      ('- ', '  '),
+      ('1. ', '   '),
+      ('> - ', '>   '),
+      ('- > ', '  > '),
+      ('\t', '\t'),
+    ]) {
+      final list = first.trim().isEmpty ? '1. step\n' : '';
+      final lines = _lex(
+        'markdown',
+        '$list$first```bash\n${rest}cat <<EOF\n${rest}hi 1\n${rest}EOF\n'
+            '${rest}echo 2\n$rest```\ntext',
+      ).skip(list.isEmpty ? 0 : 1).toList();
+      final reason = '"$first"';
+      expect(lines[2].last, (TokenKind.string, 'hi 1'), reason: reason);
+      expect(lines[3].last, (TokenKind.string, 'EOF'), reason: reason);
+      expect(lines[4].last, (TokenKind.number, '2'), reason: reason);
+      expect(lines[5].last.$1, TokenKind.markupCode, reason: reason);
+      expect(lines[6].single, (TokenKind.plain, 'text'), reason: reason);
+    }
+  });
+
+  test('markdown: tokens behind a prefix are joined and in order', () {
+    final lines = _lex(
+      'markdown',
+      '1. a\n\n   ```js\n     b = 1;\n   c\n   ```',
+    );
+    expect(lines[3].first, (TokenKind.plain, '     b '));
+    expect(lines[4].single, (TokenKind.plain, '   c'));
+    expect(lines[3].map((t) => t.$2).join(), '     b = 1;');
   });
 
   test('markdown: braced fence names select the language', () {
@@ -312,6 +367,26 @@ void main() {
         expect(kinds[1], isNot(contains(TokenKind.comment)), reason: head);
         expect(kinds[2].single, TokenKind.comment, reason: head);
       }
+      for (final gap in const [
+        '',
+        '  ',
+        '-- all of them',
+        '/* all */',
+        '#all of them',
+      ]) {
+        for (final head in const ['FROM', 'JOIN /* x */ -- y', 'INTO #']) {
+          final lines = _lex('sql', '$head\n$gap\n#orders o\n#note one');
+          final kinds = [for (final line in lines) line.map((t) => t.$1)];
+          final reason = '$head/$gap';
+          final named = gap.startsWith('#') ? 1 : 2;
+          expect(
+            kinds[named],
+            isNot(contains(TokenKind.comment)),
+            reason: reason,
+          );
+          expect(kinds[3].single, TokenKind.comment, reason: reason);
+        }
+      }
       for (final head in const ['-- taken from', 'SELECT', "'\n' my_from"]) {
         final line = _lex('sql', '$head\n#orders o').last;
         expect(line.single.$1, TokenKind.comment, reason: head);
@@ -330,6 +405,9 @@ void main() {
         'SELECT ##g.* FROM ##g',
         'SELECT a # b FROM t',
         'SELECT 17 # 5 AS x',
+        'SELECT a FROM t WHERE flags # 4 = 0 AND b = 1',
+        'SELECT a # b + 1',
+        'SELECT a # b::int',
       ]) {
         expect(
           _lex('sql', source).single.map((t) => t.$1),

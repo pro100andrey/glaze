@@ -287,6 +287,7 @@ extension _HighlighterSlab on Highlighter {
       final from = _store.lineOf(k);
       final to = k + 1 < _store.length ? _store.lineOf(k + 1) : lineCount;
       _forget(k);
+      _corrections++;
       onCorrected?.call(from, to);
     }
   }

@@ -55,6 +55,18 @@ void main() {
     expect(isAscii, isTrue);
   });
 
+  EditableSourceDocument pieces(String text) {
+    final kept = StringBuffer();
+    for (var i = 0; i < text.length; i += 2) {
+      kept.write(text[i]);
+    }
+    final document = EditableSourceDocument(kept.toString());
+    for (var i = 1; i < text.length; i += 2) {
+      document.insert(i, text[i]);
+    }
+    return document;
+  }
+
   test('indexOfAny agrees with codeUnitAt for every backing store', () {
     final table = Uint8List(128)
       ..[0x28] = 1
@@ -71,6 +83,8 @@ void main() {
         SourceDocument.fromString(source),
         SourceDocument.fromUtf8(bytes),
         EditableSourceDocument(source),
+        // The same text in many pieces, from both buffers.
+        pieces(source),
       ];
       for (var line = 0; line < documents.first.lineCount; line++) {
         final length = documents.first.lineLength(line);

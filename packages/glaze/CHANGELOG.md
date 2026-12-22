@@ -17,7 +17,8 @@
 - JavaScript and TypeScript: generics and casts are not read as JSX; comments
   inside tags; `/` after `!` and after a condition.
 - Markdown: fences inside block quotes, indented code, and fence names in braces
-  (`{r setup}`, `{.python}`).
+  (`{r setup}`, `{.python}`). Code in a quoted or indented fence is lexed as if
+  its lines started where the fence does, so heredocs and `#include` work there.
 - SQL: MySQL `\'` and `#` comments, temporary tables of SQL Server, and
   PostgreSQL operators that start with `#`.
 - Perl: quote operators, punctuation variables, and heredocs. Ruby: operator
@@ -25,8 +26,8 @@
 - C family: raw strings of C#, digit separators, continued strings; protobuf `#`
   comments; JSON5 strings; SCSS and Less `//` comments; PHP attributes; Svelte
   and Astro comments.
-- Bash, justfile, PowerShell, log, gitignore, YAML, OCaml, and F#: multi-line
-  state leaks, a stack overflow, and quadratic scans.
+- Bash, Dockerfile, justfile, PowerShell, log, gitignore, YAML, OCaml, and F#:
+  multi-line state leaks, a stack overflow, and quadratic scans.
 
 ### Changed
 
@@ -38,8 +39,12 @@
 
 - `tsxLanguage`.
 - `Highlighter.version`, which changes with every edit.
-- `indexOfAny` on `Highlighted`, `Highlighter`, and `SourceDocument`: searches a
-  line for any character of a table without allocating.
+- `Highlighter.corrections`, which counts the guesses found wrong.
+- `indexOfAny` on `Highlighted`, `Highlighter`, `SourceDocument`, and
+  `EditableSourceDocument`: searches a line for any character of a table without
+  allocating.
+- `TokenScanner.embed(rebase: true)`: the guest sees the rest of the line as a
+  whole line.
 
 ### Performance
 

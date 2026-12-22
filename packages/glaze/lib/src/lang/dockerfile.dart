@@ -337,11 +337,14 @@ final class _Line {
         i++;
       }
     }
-    final next = s.unitAt(s.skipBlanks(i + 1));
-    return next < 0 ||
-        next == chComma ||
-        next == chCloseBracket ||
-        next == _escape;
+    i = s.skipBlanks(i + 1);
+    var next = s.unitAt(i);
+    if (next == chCloseBracket) {
+      // `[ "$DEBUG" ] && echo on` is a test as well.
+      next = s.unitAt(s.skipBlanks(i + 1));
+      return next < 0 || next == _escape;
+    }
+    return next < 0 || next == chComma || next == _escape;
   }
 
   int _flagsOf(int kind, {bool heredocs = false}) =>

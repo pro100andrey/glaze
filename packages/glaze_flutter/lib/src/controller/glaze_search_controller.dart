@@ -446,6 +446,9 @@ final class GlazeSearchController extends ChangeNotifier {
     if (source is SourceDocument) {
       return source.indexOfAny(line, table, from);
     }
+    if (source is EditableSourceDocument) {
+      return source.indexOfAny(line, table, from);
+    }
     final length = source.lineLength(line);
     for (var i = from; i < length; i++) {
       final unit = source.codeUnitAt(line, i);

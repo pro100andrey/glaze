@@ -205,6 +205,38 @@ void main() {
     });
   }
 
+  testWidgets('bracket depths outlive rebuilds during catch-up', (
+    tester,
+  ) async {
+    final controller = GlazeCodeViewController();
+    addTearDown(controller.dispose);
+    final highlighter = Highlighter.fromString(
+      Language.plain,
+      '((\n${List.filled(40000, 'x').join('\n')}\n()',
+    );
+    Widget view(int line) => app(
+      GlazeCodeView.highlighter(
+        highlighter,
+        theme: rainbow,
+        controller: controller,
+        activeLine: line,
+        checkpointsPerFrame: 1,
+      ),
+    );
+    await tester.pumpWidget(view(-1));
+    controller.scrollToLine(40001);
+    await tester.pumpWidget(view(0));
+    final deep = GlazeBracketPalette.dark.colors[2];
+    var frames = 0;
+    while (colorOf(tester, '()', '(') != deep && frames < 100) {
+      await tester.pumpWidget(view(++frames));
+    }
+    expect(highlighter.isCaughtUp, isFalse);
+    expect(colorOf(tester, '()', '('), deep);
+    await tester.pumpWidget(view(++frames));
+    expect(colorOf(tester, '()', '('), deep);
+  });
+
   final wrapped = List.generate(
     100,
     (i) => i == 80 ? 'needle' : 'word ' * 60,

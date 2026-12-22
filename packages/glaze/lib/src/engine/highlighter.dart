@@ -11,6 +11,7 @@ import '../kernel/state_table.dart';
 import '../kernel/token.dart';
 import '../source/checkpoints.dart';
 import '../source/editable_source_document.dart';
+import '../source/line_index.dart';
 import '../source/line_source.dart';
 import '../source/source_document.dart';
 
@@ -195,6 +196,13 @@ final class Highlighter {
     if (lines is SourceDocument) {
       return lines.indexOfAny(index, table, from);
     }
+    if (lines is EditableSourceDocument) {
+      return lines.indexOfAny(index, table, from);
+    }
+    if (lines is _ListLines) {
+      final text = lines.lines[index];
+      return indexInString(text, table, from, text.length);
+    }
     final length = lines.lineLength(index);
     RangeError.checkValueInInterval(from, 0, length, 'from');
     for (var i = from; i < length; i++) {
@@ -217,6 +225,14 @@ final class Highlighter {
   /// whether anything derived from this highlighter is out of date.
   int get version => _version;
   var _version = 0;
+
+  /// Number of guesses found wrong so far.
+  ///
+  /// Lines far below the last known state are lexed from a guess until catch-up
+  /// reaches them. [onCorrected] reports each wrong guess once, to its owner;
+  /// this counter tells anybody else that lines read earlier may have changed.
+  int get corrections => _corrections;
+  var _corrections = 0;
 
   /// Whether every checkpoint state is known.
   bool get isCaughtUp => _known >= _store.length;

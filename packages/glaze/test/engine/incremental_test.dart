@@ -201,6 +201,7 @@ void main() {
         isNotEmpty,
         reason: 'line 30 is guessed as code',
       );
+      expect(h.corrections, 0);
       lines[5] = 'b';
       h
         ..replaceLines(5, 6, ['b'])

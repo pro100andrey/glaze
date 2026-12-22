@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import '../kernel/scanner.dart';
 import 'checkpoints.dart';
 import 'clock_cache.dart';
+import 'line_index.dart';
 import 'line_source.dart';
 import 'line_tree.dart';
 import 'piece_table.dart';
@@ -165,6 +166,23 @@ final class EditableSourceDocument implements LineSource {
     }
     RangeError.checkValidIndex(offset, this, 'offset', len);
     return _table.codeUnitAt(start + offset);
+  }
+
+  /// Offset on line [index] of the first code unit at or after [from] whose
+  /// entry in [table] is not zero, or `-1`.
+  ///
+  /// Units past the end of [table] never match. Reads each piece of the line in
+  /// one loop instead of looking up every unit.
+  int indexOfAny(int index, Uint8List table, [int from = 0]) {
+    final length = lineLength(index);
+    RangeError.checkValueInInterval(from, 0, length, 'from');
+    final kept = _cache.peek(index);
+    if (kept != null) {
+      return indexInString(kept, table, from, length);
+    }
+    final start = _tree.lineStartAndLength(index);
+    final at = _table.indexOfAny(table, start + from, start + length);
+    return at < 0 ? -1 : at - start;
   }
 
   @override

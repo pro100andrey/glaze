@@ -179,3 +179,22 @@ int _indexInBytes(Uint8List bytes, Uint8List table, int from, int to) {
   }
   return -1;
 }
+
+/// Offset in `[from, to)` of the first of [units] whose entry in [table] is not
+/// zero, or `-1`.
+int indexInUnits(Uint16List units, Uint8List table, int from, int to) {
+  RangeError.checkValidRange(from, to, units.length);
+  return _indexInUnits(units, table, from, to);
+}
+
+@pragma('vm:unsafe:no-bounds-checks')
+int _indexInUnits(Uint16List units, Uint8List table, int from, int to) {
+  final known = table.length;
+  for (var i = from; i < to; i++) {
+    final unit = units[i];
+    if (unit < known && table[unit] != 0) {
+      return i;
+    }
+  }
+  return -1;
+}

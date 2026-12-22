@@ -105,6 +105,10 @@ final class _OcamlLexer extends Lexer {
           s.unitAt(at + 1) == chDoubleQuote &&
           s.unitAt(at + 2) == chQuote) {
         i = at + 3;
+      } else if (c == chQuote &&
+          s.unitAt(at + 1) == chBackslash &&
+          s.unitAt(at + 3) == chQuote) {
+        i = at + 4;
       } else if (c == chOpenParen && s.unitAt(at + 1) == chStar) {
         if (s.unitAt(at + 2) == chCloseParen) {
           i = at + 3; // `(*)`
@@ -151,7 +155,10 @@ final class _OcamlLexer extends Lexer {
       } else if (c == chSlash && s.peek(1) == chSlash) {
         final doc = s.peek(2) == chSlash && s.peek(3) != chSlash;
         s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
-      } else if (c == chAt && s.peek(1) == chDoubleQuote) {
+      } else if (c == chAt &&
+          s.peek(1) == chDoubleQuote &&
+          s.peek(-1) != chAt) {
+        // F# verbatim string; `f @@"x"` applies OCaml's `@@` to a plain one.
         s.emitLength(TokenKind.string, 2);
         final next = _verbatimBody(s, null);
         if (next != null) {

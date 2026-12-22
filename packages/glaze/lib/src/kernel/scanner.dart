@@ -1121,7 +1121,15 @@ final class TokenScanner {
   ///
   /// Returns [frame] updated with the guest's ending state when the guest
   /// continues past this line, or [LexStateNode.parent] when [exit] ended it.
-  LexStateNode? embed(Lexer lexer, LexStateNode frame, EmbedExit exit) {
+  ///
+  /// With [rebase] the guest sees the text from [pos] on as a whole line that
+  /// starts at offset `0`, as behind the `> ` of a Markdown quote.
+  LexStateNode? embed(
+    Lexer lexer,
+    LexStateNode frame,
+    EmbedExit exit, {
+    bool rebase = false,
+  }) {
     if (_embedDepth >= StateTable.maxDepth) {
       emitRest(TokenKind.plain);
       return frame;
@@ -1149,12 +1157,27 @@ final class TokenScanner {
       _len = rawEnd;
       _made = null;
     }
+    final shift = rebase ? _pos : 0;
+    final kept = _out - _base;
+    final keptKind = _lastKind;
+    if (shift > 0) {
+      _start += shift;
+      _len -= shift;
+      _pos = 0;
+      _made = null;
+      _lastKind = -1;
+    }
     final innerId = states.idOf(frame.inner);
     final guest = skipTokens
         ? lexer.skipLine(this, innerId)
         : lexer.lexLine(this, innerId);
     final ended = _exited || rawEnd < fullLength;
     emitRest(TokenKind.plain);
+    if (shift > 0) {
+      _start -= shift;
+      _pos += shift;
+      _shiftTokens(_base + kept, shift, keptKind);
+    }
     final flags = exit is BalancedEmbedExit ? _balance : frame.flags;
     _embedDepth--;
     _len = fullLength;
@@ -1170,6 +1193,25 @@ final class TokenScanner {
     }
     _suspended = null;
     return frame.withInner(states[guest], flags: flags);
+  }
+
+  /// Moves the tokens from [first] on by [shift] units, joining the first of
+  /// them to the token before it when that has the same kind, [before].
+  void _shiftTokens(int first, int shift, int before) {
+    if (_out == first) {
+      _lastKind = before;
+      return;
+    }
+    final words = _words;
+    for (var i = first; i < _out; i++) {
+      words[i] += shift << 8;
+    }
+    if (before >= 0 && (words[first] & 0xFF) == before) {
+      for (var i = first; i < _out; i++) {
+        words[i - 1] = words[i];
+      }
+      _out--;
+    }
   }
 
   /// Ending bracket balance of the most recent unclosed [embedBalanced] call.

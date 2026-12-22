@@ -33,6 +33,8 @@ const _fenceLength = 0xFFFF;
 const _sniffPhp = 0x20000;
 const _quoteShift = 18;
 const _maxQuoteDepth = 63;
+const _indentShift = 24; // columns before the opening fence
+const _maxIndent = 63;
 const _lookahead = 256;
 
 const RawEmbedExit _fenceEnd = _FenceEnd();
@@ -78,8 +80,7 @@ final class _MarkdownLexer extends Lexer {
     var frame = s.states[state];
     if (frame != null &&
         frame.mode == _fence &&
-        frame.flags >= 1 << _quoteShift &&
-        _quotePrefix(s, frame.flags >> _quoteShift) < 0) {
+        _quotePrefix(s, _quotesOf(frame)) < 0) {
       // The block quote holding the fence ended, and the fence with it.
       frame = frame.parent;
     }
@@ -101,6 +102,10 @@ final class _MarkdownLexer extends Lexer {
     return s.states.idOf(frame);
   }
 }
+
+/// Number of block quotes around [fence].
+int _quotesOf(LexStateNode fence) =>
+    (fence.flags >> _quoteShift) & _maxQuoteDepth;
 
 /// Offset past [depth] block quote markers at the start of the line, or `-1`
 /// when the line has fewer.
@@ -193,7 +198,7 @@ final class _Line {
 
   LexStateNode? fenced(LexStateNode start) {
     var frame = start;
-    final depth = frame.flags >> _quoteShift;
+    final depth = _quotesOf(frame);
     if (depth > 0 && s.pos == 0) {
       final prefix = _quotePrefix(s, depth);
       if (prefix > 0) {
@@ -220,8 +225,21 @@ final class _Line {
       s.emitRest(TokenKind.markupCode);
       return frame;
     }
+    // The guest starts where the fence did, so that its own checks for the
+    // start of a line hold.
+    final indent = frame.flags >> _indentShift;
+    if (indent > 0 && (s.pos == 0 || depth > 0)) {
+      var to = s.pos;
+      while (to - s.pos < indent && isBlankUnit(s.unitAt(to))) {
+        to++;
+      }
+      s.emit(TokenKind.plain, to);
+      if (s.atEnd) {
+        return frame;
+      }
+    }
     final guest = s.registry.at(frame.lang - 1).lexer;
-    final next = s.embed(guest, frame, _fenceEnd);
+    final next = s.embed(guest, frame, _fenceEnd, rebase: true);
     if (identical(next, frame.parent)) {
       s.emitRest(TokenKind.markupCode);
     }
@@ -241,12 +259,14 @@ final class _Line {
       context = null;
     }
     var quotes = 0;
+    var contentStart = lineStart;
     var c = s.current;
     while (true) {
       if (c == chGreater) {
         quotes++;
         s.emitLength(TokenKind.punctuation, 1);
         final after = s.pos;
+        contentStart = s.current == chSpace ? after + 1 : after;
         s.emit(TokenKind.plain, s.skipBlanks());
         indented = _isIndented(after + 1);
       } else if ((c == chMinus || c == chStar || c == chPlus) &&
@@ -279,7 +299,8 @@ final class _Line {
       final fence = _openFence(
         context,
         quotes,
-        indented: indented && context == null,
+        indent: s.pos - contentStart,
+        isCode: indented && context == null,
       );
       if (fence != null) {
         return fence;
@@ -381,12 +402,13 @@ final class _Line {
 
   /// Opens the fence at [TokenScanner.pos].
   ///
-  /// Text [indented] by four columns is code already, but MDX has no such code,
+  /// Text indented by four columns [isCode] already, but MDX has no such code,
   /// so a fence that names a language opens there too.
   LexStateNode? _openFence(
     LexStateNode? list,
     int quotes, {
-    required bool indented,
+    required int indent,
+    required bool isCode,
   }) {
     final mark = s.current;
     final end = s.scanRunOf(mark);
@@ -427,7 +449,7 @@ final class _Line {
         sniff = identical(language, phpLanguage) ? _sniffPhp : 0;
       }
     }
-    if (indented && lang == 0) {
+    if (isCode && lang == 0) {
       return null;
     }
     s.emitRest(TokenKind.markupCode);
@@ -437,7 +459,8 @@ final class _Line {
           (length > _fenceLength ? _fenceLength : length) |
           (mark == chTilde ? _tilde : 0) |
           sniff |
-          ((quotes > _maxQuoteDepth ? _maxQuoteDepth : quotes) << _quoteShift),
+          ((quotes > _maxQuoteDepth ? _maxQuoteDepth : quotes) << _quoteShift) |
+          ((indent > _maxIndent ? _maxIndent : indent) << _indentShift),
       lang: lang,
       parent: list,
     );

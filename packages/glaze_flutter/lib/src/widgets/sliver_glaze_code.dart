@@ -281,6 +281,7 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
   GlazeSearchMatch? _lastSearchMatch;
   Highlighter? _bracketSource;
   var _bracketVersion = 0;
+  var _bracketCorrections = 0;
 
   @override
   void initState() {
@@ -325,9 +326,8 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
       _brackets.reset();
       _rebuildOwnedHighlighter();
     } else if (widget.highlighter case final h?) {
-      // A caller may have edited the highlighter before rebuilding, and depths
-      // counted from guessed lines are not worth keeping either.
-      if (h.version != _bracketVersion || !h.isCaughtUp) {
+      // A caller may have edited the highlighter before rebuilding.
+      if (h.version != _bracketVersion) {
         _brackets.reset();
       } else {
         _brackets.resetCursor();
@@ -450,7 +450,17 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
       return;
     }
     _brackets.invalidateFrom(startLine);
+    _bracketCorrections = _ownedHighlighter?.corrections ?? 0;
     _rebuild();
+  }
+
+  /// Forgets depths counted from guesses that somebody else, such as a second
+  /// view or the caller, has found wrong.
+  void _dropStaleBrackets(Highlighter active) {
+    if (active.corrections != _bracketCorrections) {
+      _brackets.reset();
+      _bracketCorrections = active.corrections;
+    }
   }
 
   void _rebuild() {
@@ -487,6 +497,7 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
       _scheduleCatchUp();
       return;
     }
+    _dropStaleBrackets(active);
     // Rows are rebuilt for wrong guesses found here. A caller's or a stream's
     // highlighter does not report them to this sliver by itself.
     final prior = active.onCorrected;
@@ -503,6 +514,7 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
     }
     if (correctedFrom case final from?) {
       _brackets.invalidateFrom(from);
+      _bracketCorrections = active.corrections;
     }
     // One last rebuild covers guesses settled while rows were being built.
     if (done || correctedFrom != null) {
@@ -614,8 +626,10 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
       if (!identical(highlighter, _bracketSource)) {
         _brackets.reset();
         _bracketSource = highlighter;
+        _bracketCorrections = highlighter.corrections;
       }
       _bracketVersion = highlighter.version;
+      _dropStaleBrackets(highlighter);
       _scheduleCatchUp();
     }
     widget.metricsController?.attachRows(
