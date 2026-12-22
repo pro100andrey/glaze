@@ -113,6 +113,7 @@ final class SourceDocument implements LineSource {
   }
 
   /// Whether line [index] contains only ASCII code units (`< 0x80`).
+  @override
   bool isAsciiLine(int index) {
     RangeError.checkValidIndex(index, this, 'index', lineCount);
     final bytes = _bytes;
@@ -221,6 +222,7 @@ final class SourceDocument implements LineSource {
   }
 
   /// Returns the UTF-16 code unit at [offset] on line [index].
+  @override
   int codeUnitAt(int index, int offset) {
     RangeError.checkValidIndex(index, this, 'index', lineCount);
     final bytes = _bytes;

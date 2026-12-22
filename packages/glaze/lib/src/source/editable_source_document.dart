@@ -150,6 +150,43 @@ final class EditableSourceDocument implements LineSource {
     return raw;
   }
 
+  @override
+  int codeUnitAt(int index, int offset) {
+    RangeError.checkValidIndex(index, this, 'index', lineCount);
+    final kept = _cache.peek(index);
+    if (kept != null) {
+      RangeError.checkValidIndex(offset, this, 'offset', kept.length);
+      return kept.codeUnitAt(offset);
+    }
+    final start = _tree.lineStartAndLength(index);
+    var len = _tree.lineLengthOf;
+    if (len > 0 && _table.codeUnitAt(start + len - 1) == 0x0D) {
+      len--;
+    }
+    RangeError.checkValidIndex(offset, this, 'offset', len);
+    return _table.codeUnitAt(start + offset);
+  }
+
+  @override
+  bool isAsciiLine(int index) {
+    RangeError.checkValidIndex(index, this, 'index', lineCount);
+    final kept = _cache.peek(index);
+    if (kept != null) {
+      for (var i = 0; i < kept.length; i++) {
+        if (kept.codeUnitAt(i) >= 0x80) {
+          return false;
+        }
+      }
+      return true;
+    }
+    final start = _tree.lineStartAndLength(index);
+    var end = start + _tree.lineLengthOf;
+    if (end > start && _table.codeUnitAt(end - 1) == 0x0D) {
+      end--;
+    }
+    return _table.isAsciiRange(start, end);
+  }
+
   /// Replaces `[start, end)` with [text] and notifies registered listeners.
   void replaceRange(int start, int end, String text) {
     RangeError.checkValidRange(start, end, length);

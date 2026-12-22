@@ -131,6 +131,43 @@ final class PieceTable {
     return _pBuf[i] == 1 ? _added[at] : _original.codeUnitAt(at);
   }
 
+  /// Whether every UTF-16 code unit in `[start, end)` is pure ASCII
+  /// (`< 0x80`), walking pieces directly without per-unit binary search.
+  bool isAsciiRange(int start, int end) {
+    RangeError.checkValidRange(start, end, length);
+    if (start == end) {
+      return true;
+    }
+    var pieceIdx = _pieceAt(start);
+    final starts = _starts;
+    var inPiece = start - starts[pieceIdx];
+    var remaining = end - start;
+    while (remaining > 0) {
+      final avail = _pLen[pieceIdx] - inPiece;
+      final take = remaining < avail ? remaining : avail;
+      final base = _pStart[pieceIdx] + inPiece;
+      if (_pBuf[pieceIdx] == 1) {
+        final added = _added;
+        for (var k = 0; k < take; k++) {
+          if (added[base + k] >= 0x80) {
+            return false;
+          }
+        }
+      } else {
+        final orig = _original;
+        for (var k = 0; k < take; k++) {
+          if (orig.codeUnitAt(base + k) >= 0x80) {
+            return false;
+          }
+        }
+      }
+      remaining -= take;
+      pieceIdx++;
+      inPiece = 0;
+    }
+    return true;
+  }
+
   /// Binds `[start, end)` directly into [scanner] without allocating a string
   /// when the range lies inside a single original piece.
   ///

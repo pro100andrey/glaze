@@ -1,4 +1,5 @@
 import 'package:glaze/glaze.dart';
+import 'package:glaze/lexer.dart';
 import 'package:test/test.dart';
 
 void _assertSkipMatches(Language lang, String source) {

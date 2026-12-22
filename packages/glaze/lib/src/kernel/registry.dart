@@ -45,6 +45,8 @@ final class LanguageRegistry {
   final _byPrefix = <(String, Language)>[];
   final _byInterpreter = <String, Language>{};
   WordTable? _nameTable;
+  WordTable? _fileNameTable;
+  WordTable? _extensionTable;
 
   /// Creates a mutable copy of this registry.
   LanguageRegistry fork() {
@@ -108,10 +110,20 @@ final class LanguageRegistry {
       _byInterpreter[interpreter] = language;
     }
     _nameTable = null;
+    _fileNameTable = null;
+    _extensionTable = null;
   }
 
   WordTable get _names => _nameTable ??= WordTable.of({
     for (final entry in _byName.entries) entry.key: _ids[entry.value]! + 1,
+  }, caseless: true);
+
+  WordTable get _fileNames => _fileNameTable ??= WordTable.of({
+    for (final entry in _byFileName.entries) entry.key: _ids[entry.value]! + 1,
+  }, caseless: true);
+
+  WordTable get _extensions => _extensionTable ??= WordTable.of({
+    for (final entry in _byExtension.entries) entry.key: _ids[entry.value]! + 1,
   }, caseless: true);
 
   /// Stable integer id of [language] in this registry, or `-1` if absent.
@@ -142,37 +154,57 @@ final class LanguageRegistry {
   Language named(String name) => byName(name) ?? Language.plain;
 
   /// Detects a language from file [path] using exact base name, prefix match,
-  /// or longest matching extension.
+  /// or longest matching extension with zero substring allocations.
   Language? byFile(String path) {
+    final len = path.length;
     var start = 0;
-    for (var i = path.length - 1; i >= 0; i--) {
+    for (var i = len - 1; i >= 0; i--) {
       final c = path.codeUnitAt(i);
       if (c == 0x2F || c == 0x5C) {
         start = i + 1;
         break;
       }
     }
-    final name = _lower(start == 0 ? path : path.substring(start));
-    final whole = _byFileName[name];
-    if (whole != null) {
-      return whole;
+    if (start >= len) {
+      return null;
+    }
+    final fileTag = _fileNames.lookupString(path, start, len);
+    if (fileTag != 0) {
+      return _list[fileTag - 1];
     }
     for (final (prefix, language) in _byPrefix) {
-      if (name.startsWith(prefix)) {
+      if (_startsWithCaseless(path, start, len, prefix)) {
         return language;
       }
     }
-    for (
-      var dot = name.length > 1 ? name.indexOf('.', 1) : -1;
-      dot >= 0;
-      dot = name.indexOf('.', dot + 1)
-    ) {
-      final found = _byExtension[name.substring(dot + 1)];
-      if (found != null) {
-        return found;
+    for (var i = start + 1; i < len; i++) {
+      if (path.codeUnitAt(i) == 0x2E) {
+        final extTag = _extensions.lookupString(path, i + 1, len);
+        if (extTag != 0) {
+          return _list[extTag - 1];
+        }
       }
     }
     return null;
+  }
+
+  static bool _startsWithCaseless(
+    String path,
+    int start,
+    int end,
+    String prefix,
+  ) {
+    final pLen = prefix.length;
+    if (end - start < pLen) {
+      return false;
+    }
+    for (var i = 0; i < pLen; i++) {
+      if (foldAscii(path.codeUnitAt(start + i)) !=
+          foldAscii(prefix.codeUnitAt(i))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// Detects a language from a `#!` shebang line without regular expressions.

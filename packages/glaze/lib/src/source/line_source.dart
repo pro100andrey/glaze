@@ -22,6 +22,12 @@ abstract interface class LineSource {
   /// Length of line [index] in UTF-16 code units.
   int lineLength(int index);
 
+  /// Returns the UTF-16 code unit at [offset] on line [index].
+  int codeUnitAt(int index, int offset);
+
+  /// Whether every code unit on line [index] is pure ASCII (`< 0x80`).
+  bool isAsciiLine(int index);
+
   /// Binds line [index] directly into [scanner] without allocating a [String]
   /// when the backing storage supports zero-copy slicing.
   void feedScanner(TokenScanner scanner, int index, {bool first = false});

@@ -62,6 +62,38 @@ final class Highlighted {
     return _end(line);
   }
 
+  /// Length of [line] in UTF-16 code units (excluding its line break),
+  /// computed in O(1) without allocating a [String].
+  int lineLength(int line) {
+    RangeError.checkValidIndex(line, this, 'line', lineCount);
+    return _end(line) - _lineStarts[line];
+  }
+
+  /// Returns the UTF-16 code unit at [offset] on [line] without materializing
+  /// a [String] (preserving [isAsciiBytesBacked]).
+  int codeUnitAt(int line, int offset) {
+    RangeError.checkValidIndex(line, this, 'line', lineCount);
+    final start = _lineStarts[line];
+    final len = _end(line) - start;
+    RangeError.checkValidIndex(offset, this, 'offset', len);
+    return _unit(start + offset);
+  }
+
+  /// Whether every code unit on [line] is pure ASCII (`< 0x80`).
+  bool isAsciiLine(int line) {
+    RangeError.checkValidIndex(line, this, 'line', lineCount);
+    if (_bytes != null) {
+      return true;
+    }
+    final text = _text!;
+    for (var i = _lineStarts[line], e = _end(line); i < e; i++) {
+      if (text.codeUnitAt(i) >= 0x80) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   int _end(int line) {
     final end = _lineStarts[line + 1] - 1;
     if (end > _lineStarts[line] && _unit(end - 1) == 0x0D) {

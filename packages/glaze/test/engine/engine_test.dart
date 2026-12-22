@@ -3,6 +3,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:glaze/glaze.dart';
+import 'package:glaze/lexer.dart';
 import 'package:test/test.dart';
 
 /// Synthetic stateful test lexer supporting `/* ... */` multiline block

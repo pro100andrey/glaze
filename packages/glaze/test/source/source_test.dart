@@ -3,6 +3,9 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:glaze/glaze.dart';
+import 'package:glaze/lexer.dart';
+import 'package:glaze/src/source/checkpoints.dart';
+import 'package:glaze/src/source/clock_cache.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -213,6 +216,39 @@ void main() {
       // Reading again with skipTokens still bypasses Clock cache.
       utf8Doc2.feedScanner(skipScanner, 0, first: true);
       expect(utf8Doc2.linesMade, 2);
+    });
+
+    test('zero-alloc lineLength/codeUnitAt/isAsciiLine across APIs', () {
+      final asciiBytes = Uint8List.fromList(utf8.encode('alpha\nbeta\n'));
+      final snap = dartLanguage.highlightUtf8(asciiBytes);
+      expect(snap.lineLength(0), 5);
+      expect(snap.codeUnitAt(0, 1), 0x6C); // 'l'
+      expect(snap.isAsciiLine(0), isTrue);
+      expect(snap.isAsciiBytesBacked, isTrue);
+
+      final mixedSnap = dartLanguage.highlight('alpha\nпривет\n');
+      expect(mixedSnap.isAsciiLine(0), isTrue);
+      expect(mixedSnap.isAsciiLine(1), isFalse);
+      expect(mixedSnap.codeUnitAt(1, 0), 'п'.codeUnitAt(0));
+
+      final editable = EditableSourceDocument('alpha\nпривет\n')
+        ..replaceRange(0, 1, 'A');
+      expect(editable.codeUnitAt(0, 0), 0x41);
+      expect(editable.isAsciiLine(0), isTrue);
+      expect(editable.isAsciiLine(1), isFalse);
+
+      final hl = Highlighter(dartLanguage, editable);
+      expect(hl.codeUnitAt(0, 0), 0x41);
+      expect(hl.isAsciiLine(0), isTrue);
+      expect(hl.isAsciiLine(1), isFalse);
+      hl.dispose();
+
+      final reg = LanguageRegistry.standard;
+      expect(reg.byFile('src/components/UserBadge.TSX'), typescriptLanguage);
+      expect(reg.byFile('types/global.d.ts'), typescriptLanguage);
+      expect(reg.byFile('docker/Dockerfile.prod'), dockerfileLanguage);
+      expect(reg.byFile('pkg/Makefile'), makefileLanguage);
+      expect(reg.byFile('dir/'), isNull);
     });
   });
 }

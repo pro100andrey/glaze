@@ -1,0 +1,478 @@
+part of 'highlighter.dart';
+
+extension _HighlighterSlab on Highlighter {
+  @pragma('vm:prefer-inline')
+  int _setOf(int line) =>
+      (((line & 0xFFFFFF) * 2654435) & 0x3FFFFFFF) & _setMask;
+
+  @pragma('vm:prefer-inline')
+  bool _isLiveSlabGen(int gen) => gen == _generation || gen == _warmGen;
+
+  int _peekVerifiedEndState(int line) {
+    if (line >= _unverifiedFrom) {
+      return -1;
+    }
+    final base = _setOf(line) * Highlighter._ways;
+    for (var w = 0; w < Highlighter._ways; w++) {
+      final slot = base + w;
+      if (_slotLine[slot] != line) {
+        continue;
+      }
+      final gen = _slotGen[slot];
+      if (gen == Highlighter._emptyGen ||
+          (gen == Highlighter._oversizeGen && _oversize?[line] != null) ||
+          gen == _generation ||
+          (gen == _warmGen && _warmGen > 0)) {
+        return _slotEndState[slot];
+      }
+    }
+    return -1;
+  }
+
+  int _lookupSlotIndex(int line) {
+    final base = _setOf(line) * Highlighter._ways;
+    for (var w = 0; w < Highlighter._ways; w++) {
+      final slot = base + w;
+      if (_slotLine[slot] != line) {
+        continue;
+      }
+      final gen = _slotGen[slot];
+      if (gen == Highlighter._emptyGen) {
+        _slotRef[slot] = 1;
+        return slot;
+      }
+      if (gen == Highlighter._oversizeGen) {
+        final arr = _oversize?[line];
+        if (arr == null) {
+          _slotLine[slot] = -1;
+          _slotGen[slot] = 0;
+          return -1;
+        }
+        _slotRef[slot] = 1;
+        return slot;
+      }
+      if (gen == _generation) {
+        _slotRef[slot] = 1;
+        return slot;
+      }
+      if (gen == _warmGen && _warmGen > 0) {
+        final oldOffset = _slotOffset[slot];
+        final count = _slotCount[slot];
+        _slotRef[slot] = 1;
+        if (_activeTop + count <= Highlighter._slabWords) {
+          final newOffset = _activeTop;
+          final active = _activeSlab;
+          final warm = _warmSlab;
+          if (count <= 32) {
+            for (var i = 0; i < count; i++) {
+              active[newOffset + i] = warm[oldOffset + i];
+            }
+          } else {
+            active.setRange(newOffset, newOffset + count, warm, oldOffset);
+          }
+          _activeTop = newOffset + count;
+          _slotGen[slot] = _generation;
+          _slotOffset[slot] = newOffset;
+        }
+        return slot;
+      }
+      // Stale generation from a prior slab rotation.
+      _slotLine[slot] = -1;
+      _slotGen[slot] = 0;
+      _slotRef[slot] = 0;
+    }
+    return -1;
+  }
+
+  LineTokens _tokensAtSlot(int slot) {
+    final gen = _slotGen[slot];
+    if (gen == Highlighter._emptyGen) {
+      return LineTokens.empty;
+    }
+    if (gen == Highlighter._oversizeGen) {
+      final arr = _oversize![_slotLine[slot]]!;
+      return LineTokens(arr, 0, arr.length);
+    }
+    if (gen == _generation) {
+      return LineTokens(_activeSlab, _slotOffset[slot], _slotCount[slot]);
+    }
+    return LineTokens(_warmSlab, _slotOffset[slot], _slotCount[slot]);
+  }
+
+  int _storeSlotIndex(
+    int line,
+    TokenScanner scanner,
+    int startState,
+    int endState,
+    int boundOffset,
+  ) {
+    final count = scanner.packedCount;
+    final slot = _claimSlot(line);
+    _slotLine[slot] = line;
+    _slotStartState[slot] = startState;
+    _slotEndState[slot] = endState;
+    _slotRef[slot] = 1;
+    if (count == 0) {
+      _slotGen[slot] = Highlighter._emptyGen;
+      _slotOffset[slot] = 0;
+      _slotCount[slot] = 0;
+      return slot;
+    }
+    if (count > Highlighter._maxSlabLine) {
+      final copy = Uint32List(count);
+      scanner.copyPackedInto(copy, 0);
+      (_oversize ??= <int, Uint32List>{})[line] = copy;
+      _slotGen[slot] = Highlighter._oversizeGen;
+      _slotOffset[slot] = 0;
+      _slotCount[slot] = count;
+      return slot;
+    }
+    if (boundOffset >= 0 && scanner.isInBoundArena) {
+      _activeTop = boundOffset + count;
+      _slotGen[slot] = _generation;
+      _slotOffset[slot] = boundOffset;
+      _slotCount[slot] = count;
+      return slot;
+    }
+    if (_activeTop + count > Highlighter._slabWords) {
+      _flipSlab();
+    }
+    final offset = _activeTop;
+    scanner.copyPackedInto(_activeSlab, offset);
+    _activeTop = offset + count;
+    _slotGen[slot] = _generation;
+    _slotOffset[slot] = offset;
+    _slotCount[slot] = count;
+    return slot;
+  }
+
+  int _claimSlot(int line) {
+    final set = _setOf(line);
+    final base = set * Highlighter._ways;
+    for (var w = 0; w < Highlighter._ways; w++) {
+      final slot = base + w;
+      if (_slotLine[slot] == line) {
+        if (_slotGen[slot] == Highlighter._oversizeGen) {
+          _oversize?.remove(line);
+        }
+        return slot;
+      }
+    }
+    for (var w = 0; w < Highlighter._ways; w++) {
+      final slot = base + w;
+      final existing = _slotLine[slot];
+      final gen = _slotGen[slot];
+      if (existing == -1 || (gen > 0 && !_isLiveSlabGen(gen))) {
+        return slot;
+      }
+    }
+    var hand = _setHand[set];
+    while (true) {
+      final slot = base + hand;
+      if (_slotRef[slot] == 0) {
+        if (_slotGen[slot] == Highlighter._oversizeGen) {
+          _oversize?.remove(_slotLine[slot]);
+        }
+        _setHand[set] = (hand + 1) & (Highlighter._ways - 1);
+        return slot;
+      }
+      _slotRef[slot] = 0;
+      hand = (hand + 1) & (Highlighter._ways - 1);
+    }
+  }
+
+  void _flipSlab() {
+    final recycled = _warmSlab;
+    _warmSlab = _activeSlab;
+    _activeSlab = recycled;
+    _warmGen = _generation;
+    _generation++;
+    _activeTop = 0;
+    if (_generation >= Highlighter._maxGeneration) {
+      _clearCache();
+      _generation = 1;
+      _warmGen = 0;
+    }
+  }
+
+  void _clearCache() {
+    _slotLine.fillRange(0, _slotLine.length, -1);
+    _slotGen.fillRange(0, _slotGen.length, 0);
+    _slotRef.fillRange(0, _slotRef.length, 0);
+    _setHand.fillRange(0, _setHand.length, 0);
+    _oversize?.clear();
+    _activeTop = 0;
+    _unverifiedFrom = Highlighter._noLine;
+    _dirtyMax = 0;
+    _priorKnown = 0;
+    _editVerifyLine = -1;
+    _editPriorEndState = -1;
+    _cursorVerified = false;
+  }
+
+  void _evictLine(int line) {
+    final base = _setOf(line) * Highlighter._ways;
+    for (var w = 0; w < Highlighter._ways; w++) {
+      final slot = base + w;
+      if (_slotLine[slot] == line) {
+        if (_slotGen[slot] == Highlighter._oversizeGen) {
+          _oversize?.remove(line);
+        }
+        _slotLine[slot] = -1;
+        _slotGen[slot] = 0;
+        _slotRef[slot] = 0;
+        return;
+      }
+    }
+  }
+
+  void _invalidateRange(int from, int to) {
+    if (to - from <= 32) {
+      for (var line = from; line < to; line++) {
+        _evictLine(line);
+      }
+      return;
+    }
+    final oversize = _oversize;
+    for (var i = 0; i < _slotLine.length; i++) {
+      final line = _slotLine[i];
+      if (line >= from && line < to) {
+        if (_slotGen[i] == Highlighter._oversizeGen && oversize != null) {
+          oversize.remove(line);
+        }
+        _slotLine[i] = -1;
+        _slotGen[i] = 0;
+        _slotRef[i] = 0;
+      }
+    }
+  }
+
+  void _guess(int k, StateId state) {
+    final guesses = _guesses ??= <int, int>{};
+    final was = guesses[k];
+    if (was != null && was != state.id) {
+      _forget(k);
+    }
+    guesses[k] = state.id;
+  }
+
+  void _forget(int k) {
+    final from = _store.lineOf(k);
+    final to = k + 1 < _store.length ? _store.lineOf(k + 1) : lineCount;
+    _invalidateRange(from, to);
+    if (_cursor >= from && _cursor <= to) {
+      _cursor = -1;
+    }
+  }
+
+  void _check(int k, int state) {
+    final guesses = _guesses;
+    if (guesses == null || guesses.isEmpty) {
+      return;
+    }
+    final guess = guesses.remove(k);
+    if (guess != null && guess != state) {
+      final from = _store.lineOf(k);
+      final to = k + 1 < _store.length ? _store.lineOf(k + 1) : lineCount;
+      _forget(k);
+      onCorrected?.call(from, to);
+    }
+  }
+
+  void _know(int k) {
+    while (_known <= k) {
+      _lexCheckpoint();
+    }
+  }
+
+  void _lexCheckpoint() {
+    final from = _store.lineOf(_known - 1);
+    final to = _store.lineOf(_known);
+    var state = StateId(_store[_known - 1]);
+    final lexer = language.lexer;
+    final s = _scanner..skipTokens = true;
+    try {
+      for (var i = from; i < to; i++) {
+        _lines.feedScanner(s, i, first: i == 0);
+        state = lexer.skipLine(s, state);
+      }
+    } finally {
+      s.skipTokens = false;
+    }
+    s.trim();
+    _learn(state);
+    if (_states.wantsCollect) {
+      _collectStates();
+    }
+  }
+
+  void _learn(StateId state) {
+    final length = _store.length;
+    if (_known >= _barrier && _store[_known] == state.id) {
+      var k = _known;
+      while (k < length && _store[k] >= 0) {
+        _check(k, _store[k]);
+        k++;
+      }
+      _known = k;
+      _barrier = 0;
+      return;
+    }
+    _store[_known] = state.id;
+    _check(_known, state.id);
+    _known++;
+    if (_known >= length) {
+      _barrier = 0;
+    }
+  }
+
+  StateId _collectStates([StateId live = StateId.root]) {
+    final guesses = _guesses;
+    final guessKeys = guesses == null || guesses.isEmpty
+        ? const <int>[]
+        : guesses.keys.toList();
+    final length = _store.length;
+    final roots = [
+      for (var k = 0; k < length; k++) _store[k],
+      for (final k in guessKeys) guesses![k]!,
+      _cursorState.id,
+      live.id,
+    ];
+    _states.collect(roots);
+    final liveId = roots.removeLast();
+    _cursorState = StateId(roots.removeLast());
+    for (var i = guessKeys.length - 1; i >= 0; i--) {
+      guesses![guessKeys[i]] = roots.removeLast();
+    }
+    for (var k = length - 1; k >= 0; k--) {
+      _store[k] = roots.removeLast();
+    }
+    return StateId(liveId);
+  }
+
+  void _attach() {
+    final lines = _lines;
+    _known = 1;
+    _barrier = 0;
+    _cursor = -1;
+    _cursorVerified = false;
+    _unverifiedFrom = Highlighter._noLine;
+    _dirtyMax = 0;
+    _priorKnown = 0;
+    _editVerifyLine = -1;
+    _editPriorEndState = -1;
+    _guesses?.clear();
+    _clearCache();
+    if (lines is EditableSourceDocument) {
+      _store = lines.openCheckpoints();
+      lines.addEditListener(_edited);
+    } else {
+      _store = FlatCheckpoints(checkpointInterval, () => _lines.lineCount);
+    }
+  }
+
+  void _detach() {
+    final lines = _lines;
+    if (lines is EditableSourceDocument) {
+      lines.removeEditListener(_edited);
+    }
+    _store.release();
+  }
+
+  void _edited(LineEdit edit) {
+    final wasKnown = _known;
+    final kept = _store.edited(edit);
+    if (_known > kept.head) {
+      _known = kept.head;
+    }
+    var barrier = kept.barrier;
+    if (_barrier > 0 && _barrier >= kept.from) {
+      barrier = barrier > _barrier + kept.moved
+          ? barrier
+          : _barrier + kept.moved;
+    }
+    _barrier = barrier > _store.length ? _store.length : barrier;
+    final start = edit.start;
+    if (_cursor >= start) {
+      _cursor = -1;
+    }
+    final removed = edit.end - start;
+    if (edit.inserted == removed && removed > 0) {
+      if (_unverifiedFrom == Highlighter._noLine) {
+        final priorEnd = _peekVerifiedEndState(edit.end - 1);
+        if (priorEnd >= 0) {
+          _editVerifyLine = edit.end - 1;
+          _editPriorEndState = priorEnd;
+          _priorKnown = wasKnown;
+        } else {
+          _editVerifyLine = -1;
+          _priorKnown = 0;
+        }
+      } else {
+        _editVerifyLine = -1;
+        _priorKnown = 0;
+      }
+      _invalidateRange(start, edit.end);
+      if (start < _unverifiedFrom) {
+        _unverifiedFrom = start;
+      }
+      if (edit.end > _dirtyMax) {
+        _dirtyMax = edit.end;
+      }
+    } else if (edit.inserted == removed) {
+      _invalidateRange(start, edit.end);
+    } else {
+      _editVerifyLine = -1;
+      _priorKnown = 0;
+      _invalidateRange(start, Highlighter._noLine);
+      if (_unverifiedFrom >= start) {
+        _unverifiedFrom = Highlighter._noLine;
+        _dirtyMax = 0;
+      } else if (_dirtyMax > start) {
+        _dirtyMax = start;
+      }
+    }
+    final guesses = _guesses;
+    if (guesses != null && guesses.isNotEmpty) {
+      guesses.removeWhere((k, _) => k >= kept.head);
+    }
+  }
+}
+
+final class _ListLines implements LineSource {
+  _ListLines(this.lines);
+
+  final List<String> lines;
+
+  @override
+  int get lineCount => lines.length;
+
+  @override
+  String line(int index) => lines[index];
+
+  @override
+  String readLine(int index) => lines[index];
+
+  @override
+  int lineLength(int index) => lines[index].length;
+
+  @override
+  int codeUnitAt(int index, int offset) => lines[index].codeUnitAt(offset);
+
+  @override
+  bool isAsciiLine(int index) {
+    final text = lines[index];
+    for (var i = 0; i < text.length; i++) {
+      if (text.codeUnitAt(i) >= 0x80) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  void feedScanner(TokenScanner scanner, int index, {bool first = false}) {
+    final text = lines[index];
+    scanner.resetRange(text, 0, text.length, first: first);
+  }
+}

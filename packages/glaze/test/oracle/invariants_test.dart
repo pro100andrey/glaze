@@ -8,6 +8,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:glaze/glaze.dart';
+import 'package:glaze/lexer.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 

@@ -106,10 +106,11 @@ void _onRun(Object? _, int start, int end, TokenKind kind) {
 ### Adding Custom C-like Languages
 
 `CFamilyLexer`, `Interpolation`, and the `word*` role bitmasks are exported
-directly from `package:glaze/glaze.dart`:
+from `package:glaze/lexer.dart` (keeping `package:glaze/glaze.dart` focused on
+consumer APIs):
 
 ```dart
-import 'package:glaze/glaze.dart';
+import 'package:glaze/lexer.dart';
 
 final _zigWords = WordTable.combine([
   (const ['const', 'var', 'fn', 'return'], wordKeyword),
