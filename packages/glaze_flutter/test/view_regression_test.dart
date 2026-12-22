@@ -149,6 +149,46 @@ void main() {
     expect(extent(), short);
   });
 
+  testWidgets('the scroll range follows an edited document of a caller', (
+    tester,
+  ) async {
+    final controller = GlazeCodeViewController();
+    addTearDown(controller.dispose);
+    final document = EditableSourceDocument('ab\ncd');
+    final highlighter = Highlighter(Language.plain, document);
+    addTearDown(highlighter.dispose);
+    var builds = 0;
+    Future<double> extent() async {
+      await tester.pumpWidget(
+        app(
+          GlazeCodeView.highlighter(
+            highlighter,
+            controller: controller,
+            activeLine: builds++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return controller.horizontalController.position.maxScrollExtent;
+    }
+
+    final short = await extent();
+    document.replaceRange(3, 3, 'x' * 500);
+    expect(await extent(), greaterThan(short + 1000));
+    document.replaceRange(0, 0, 'y\n');
+    expect(await extent(), greaterThan(short + 1000));
+    document.replaceRange(5, 505, '');
+    expect(await extent(), short);
+    // Another document takes over, and edits of the old one no longer count.
+    final other = EditableSourceDocument('z' * 500);
+    highlighter.updateSource(other);
+    expect(await extent(), greaterThan(short + 1000));
+    document.replaceRange(0, 0, 'w' * 5000);
+    expect(await extent(), lessThan(short + 10000));
+    other.replaceRange(0, 499, '');
+    expect(await extent(), short);
+  });
+
   final rainbow = GlazeThemes.dark.withRainbowBrackets(
     GlazeBracketPalette.dark,
   );

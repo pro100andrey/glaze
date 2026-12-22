@@ -131,6 +131,7 @@ const List<Language> languages = [
   linkerScriptLanguage,
   diffLanguage,
   cssLanguage,
+  scssLanguage,
   htmlLanguage,
   phpLanguage,
   cmakeLanguage,

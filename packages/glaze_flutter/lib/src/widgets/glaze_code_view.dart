@@ -280,6 +280,9 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
   var _extentLineCount = 0;
   var _extentVersion = 0;
 
+  // Document whose edits [_handleEdit] hears of.
+  EditableSourceDocument? _followed;
+
   GlazeCodeViewController get _viewController =>
       widget.controller ?? (_ownedController ??= GlazeCodeViewController());
 
@@ -301,28 +304,28 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
   void initState() {
     super.initState();
     _rebuildOwnedHighlighter();
-    _listenToStream(widget.streamController);
+    widget.streamController?.addListener(_onStreamChanged);
     widget.searchController?.addListener(_handleSearchChanged);
     _lastReveal = widget.searchController?.revealGeneration ?? 0;
     _handleSearchChanged();
   }
 
-  void _listenToStream(GlazeStreamController? stream) {
-    stream?.addListener(_onStreamChanged);
-    stream?.document.addEditListener(_handleStreamEdit);
-  }
-
-  void _unlistenToStream(GlazeStreamController? stream) {
-    stream?.removeListener(_onStreamChanged);
-    stream?.document.removeEditListener(_handleStreamEdit);
+  /// Follows the edits of [document] to keep [_extent] current.
+  void _follow(EditableSourceDocument? document) {
+    if (identical(document, _followed)) {
+      return;
+    }
+    _followed?.removeEditListener(_handleEdit);
+    _followed = document;
+    document?.addEditListener(_handleEdit);
   }
 
   @override
   void didUpdateWidget(GlazeCodeView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.streamController, widget.streamController)) {
-      _unlistenToStream(oldWidget.streamController);
-      _listenToStream(widget.streamController);
+      oldWidget.streamController?.removeListener(_onStreamChanged);
+      widget.streamController?.addListener(_onStreamChanged);
     }
     if (!identical(oldWidget.searchController, widget.searchController)) {
       oldWidget.searchController?.removeListener(_handleSearchChanged);
@@ -343,8 +346,7 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
         !identical(oldWidget.registry, widget.registry);
     if (sourceChanged) {
       _rebuildOwnedHighlighter();
-    }
-    if (sourceChanged) {
+      _follow(null);
       _extentSource = null;
     }
   }
@@ -460,7 +462,8 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
 
   @override
   void dispose() {
-    _unlistenToStream(widget.streamController);
+    _follow(null);
+    widget.streamController?.removeListener(_onStreamChanged);
     widget.searchController?.removeListener(_handleSearchChanged);
     _ownedHighlighter?.dispose();
     _glyphs?.dispose();
@@ -476,15 +479,18 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
     return _effectiveHighlighter?.lineCount ?? 0;
   }
 
-  /// Brings the widest-line tracker up to date; stream edits keep it current
-  /// without looking at the lines they did not touch.
+  /// Brings the widest-line tracker up to date; the edits of a document keep it
+  /// current without looking at the lines they did not touch.
   void _measureExtent(int lineCount) {
     final snap = widget.highlighted;
     final highlighter = snap == null ? _effectiveHighlighter : null;
-    final source = snap ?? widget.streamController?.document ?? highlighter;
-    // Stream edits are followed one by one; a caller's highlighter only counts
-    // them.
-    final version = widget.highlighter?.version ?? 0;
+    final lines = highlighter?.source;
+    final document = lines is EditableSourceDocument ? lines : null;
+    _follow(document);
+    final source = snap ?? document ?? highlighter;
+    // The edits of a document are followed one by one; without one they are
+    // only counted.
+    final version = document == null ? highlighter?.version ?? 0 : 0;
     if (identical(source, _extentSource) &&
         lineCount == _extentLineCount &&
         version == _extentVersion) {
@@ -501,9 +507,8 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
     );
   }
 
-  void _handleStreamEdit(LineEdit edit) {
-    final stream = widget.streamController!;
-    final document = stream.document;
+  void _handleEdit(LineEdit edit) {
+    final document = _followed!;
     if (!identical(document, _extentSource)) {
       return;
     }

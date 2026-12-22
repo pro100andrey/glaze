@@ -27,17 +27,21 @@
   comments; JSON5 strings; SCSS and Less `//` comments; PHP attributes; Svelte
   and Astro comments.
 - Bash, Dockerfile, justfile, PowerShell, log, gitignore, YAML, OCaml, and F#:
-  multi-line state leaks, a stack overflow, and quadratic scans.
+  multi-line state leaks, a stack overflow, and quadratic scans. Every form of a
+  Bash `case` pattern inside `$(...)`.
 
 ### Changed
 
 - `.tsx` files and the `tsx` name resolve to the new `tsxLanguage`, where
   `<Name>` always starts an element. In `typescriptLanguage` it may be a cast.
+- `.scss` and `.less` files and names resolve to the new `scssLanguage`, where
+  `//` starts a comment. In `cssLanguage` it does not.
 - `.rmd` files are Markdown with embedded R instead of R.
 
 ### Added
 
-- `tsxLanguage`.
+- `tsxLanguage` and `scssLanguage`.
+- `Highlighter.source`, the lines being highlighted.
 - `Highlighter.version`, which changes with every edit.
 - `Highlighter.corrections`, which grows when lines read earlier may have changed
   without being edited.

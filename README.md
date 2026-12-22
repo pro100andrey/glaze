@@ -3,7 +3,7 @@
 Pub workspace hosting two packages:
 
 - [`packages/glaze`](packages/glaze/README.md) — pure Dart, zero-runtime-dependency
-  syntax highlighting engine (56 built-in languages, packed 32-bit token tape,
+  syntax highlighting engine (57 built-in languages, packed 32-bit token tape,
   hash-consed state DAG, lazy incremental `Highlighter`, flat `Highlighted`
   snapshots, zero-closure `visitLineRuns<S>`). Lexer authoring helpers live in
   `package:glaze/lexer.dart`.

@@ -8,24 +8,37 @@ import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
 import '../kernel/token.dart';
 
-/// CSS (plus SCSS and Less extensions): selectors, at-rules, properties,
-/// numbers with units, hex colors, strings, `url(...)`, functions,
-/// `!important`, custom properties (`--x`), and multiline `/* */` comments.
+/// CSS: selectors, at-rules, properties, numbers with units, hex colors,
+/// strings, `url(...)`, functions, `!important`, custom properties (`--x`), and
+/// multiline `/* */` comments.
+///
+/// `//` is no comment here; see [scssLanguage].
 const cssLanguage = Language(
   name: 'css',
-  aliases: ['scss', 'less'],
-  extensions: ['css', 'scss', 'less'],
+  extensions: ['css'],
   lexer: CssLexer(),
+);
+
+/// SCSS and Less: [cssLanguage] with `//` line comments.
+const scssLanguage = Language(
+  name: 'scss',
+  aliases: ['less'],
+  extensions: ['scss', 'less'],
+  lexer: CssLexer(lineComments: true),
 );
 
 /// Stateless lexer for CSS stylesheets and inline `style="..."` declaration
 /// lists (when [declarations] is `true`).
 final class CssLexer extends Lexer {
-  /// Creates a CSS lexer; set [declarations] for inline style attributes.
-  const CssLexer({this.declarations = false});
+  /// Creates a CSS lexer; set [declarations] for inline style attributes and
+  /// [lineComments] for SCSS and Less.
+  const CssLexer({this.declarations = false, this.lineComments = false});
 
   /// Whether input begins inside a declaration block.
   final bool declarations;
+
+  /// Whether `//` starts a comment.
+  final bool lineComments;
 
   @override
   StateId skipLine(TokenScanner s, StateId state) {
@@ -45,9 +58,9 @@ final class CssLexer extends Lexer {
     final _Line line;
     if (pooled is _Line) {
       s.lexerScratch = null;
-      line = pooled..reset(s, base);
+      line = pooled..reset(s, base, lineComments: lineComments);
     } else {
-      line = _Line(s, base);
+      line = _Line(s, base, lineComments: lineComments);
     }
     while (!s.atEnd) {
       frame = switch (frame?.mode) {
@@ -66,16 +79,22 @@ const _block = 1; // flags: nesting depth
 const _value = 2;
 
 final class _Line {
-  _Line(this.s, this.base);
+  _Line(this.s, this.base, {required this.lineComments});
 
   TokenScanner s;
   int base;
+  bool lineComments;
   var _stopFrom = -1;
   var _stop = -1;
 
-  void reset(TokenScanner scanner, int nextBase) {
+  void reset(
+    TokenScanner scanner,
+    int nextBase, {
+    required bool lineComments,
+  }) {
     s = scanner;
     base = nextBase;
+    this.lineComments = lineComments;
     _stopFrom = -1;
     _stop = -1;
   }
@@ -128,7 +147,8 @@ final class _Line {
         continue;
       }
       // A spaced `//` comment ends the declaration text.
-      if (c == chSlash &&
+      if (lineComments &&
+          c == chSlash &&
           i + 1 < len &&
           s.unitAt(i + 1) == chSlash &&
           isBlankUnit(s.unitAt(i - 1))) {
@@ -189,7 +209,7 @@ final class _Line {
   /// SCSS and Less line comments; `://` and `(//` are unquoted URLs.
   bool _startsLineComment() {
     final before = s.peek(-1);
-    return before != chColon && before != chOpenParen;
+    return lineComments && before != chColon && before != chOpenParen;
   }
 
   int _property() {

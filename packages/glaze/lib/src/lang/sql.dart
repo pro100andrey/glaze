@@ -35,7 +35,7 @@ const sqlLanguage = Language(
 const _comment = 0; // flags: nesting depth
 const _string = 1; // flags: 1 when backslash escapes enabled
 const _dollarQuoted = 2; // text: closing `$tag$`
-const _tableNext = 3; // only blanks and comments since `FROM` or the like
+const _tableNext = 3; // a table name follows; flags: 1 in the list of `FROM`
 
 const _kwBit = 1;
 const _typeBit = 2;
@@ -115,18 +115,30 @@ final Uint8List _mayMatter = () {
   return table;
 }();
 
-/// Whether the line ends with a keyword that a table name follows.
-bool _endsBeforeTable(TokenScanner s) {
+/// Whether the line may end where a table name follows: after a keyword such as
+/// `JOIN` or after a comma in the list of `FROM`.
+bool _mayEndBeforeTable(TokenScanner s) {
   var end = s.length;
   while (end > 0 && isBlankUnit(s.unitAt(end - 1))) {
     end--;
   }
+  if (s.unitAt(end - 1) == chComma) {
+    for (var i = end - 5; i >= 0; i--) {
+      if (foldAscii(s.unitAt(i)) == 0x66 && s.hasLowerAt('from', i)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  // The keyword may touch a number: `1FROM`.
   var from = end;
-  while (from > 0 && end - from < 16 && isIdentPartUnit(s.unitAt(from - 1))) {
+  while (from > 0 && end - from < 16 && _inKeyword(s.unitAt(from - 1))) {
     from--;
   }
   return end > from && (s.lookupRange(_words, from, end) & _tableBit) != 0;
 }
+
+bool _inKeyword(int unit) => isIdentPartUnit(unit) && !isDigitUnit(unit);
 
 final class _SqlLexer extends Lexer {
   const _SqlLexer();
@@ -136,7 +148,7 @@ final class _SqlLexer extends Lexer {
     if (state.isRoot &&
         !s.isBalancedGuest &&
         s.scanOutsideTable(_mayMatter) == s.length &&
-        !_endsBeforeTable(s)) {
+        !_mayEndBeforeTable(s)) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -157,7 +169,7 @@ final class _SqlLexer extends Lexer {
     if (frame != null && frame.mode == _tableNext) {
       line
         .._tableFollows = true
-        .._tableList = true;
+        .._tableList = frame.flags != 0;
       result = line.code();
     } else if (frame != null) {
       final open = switch (frame.mode) {
@@ -181,7 +193,8 @@ final class _Line {
   var value = false;
   var _noBracketClose = false;
 
-  // Whether only blanks and comments follow the last `FROM` or the like.
+  // Whether only blanks and comments follow the last `FROM` or the like, or
+  // the last comma of its list.
   var _tableFollows = false;
 
   // Whether a comma leads to another table, as after `FROM #a x`.
@@ -299,15 +312,25 @@ final class _Line {
       } else if (c == chCloseParen || c == chCloseBracket) {
         s.emitLength(TokenKind.plain, 1);
         value = true;
+        if (c == chCloseParen) {
+          _tableList = false; // `EXTRACT(YEAR FROM d)`
+        }
       } else if (_isOperator(c)) {
         s.emitLength(TokenKind.punctuation, 1);
         value = false;
       } else {
         s.emitLength(TokenKind.plain, 1);
         value = false;
+        if (c == chComma) {
+          _tableFollows = _tableList;
+        } else if (c == chSemicolon) {
+          _tableList = false;
+        }
       }
     }
-    return _tableFollows ? s.states.node(_tableNext) : null;
+    return _tableFollows
+        ? s.states.node(_tableNext, flags: _tableList ? 1 : 0)
+        : null;
   }
 
   static bool _isOperator(int c) => switch (c) {
@@ -442,7 +465,7 @@ final class _Line {
   /// than PostgreSQL's `#>`, `#>>`, `#-` or `#` operator, or a `#temp` name.
   bool _hashComment({required bool tableHere}) {
     final before = s.peek(-1);
-    if (before >= 0 && !isBlankUnit(before)) {
+    if (before >= 0 && !isBlankUnit(before) && !_endsToken(before)) {
       return false;
     }
     final next = s.peek(1);
@@ -513,9 +536,6 @@ final class _Line {
     if (s.unitAt(end - 1) != chComma) {
       return false;
     }
-    if (_tableList) {
-      return true;
-    }
     // The list may have begun on an earlier line: `a, #b`, but not
     // `id INT, #the key`.
     final next = s.skipBlanks(to);
@@ -540,6 +560,17 @@ final class _Line {
       unit == chBang ||
       unit == chCaret ||
       unit == chHash;
+
+  /// Whether a comment may touch [unit], unlike the `#` of `serial#`.
+  static bool _endsToken(int unit) =>
+      unit == chSemicolon ||
+      unit == chComma ||
+      unit == chOpenParen ||
+      unit == chCloseParen ||
+      unit == chCloseBracket ||
+      unit == chQuote ||
+      unit == chDoubleQuote ||
+      unit == chBacktick;
 
   static bool _startsColumn(int unit) =>
       isIdentStartUnit(unit) ||

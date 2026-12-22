@@ -131,6 +131,11 @@ final class Highlighter {
   void Function(int startLine, int endLine)? onCorrected;
 
   LineSource _lines;
+
+  /// The lines being highlighted.
+  ///
+  /// An [EditableSourceDocument] here reports its edits to anybody who asks.
+  LineSource get source => _lines;
   final _states = StateTable();
   late CheckpointStore _store;
   var _known = 1;

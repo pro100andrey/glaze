@@ -492,6 +492,9 @@ final class _PerlLexer extends Lexer {
     if (isIdentStartUnit(u)) {
       return s.scanIdentifier(i + 1);
     }
+    if (u == chColon && s.unitAt(i + 1) == chColon) {
+      return s.scanIdentifier(i + 2); // `$::name` of the main package
+    }
     if (sigil == chDollar) {
       if (isDigitUnit(u)) {
         return s.scanFlags(charDigit, i);
@@ -499,7 +502,9 @@ final class _PerlLexer extends Lexer {
       if (u == chCaret && isUpperUnit(s.unitAt(i + 1))) {
         return i + 2;
       }
-      if (i == s.pos + 1 && _isPunctuationVariable(u)) {
+      if (i == s.pos + 1 &&
+          _isPunctuationVariable(u) &&
+          !(u == chSemicolon && _inPrototype(s.unitAt(i + 1)))) {
         return i + 1;
       }
     } else if (sigil == chAt && (u == chMinus || u == chPlus)) {
@@ -510,6 +515,16 @@ final class _PerlLexer extends Lexer {
 
   static bool _startsName(int u) =>
       u == chDollar || u == chOpenBrace || isIdentStartUnit(u);
+
+  /// Whether [next] after `$;` makes it a prototype such as `($;$)`.
+  static bool _inPrototype(int next) =>
+      next == chDollar ||
+      next == chAt ||
+      next == chPercent ||
+      next == chAmp ||
+      next == chStar ||
+      next == chPlus ||
+      next == chBackslash;
 
   static bool _isPunctuationVariable(int u) => switch (u) {
     0x21 || 0x22 || 0x23 || 0x24 || 0x25 || 0x26 || 0x27 || 0x2A => true,

@@ -90,6 +90,12 @@ final class _MarkdownLexer extends Lexer {
         ..lexerScratch = line;
       return s.states.idOf(s.states.node(_frontMatter));
     }
+    if (s.atEnd && (frame?.mode == _fence || frame?.mode == _frontMatter)) {
+      // A guest may care about blank lines, as Bash does after a `\`.
+      frame = frame!.mode == _fence
+          ? line.fenced(frame)
+          : line.frontMatter(frame);
+    }
     while (!s.atEnd) {
       frame = switch (frame?.mode) {
         _htmlComment => line.htmlComment(frame!),
@@ -203,9 +209,6 @@ final class _Line {
       final prefix = _quotePrefix(s, depth);
       if (prefix > 0) {
         s.emit(TokenKind.punctuation, prefix);
-        if (s.atEnd) {
-          return frame;
-        }
       }
     }
     if (frame.flags & _sniffPhp != 0) {
@@ -234,9 +237,6 @@ final class _Line {
         to++;
       }
       s.emit(TokenKind.plain, to);
-      if (s.atEnd) {
-        return frame;
-      }
     }
     final guest = s.registry.at(frame.lang - 1).lexer;
     final next = s.embed(guest, frame, _fenceEnd, rebase: true);

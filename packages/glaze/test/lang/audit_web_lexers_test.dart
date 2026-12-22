@@ -87,6 +87,18 @@ void main() {
         'const n = [\n  <Foo>bar,\n  <Foo>Bar.baz,\n];',
         'const n = <Foo>bar < 2;',
         'const n = a ? <Foo>b : c;',
+        'const n = <HTMLElement>await q();',
+        'const n = <Foo>new Bar();',
+        'const n = <Foo>typeof x;',
+        'const n = <Foo>function f() {};',
+        'const n = <Foo><unknown>x;',
+        'const n = <Foo><Bar>x;',
+        'const n = <Foo><Bar<Baz>>x;',
+        'const n = <Foo> x;',
+        'const n = <Foo>-1 + <Foo>!x;',
+        'const n = <Foo>{\n  a: 1,\n};',
+        'const n = <Foo>{ ...a, b };',
+        'const n = <Foo>/a b/.exec(c);',
       ]) {
         _expectRecovers(typescriptLanguage, source);
       }
@@ -315,7 +327,7 @@ void main() {
       '  color: red // {',
     ]) {
       final (lines, state) = _lex(
-        cssLanguage,
+        scssLanguage,
         '.a {\n$comment\n}\n.b { c: d }',
       );
       expect(lines[1].last, endsWith(':comment'), reason: comment);
@@ -323,13 +335,35 @@ void main() {
       expect(state, StateId.root, reason: comment);
     }
     final (lines, _) = _lex(
-      cssLanguage,
+      scssLanguage,
       'a { b:url(//x.test/i.png); }\n@import url(//x.test/a.css);',
     );
     expect(
       lines.expand((l) => l).where((t) => t.endsWith(':comment')),
       isEmpty,
     );
+  });
+
+  test('plain CSS has no line comments', () {
+    final (lines, state) = _lex(
+      cssLanguage,
+      '.a{//zoom:1;}.b{color:red}\n.c{d:e}',
+    );
+    expect(lines[0], containsAllInOrder(['.b:selector', 'color:property']));
+    expect(lines[1], containsAllInOrder(['.c:selector', 'd:property']));
+    expect(state, StateId.root);
+    final standard = LanguageRegistry.standard;
+    expect(standard.byName('less'), scssLanguage);
+    expect(standard.byFile('a.scss'), scssLanguage);
+    expect(standard.byFile('a.css'), cssLanguage);
+    for (final lang in const ['scss', 'LESS']) {
+      final (vue, _) = _lex(
+        vueLanguage,
+        '<style lang="$lang">\n// it is\n</style>\n<style>\n// a { b: c }',
+      );
+      expect(vue[1].single, '// it is:comment');
+      expect(vue[4], contains('b:property'));
+    }
   });
 
   test('Swift runs of # are consumed in linear time', () {
@@ -431,6 +465,7 @@ void main() {
       phpLanguage: ['<?php', '?>', '#[', '<<<E', 'E;', '//', '/*', '*/'],
       markdownLanguage: ['```', '```php', '```js', '> ', '- ', '    ', '<!--'],
       cssLanguage: ['//', '/*', '*/', 'url(', 'a:', '@media'],
+      scssLanguage: ['//', '/*', '*/', 'url(', 'a:', '@mixin'],
       jsonLanguage: ['//', '/*', '*/', '"a":'],
       cLanguage: ["1'0", '//', '/*', '*/', '#include ', 'u8'],
       cppLanguage: ["1'0", '[[', ']]', 'R"(', ')"', '//', '/*', '*/'],

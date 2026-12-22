@@ -207,9 +207,6 @@ final class _BashLexer extends Lexer {
       frame = frame.parent;
     }
     if (frame != null && frame.mode == _heredoc && frame.lang != 0) {
-      if (s.atEnd) {
-        return frame;
-      }
       final next = s.embed(
         s.registry.at(frame.lang - 1).lexer,
         frame,

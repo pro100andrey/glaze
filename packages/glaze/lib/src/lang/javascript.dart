@@ -100,6 +100,11 @@ final _tsTypes = WordSet.split(
   'any bigint boolean never number object string symbol unknown void',
 );
 
+/// Words that another word follows within one operand.
+final _prefixOperators = WordSet.split(
+  'async await class delete function new typeof void yield',
+);
+
 const _braces = BalancedEmbedExit(
   openChar: chOpenBrace,
   closeChar: chCloseBrace,
@@ -490,18 +495,35 @@ final class _Line {
     if (!isConst && !dotted && !isUpperUnit(s.unitAt(from))) {
       return false;
     }
-    i = end + 1;
-    final operand = i < len ? s.unitAt(i) : -1;
-    final follows =
-        operand == chOpenParen ||
-        operand == chOpenBracket ||
-        operand == chQuote ||
-        operand == chDoubleQuote ||
-        operand == chBacktick ||
-        operand == chOpenBrace && s.unitAt(i + 1) == chCloseBrace ||
-        isDigitUnit(operand) ||
-        _isNameStart(operand) && !_startsProse(i);
-    return follows && !_hasClosingTag(from, end, i);
+    // Only an element whose text or children look like it is left: elements are
+    // no valid code here, but snippets have them.
+    i = s.skipBlanks(end + 1);
+    if (i >= len || _hasClosingTag(from, end, i)) {
+      return false;
+    }
+    final operand = s.unitAt(i);
+    return operand == chLess
+        ? _isCastAt(i + 1)
+        : !_isNameStart(operand) || !_startsProse(i);
+  }
+
+  /// Whether the `<name` at [from], which follows a possible cast, is one more
+  /// cast, as in `<Foo><unknown>x`.
+  bool _isCastAt(int from) {
+    var end = s.scanDollarIdentifier(from);
+    while (s.unitAt(end) == chDot) {
+      end = s.scanDollarIdentifier(end + 1);
+    }
+    if (end == from) {
+      return false;
+    }
+    final after = s.unitAt(end);
+    return after == chLess ||
+        after == chOpenBracket ||
+        s.hasWord(_tsTypes, from, end) ||
+        after == chGreater &&
+            isUpperUnit(s.unitAt(from)) &&
+            s.skipBlanks(end + 1) < s.length;
   }
 
   /// Whether two words in a row start at [from], as in JSX text but not after
@@ -513,7 +535,8 @@ final class _Line {
       return false;
     }
     final word = s.scanDollarIdentifier(next);
-    return !s.isWord(next, word, 'as') &&
+    return !s.hasWord(_prefixOperators, from, end) &&
+        !s.isWord(next, word, 'as') &&
         !s.isWord(next, word, 'satisfies') &&
         !s.isWord(next, word, 'in') &&
         !s.isWord(next, word, 'instanceof');

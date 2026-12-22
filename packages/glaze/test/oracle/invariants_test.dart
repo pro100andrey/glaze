@@ -1,5 +1,5 @@
 /// Comprehensive invariants, fuzzing, static audits, and cross-mode
-/// equivalence tests covering all 56 built-in languages.
+/// equivalence tests covering all 57 built-in languages.
 @TestOn('vm')
 library;
 
@@ -93,6 +93,7 @@ const _samples = <String, String>{
       'diff --git a/a b/a\nindex 1..2 100644\n'
       '@@ -1,2 +1,2 @@ fn()\n--- old\n+++ new\n-gone\n',
   'css': '/* css */\n.card > a:hover {\n  --c: #09f;\n  width: 100px;\n}\n',
+  'scss': '// scss\n@mixin m(\$a) {\n  &:hover { width: \$a; } // end\n}\n',
   'html':
       '<!DOCTYPE html>\n<div style="color: red">\n'
       '<script type="importmap">{"a": 1}</script>\n'
@@ -378,9 +379,9 @@ List<String> _libDartFiles() {
 }
 
 void main() {
-  test('registers all 56 built-in languages', () {
-    expect(languages.length, 56);
-    expect(LanguageRegistry.standard.all.length, 57);
+  test('registers all 57 built-in languages', () {
+    expect(languages.length, 57);
+    expect(LanguageRegistry.standard.all.length, 58);
     expect(
       {for (final l in languages) l.name},
       _samples.keys.toSet(),

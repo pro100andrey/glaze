@@ -31,7 +31,8 @@
 
 - Search and bracket depths of a 100,000-line file take about half the time.
 - A view over a caller's `Highlighter` measures line widths again only when the
-  highlighter was edited.
+  highlighter was edited, and only of the edited lines when it reads an
+  `EditableSourceDocument`.
 
 ## 0.1.0
 

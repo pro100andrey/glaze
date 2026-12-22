@@ -206,6 +206,15 @@ void main() {
       expect(_kind('perl', 'qw(\n a b\n)', 1, 'a b'), TokenKind.string);
     });
 
+    test('a leading :: names the main package', () {
+      final line = _lex('perl', r'my @a = ($::x, @::y, $;, 1);').single;
+      expect(line, contains((TokenKind.variable, r'$::x')));
+      expect(line, contains((TokenKind.variable, '@::y')));
+      expect(line, contains((TokenKind.variable, r'$;')));
+      final prototype = _lex('perl', r'sub f($;$) { }').single;
+      expect(prototype, isNot(contains((TokenKind.variable, r'$;'))));
+    });
+
     test('words that only look like quote operators stay words', () {
       for (final source in [
         "my %h = (y => 1, s => 'a');",
@@ -381,14 +390,18 @@ void main() {
                 fragments[rng.nextInt(fragments.length)],
               ].join()}'
               .substring(rng.nextInt(2)),
-      ]..removeWhere((line) => line.trim().isEmpty);
+      ];
+      for (var i = rng.nextInt(3); i > 0; i--) {
+        lines.insert(rng.nextInt(lines.length + 1), '');
+      }
       // The first line of a source has rules of its own.
       final alone = guest.highlight(['', ...lines].join('\n'));
       final fenced = _lang('markdown').highlight(
         [
           '',
           '$prefix```${guest.name}',
-          for (final line in lines) '$prefix$line',
+          for (final line in lines)
+            if (line.isEmpty) prefix.trimRight() else '$prefix$line',
         ].join('\n'),
       );
       for (var i = 0; i < lines.length; i++) {
@@ -398,6 +411,22 @@ void main() {
           reason: '${guest.name} "$prefix" $lines line $i',
         );
       }
+    }
+  });
+
+  test('markdown: a guest sees the blank lines of its fence', () {
+    for (final prefix in const ['', '> ', '  ']) {
+      final blank = prefix.trimRight();
+      final c = _lex(
+        'markdown',
+        '$prefix```c\n$prefix// x \\\n$blank\n${prefix}int y;',
+      );
+      expect(c.last, contains((TokenKind.type, 'int')), reason: prefix);
+      final bash = _lex(
+        'markdown',
+        '$prefix```bash\n${prefix}echo a \\\n$blank\n${prefix}echo b',
+      );
+      expect(bash.last, contains((TokenKind.function, 'echo')));
     }
   });
 
@@ -524,6 +553,8 @@ void main() {
         'SELECT a FROM t WHERE flags # 4 = 0 AND b = 1',
         'SELECT a # b + 1',
         'SELECT a # b::int',
+        'SELECT * FROM a,#b x WHERE a.id = x.id',
+        'SELECT (a)#b FROM t',
       ]) {
         expect(
           _lex('sql', source).single.map((t) => t.$1),
@@ -538,9 +569,60 @@ void main() {
         'SELECT a FROM t ORDER BY a, #then the rest',
         'id INT, # the key',
         'SELECT #first column',
+        "SELECT 1;# it's a comment",
+        'id INT,# the key',
+        "SELECT f(x)# it's a comment",
+        "SELECT 'a'# it's a comment",
+        'SELECT EXTRACT(YEAR FROM d), #the year it was',
+        'SELECT * FROM a; SELECT x, #the first one',
       ]) {
         final last = _lex('sql', source).single.last;
         expect(last.$1, TokenKind.comment, reason: source);
+      }
+      // The list of `FROM` goes on after a trailing comma, others do not.
+      for (final source in const [
+        'SELECT * FROM a,\n  #b x',
+        'SELECT * FROM\n  a, -- one\n  b,\n\n  #c x',
+      ]) {
+        final last = _lex('sql', source).last;
+        expect(last.map((t) => t.$1), isNot(contains(TokenKind.comment)));
+      }
+      for (final source in const [
+        'SELECT\n  x,\n  #the first one',
+        'INSERT INTO\n  t (a,\n  #the first one',
+      ]) {
+        final last = _lex('sql', source).last.last;
+        expect(last.$1, TokenKind.comment, reason: source);
+      }
+    });
+
+    test('fuzz: skipped lines end where lexed ones do around tables', () {
+      const parts = [
+        'FROM', 'from', 'JOIN', 'xFROM', '_from', '1', '~', ',', ' ', ';', //
+        '(', ')', '#', '#t', '-- x', '/*', '*/', "'", 'a', '.', 'as', 'é',
+      ];
+      final rng = Random(5);
+      for (var n = 0; n < 20000; n++) {
+        final lines = [
+          for (var i = rng.nextInt(3); i >= 0; i--)
+            [
+              for (var k = rng.nextInt(6); k >= 0; k--)
+                parts[rng.nextInt(parts.length)],
+            ].join(),
+        ];
+        final states = StateTable();
+        final lexed = TokenScanner('', states);
+        final skipped = TokenScanner('', states)..skipTokens = true;
+        final lexer = _lang('sql').lexer;
+        var a = StateId.root;
+        var b = StateId.root;
+        for (final line in lines) {
+          lexed.reset(line);
+          skipped.reset(line);
+          a = lexer.lexLine(lexed, a);
+          b = lexer.skipLine(skipped, b);
+          expect(b, a, reason: '$lines');
+        }
       }
     });
 
