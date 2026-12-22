@@ -122,6 +122,20 @@ const _samples = <String, String>{
   'wgsl':
       '/* a /* b */\nc */\n@vertex fn main() -> @builtin(position) vec4f {\n'
       '  return vec4f(0.0, 0.0, 0.0, 1.0);\n}\n',
+  'protobuf':
+      'syntax = "proto3";\n// note\nmessage User {\n  string id = 1;\n}\n',
+  'graphql':
+      '# query\nquery GetUser(\$id: ID!) @cached {\n'
+      '  user(id: \$id) { id name }\n}\n',
+  'hcl':
+      '# terraform\nresource "aws_s3_bucket" "b" {\n'
+      '  bucket = "app-\${var.env}"\n  tag = <<-EOF\n    hi\n  EOF\n}\n',
+  'nix':
+      '# flake\n{ pkgs ? import <nixpkgs> {} }:\n'
+      "let msg = ''\n  hi \${pkgs.name}\n''; in { inherit msg; }\n",
+  'just':
+      'set shell := ["bash", "-cu"]\n\nbuild target="all":\n'
+      '  @echo "building {{target}}"\n',
 };
 
 const _alphabet =
@@ -282,9 +296,9 @@ List<String> _libDartFiles() {
 }
 
 void main() {
-  test('registers all 38 built-in languages', () {
-    expect(languages.length, 38);
-    expect(LanguageRegistry.standard.all.length, 39);
+  test('registers all 43 built-in languages', () {
+    expect(languages.length, 43);
+    expect(LanguageRegistry.standard.all.length, 44);
     expect(
       {for (final l in languages) l.name},
       _samples.keys.toSet(),

@@ -14,17 +14,22 @@ import 'lang/diff.dart';
 import 'lang/dockerfile.dart';
 import 'lang/go.dart';
 import 'lang/gomod.dart';
+import 'lang/graphql.dart';
+import 'lang/hcl.dart';
 import 'lang/html.dart';
 import 'lang/ini.dart';
 import 'lang/javascript.dart';
 import 'lang/json.dart';
+import 'lang/justfile.dart';
 import 'lang/jvm.dart';
 import 'lang/linker_script.dart';
 import 'lang/lua.dart';
 import 'lang/makefile.dart';
 import 'lang/markdown.dart';
+import 'lang/nix.dart';
 import 'lang/objc.dart';
 import 'lang/php.dart';
+import 'lang/protobuf.dart';
 import 'lang/python.dart';
 import 'lang/ruby.dart';
 import 'lang/rust.dart';
@@ -47,17 +52,22 @@ export 'lang/diff.dart';
 export 'lang/dockerfile.dart';
 export 'lang/go.dart';
 export 'lang/gomod.dart';
+export 'lang/graphql.dart';
+export 'lang/hcl.dart';
 export 'lang/html.dart';
 export 'lang/ini.dart';
 export 'lang/javascript.dart';
 export 'lang/json.dart';
+export 'lang/justfile.dart';
 export 'lang/jvm.dart';
 export 'lang/linker_script.dart';
 export 'lang/lua.dart';
 export 'lang/makefile.dart';
 export 'lang/markdown.dart';
+export 'lang/nix.dart';
 export 'lang/objc.dart';
 export 'lang/php.dart';
+export 'lang/protobuf.dart';
 export 'lang/python.dart';
 export 'lang/ruby.dart';
 export 'lang/rust.dart';
@@ -69,7 +79,7 @@ export 'lang/toml.dart';
 export 'lang/yaml.dart';
 export 'lang/zig.dart';
 
-/// All 38 built-in languages installed in [LanguageRegistry.standard].
+/// All 43 built-in languages installed in [LanguageRegistry.standard].
 const List<Language> languages = [
   cLanguage,
   cppLanguage,
@@ -109,4 +119,9 @@ const List<Language> languages = [
   scalaLanguage,
   glslLanguage,
   wgslLanguage,
+  protobufLanguage,
+  graphqlLanguage,
+  hclLanguage,
+  nixLanguage,
+  justLanguage,
 ];
