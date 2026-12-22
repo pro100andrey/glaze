@@ -329,6 +329,41 @@ void main() {
       h.dispose();
     });
 
+    test('restores isCaughtUp in O(1) and unsticks _unverifiedFrom', () {
+      final lines = List.generate(220, (i) => 'tok$i');
+      final doc = EditableSourceDocument(lines.join('\n'));
+      final h = Highlighter(_testLanguage, doc)..catchUp(100);
+      expect(h.isCaughtUp, isTrue);
+      // Warm line 10 and line 180, intentionally leaving line 11 uncached.
+      h
+        ..lineTokenCount(10)
+        ..lineTokenCount(180);
+
+      // (a) Single-line edit preserving endState restores isCaughtUp.
+      final start10 = doc.lineStart(10);
+      doc.replaceRange(start10, start10 + 1, 'x');
+      expect(h.isCaughtUp, isFalse);
+      h.lineTokenCount(10);
+      expect(h.isCaughtUp, isTrue);
+      // Line 180 stays readable and accurate.
+      expect(
+        h.tokens(180),
+        _testLanguage
+            .highlight(doc.text)
+            .lineTokens(180)
+            .toTokens(doc.line(180)),
+      );
+
+      // (b) Editing line 10 to open a comment when line 11 is NOT cached.
+      doc.replaceRange(start10, start10 + 2, '/*');
+      final expected = _testLanguage.highlight(doc.text);
+      expect(h.tokens(180), expected.lineTokens(180).toTokens(doc.line(180)));
+      for (var i = 10; i <= 25; i++) {
+        expect(h.tokens(i), expected.lineTokens(i).toTokens(doc.line(i)));
+      }
+      h.dispose();
+    });
+
     test('supports external CFamilyLexer subclass via public API', () {
       const zigLang = Language(name: 'zigdemo', lexer: _ZigDemoLexer());
       final snap = zigLang.highlight('const x = 1; // hi\n');

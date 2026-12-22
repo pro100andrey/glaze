@@ -7,12 +7,18 @@ import 'dart:typed_data';
 import '../kernel/scanner.dart';
 
 /// Text stored as ranges over an original immutable [String] and an append-only
-/// typed [Uint16List] buffer of inserted code units.
+/// typed [Uint16List] buffer of inserted code units, indexed by unboxed
+/// parallel typed arrays with an incremental prefix-sum cache.
 final class PieceTable {
   /// Creates a piece table initialized with [text].
   PieceTable(String text) : _original = text, length = text.length {
     if (text.isNotEmpty) {
-      _pieces.add(_Piece(0, 0, text.length));
+      _pBuf[0] = 0;
+      _pStart[0] = 0;
+      _pLen[0] = text.length;
+      _count = 1;
+      _startsBuf[0] = 0;
+      _startsValid = 1;
     }
   }
 
@@ -22,34 +28,74 @@ final class PieceTable {
   String _original;
   var _added = Uint16List(256);
   var _addedLength = 0;
-  final _pieces = <_Piece>[];
-  Int32List? _offsets;
+
+  var _pBuf = Uint8List(16);
+  var _pStart = Int32List(16);
+  var _pLen = Int32List(16);
+  var _count = 0;
+
+  var _startsBuf = Int32List(17);
+  var _startsValid = 1;
   var _hint = 0;
 
   /// Total length of the document in UTF-16 code units.
   int length;
 
   /// Number of live pieces.
-  int get pieceCount => _pieces.length;
+  int get pieceCount => _count;
+
+  void _ensurePieceCap(int needed) {
+    if (needed <= _pBuf.length) {
+      return;
+    }
+    var size = _pBuf.length * 2;
+    while (size < needed) {
+      size *= 2;
+    }
+    _pBuf = Uint8List(size)..setRange(0, _count, _pBuf);
+    _pStart = Int32List(size)..setRange(0, _count, _pStart);
+    _pLen = Int32List(size)..setRange(0, _count, _pLen);
+  }
+
+  @pragma('vm:prefer-inline')
+  void _invalidateFrom(int pieceIndex) {
+    final limit = pieceIndex + 1;
+    if (limit < _startsValid) {
+      _startsValid = limit;
+    }
+  }
 
   Int32List get _starts {
-    var offsets = _offsets;
-    if (offsets == null) {
-      offsets = Int32List(_pieces.length + 1);
-      var at = 0;
-      for (var i = 0; i < _pieces.length; i++) {
-        offsets[i] = at;
-        at += _pieces[i].length;
+    final count = _count;
+    var buf = _startsBuf;
+    if (count + 1 > buf.length) {
+      var size = buf.length * 2;
+      while (size < count + 1) {
+        size *= 2;
       }
-      offsets[_pieces.length] = at;
-      _offsets = offsets;
+      final next = Int32List(size)..setRange(0, _startsValid, buf);
+      buf = _startsBuf = next;
     }
-    return offsets;
+    var valid = _startsValid;
+    if (valid < 1) {
+      buf[0] = 0;
+      valid = 1;
+    }
+    if (valid <= count) {
+      var at = buf[valid - 1];
+      final lens = _pLen;
+      for (var i = valid - 1; i < count; i++) {
+        at += lens[i];
+        buf[i + 1] = at;
+      }
+      _startsValid = count + 1;
+    }
+    return buf;
   }
 
   int _pieceAt(int offset) {
     final starts = _starts;
-    final count = _pieces.length;
+    final count = _count;
     final hint = _hint;
     if (hint < count) {
       if (starts[hint] <= offset && offset < starts[hint + 1]) {
@@ -73,17 +119,16 @@ final class PieceTable {
     return _hint = low;
   }
 
-  String _part(_Piece p, int from, int to) => p.added
-      ? String.fromCharCodes(_added, p.start + from, p.start + to)
-      : _original.substring(p.start + from, p.start + to);
+  String _part(int index, int from, int to) => _pBuf[index] == 1
+      ? String.fromCharCodes(_added, _pStart[index] + from, _pStart[index] + to)
+      : _original.substring(_pStart[index] + from, _pStart[index] + to);
 
   /// Returns the UTF-16 code unit at [offset].
   int codeUnitAt(int offset) {
     RangeError.checkValidIndex(offset, this, 'offset', length);
     final i = _pieceAt(offset);
-    final p = _pieces[i];
-    final at = p.start + offset - _starts[i];
-    return p.added ? _added[at] : _original.codeUnitAt(at);
+    final at = _pStart[i] + offset - _starts[i];
+    return _pBuf[i] == 1 ? _added[at] : _original.codeUnitAt(at);
   }
 
   /// Binds `[start, end)` directly into [scanner] without allocating a string
@@ -103,13 +148,14 @@ final class PieceTable {
     }
     final i = _pieceAt(start);
     final starts = _starts;
-    final p = _pieces[i];
-    final from = start - starts[i];
-    if (!p.added && end <= starts[i] + p.length) {
+    final pieceStart = starts[i];
+    final from = start - pieceStart;
+    if (_pBuf[i] == 0 && end <= pieceStart + _pLen[i]) {
+      final base = _pStart[i];
       scanner.resetRange(
         _original,
-        p.start + from,
-        p.start + (end - starts[i]),
+        base + from,
+        base + (end - pieceStart),
         first: first,
       );
       return false;
@@ -135,11 +181,11 @@ final class PieceTable {
     }
     final i = _pieceAt(start);
     final starts = _starts;
-    final p = _pieces[i];
     final pieceStart = starts[i];
-    if (!p.added && rawEnd <= pieceStart + p.length) {
-      final startAt = p.start + (start - pieceStart);
-      var endAt = p.start + (rawEnd - pieceStart);
+    if (_pBuf[i] == 0 && rawEnd <= pieceStart + _pLen[i]) {
+      final base = _pStart[i];
+      final startAt = base + (start - pieceStart);
+      var endAt = base + (rawEnd - pieceStart);
       if (endAt > startAt && _original.codeUnitAt(endAt - 1) == 0x0D) {
         endAt--;
       }
@@ -154,11 +200,10 @@ final class PieceTable {
       var pieceIdx = i;
       var inPiece = start - pieceStart;
       while (written < rawLen && ascii) {
-        final cur = _pieces[pieceIdx];
-        final avail = cur.length - inPiece;
+        final avail = _pLen[pieceIdx] - inPiece;
         final take = rawLen - written < avail ? rawLen - written : avail;
-        final base = cur.start + inPiece;
-        if (cur.added) {
+        final base = _pStart[pieceIdx] + inPiece;
+        if (_pBuf[pieceIdx] == 1) {
           final added = _added;
           for (var k = 0; k < take; k++) {
             final u = added[base + k];
@@ -206,19 +251,17 @@ final class PieceTable {
     }
     var i = _pieceAt(start);
     final starts = _starts;
-    final first = _pieces[i];
     final from = start - starts[i];
-    if (end <= starts[i] + first.length) {
-      return _part(first, from, end - starts[i]);
+    if (end <= starts[i] + _pLen[i]) {
+      return _part(i, from, end - starts[i]);
     }
-    final out = StringBuffer(_part(first, from, first.length));
+    final out = StringBuffer(_part(i, from, _pLen[i]));
     for (i++; ; i++) {
-      final p = _pieces[i];
-      if (end <= starts[i] + p.length) {
-        out.write(_part(p, 0, end - starts[i]));
+      if (end <= starts[i] + _pLen[i]) {
+        out.write(_part(i, 0, end - starts[i]));
         return out.toString();
       }
-      out.write(_part(p, 0, p.length));
+      out.write(_part(i, 0, _pLen[i]));
     }
   }
 
@@ -226,39 +269,91 @@ final class PieceTable {
   void replace(int start, int end, String text) {
     RangeError.checkValidRange(start, end, length);
     if (start != end) {
-      final a = _cut(start);
-      final b = _cut(end);
-      _pieces.removeRange(a, b);
-      _offsets = null;
-      _hint = 0;
-      length -= end - start;
+      final removed = end - start;
+      final i = _pieceAt(start);
+      final starts = _starts;
+      final pStart = starts[i];
+      final pEnd = pStart + _pLen[i];
+      if (end <= pEnd && start == pStart && end == pEnd) {
+        if (_pBuf[i] == 1 && _pStart[i] + _pLen[i] == _addedLength) {
+          _addedLength -= _pLen[i];
+        }
+        _removePieces(i, i + 1);
+        _invalidateFrom(i);
+        _hint = i > 0 ? i - 1 : 0;
+        length -= removed;
+      } else if (end <= pEnd && start == pStart) {
+        _pStart[i] += removed;
+        _pLen[i] -= removed;
+        _invalidateFrom(i);
+        _hint = i;
+        length -= removed;
+      } else if (end <= pEnd && end == pEnd) {
+        if (_pBuf[i] == 1 && _pStart[i] + _pLen[i] == _addedLength) {
+          _addedLength -= removed;
+        }
+        _pLen[i] -= removed;
+        _invalidateFrom(i);
+        _hint = i;
+        length -= removed;
+      } else {
+        final a = _cut(start);
+        final b = _cut(end);
+        _removePieces(a, b);
+        _invalidateFrom(a);
+        _hint = a > 0 ? a - 1 : 0;
+        length -= removed;
+      }
     }
     if (text.isNotEmpty) {
-      _insert(_cut(start), text);
+      final at = _cut(start);
+      _insert(at, text);
       length += text.length;
     }
-    if (_pieces.length > compactAt) {
+    if (_count > compactAt) {
       _merge();
-      if (_pieces.length > compactAt ~/ 2) {
+      if (_count > compactAt ~/ 2) {
         _flatten();
       }
     }
   }
 
+  void _removePieces(int from, int to) {
+    final shift = to - from;
+    if (shift <= 0) {
+      return;
+    }
+    final remaining = _count - to;
+    for (var k = 0; k < remaining; k++) {
+      _pBuf[from + k] = _pBuf[to + k];
+      _pStart[from + k] = _pStart[to + k];
+      _pLen[from + k] = _pLen[to + k];
+    }
+    _count -= shift;
+  }
+
   int _cut(int offset) {
     if (offset >= length) {
-      return _pieces.length;
+      return _count;
     }
     final i = _pieceAt(offset);
     final at = offset - _starts[i];
     if (at == 0) {
       return i;
     }
-    final p = _pieces[i];
-    _pieces[i] = _Piece(p.buffer, p.start, at);
-    _pieces.insert(i + 1, _Piece(p.buffer, p.start + at, p.length - at));
-    _offsets = null;
-    _hint = 0;
+    _ensurePieceCap(_count + 1);
+    for (var k = _count; k > i + 1; k--) {
+      _pBuf[k] = _pBuf[k - 1];
+      _pStart[k] = _pStart[k - 1];
+      _pLen[k] = _pLen[k - 1];
+    }
+    _pBuf[i + 1] = _pBuf[i];
+    _pStart[i + 1] = _pStart[i] + at;
+    _pLen[i + 1] = _pLen[i] - at;
+    _pLen[i] = at;
+    _count++;
+    _invalidateFrom(i);
+    _hint = i + 1;
     return i + 1;
   }
 
@@ -277,32 +372,42 @@ final class PieceTable {
     final start = _addedLength;
     _addedLength += n;
     if (index > 0) {
-      final before = _pieces[index - 1];
-      if (before.added && before.start + before.length == start) {
-        _pieces[index - 1] = _Piece(1, before.start, before.length + n);
-        _offsets = null;
-        _hint = 0;
+      final before = index - 1;
+      if (_pBuf[before] == 1 && _pStart[before] + _pLen[before] == start) {
+        _pLen[before] += n;
+        _invalidateFrom(before);
+        _hint = before;
         return;
       }
     }
-    _pieces.insert(index, _Piece(1, start, n));
-    _offsets = null;
-    _hint = 0;
+    _ensurePieceCap(_count + 1);
+    for (var k = _count; k > index; k--) {
+      _pBuf[k] = _pBuf[k - 1];
+      _pStart[k] = _pStart[k - 1];
+      _pLen[k] = _pLen[k - 1];
+    }
+    _pBuf[index] = 1;
+    _pStart[index] = start;
+    _pLen[index] = n;
+    _count++;
+    _invalidateFrom(index);
+    _hint = index;
   }
 
   void _merge() {
     var at = 0;
-    for (var i = 1; i < _pieces.length; i++) {
-      final a = _pieces[at];
-      final b = _pieces[i];
-      if (a.buffer == b.buffer && a.start + a.length == b.start) {
-        _pieces[at] = _Piece(a.buffer, a.start, a.length + b.length);
+    for (var i = 1; i < _count; i++) {
+      if (_pBuf[at] == _pBuf[i] && _pStart[at] + _pLen[at] == _pStart[i]) {
+        _pLen[at] += _pLen[i];
       } else {
-        _pieces[++at] = b;
+        at++;
+        _pBuf[at] = _pBuf[i];
+        _pStart[at] = _pStart[i];
+        _pLen[at] = _pLen[i];
       }
     }
-    _pieces.length = at + 1;
-    _offsets = null;
+    _count = at + 1;
+    _startsValid = 1;
     _hint = 0;
   }
 
@@ -310,21 +415,15 @@ final class PieceTable {
     final text = substring(0, length);
     _original = text;
     _addedLength = 0;
-    _pieces.clear();
     if (text.isNotEmpty) {
-      _pieces.add(_Piece(0, 0, text.length));
+      _pBuf[0] = 0;
+      _pStart[0] = 0;
+      _pLen[0] = text.length;
+      _count = 1;
+    } else {
+      _count = 0;
     }
-    _offsets = null;
+    _startsValid = 1;
     _hint = 0;
   }
-}
-
-final class _Piece {
-  const _Piece(this.buffer, this.start, this.length);
-
-  final int buffer;
-  final int start;
-  final int length;
-
-  bool get added => buffer == 1;
 }

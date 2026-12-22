@@ -29,6 +29,7 @@ final class EditableSourceDocument implements LineSource {
   final _cache = ClockLineCache(cacheLines);
   final _listeners = <void Function(LineEdit)>[];
   final _freeSlots = <int>[];
+  final _singleLen = Int32List(1);
   var _version = 0;
   var _nodes = 0;
   var _made = 0;
@@ -162,10 +163,16 @@ final class EditableSourceDocument implements LineSource {
         : _tree.lineStarted + _tree.lineLengthOf - end;
     final firstNl = text.indexOf('\n');
     final int breaks;
-    final Int32List lengths;
+    final LeafSplice splice;
     if (firstNl < 0) {
       breaks = 0;
-      lengths = Int32List(1)..[0] = head + text.length + tail;
+      final mergedLen = head + text.length + tail;
+      if (first == last) {
+        splice = _tree.updateLineLength(first, mergedLen);
+      } else {
+        _singleLen[0] = mergedLen;
+        splice = _tree.replace(first, last + 1, _singleLen);
+      }
     } else {
       var count = 1;
       for (var i = firstNl + 1; i < text.length; i++) {
@@ -174,7 +181,7 @@ final class EditableSourceDocument implements LineSource {
         }
       }
       breaks = count;
-      lengths = Int32List(breaks + 1);
+      final lengths = Int32List(breaks + 1);
       var line = 0;
       var from = 0;
       for (var i = firstNl; i < text.length; i++) {
@@ -186,8 +193,8 @@ final class EditableSourceDocument implements LineSource {
       lengths[line] = text.length - from;
       lengths[0] += head;
       lengths[breaks] += tail;
+      splice = _tree.replace(first, last + 1, lengths);
     }
-    final splice = _tree.replace(first, last + 1, lengths);
     _nodes = _tree.nodesTouched;
     _table.replace(start, end, text);
     _version++;

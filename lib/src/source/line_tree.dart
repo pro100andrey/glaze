@@ -268,6 +268,37 @@ final class LineTree {
     return slot;
   }
 
+  /// Updates the length of a single existing [line] in place with zero heap
+  /// allocations and preserves the hot-leaf cursor.
+  LeafSplice updateLineLength(int line, int newLength) {
+    final leaf = _byLine(line);
+    final offset = line - _line;
+    final oldLength = leaf.lengths[offset];
+    final delta = newLength - oldLength;
+    if (delta == 0) {
+      return LeafSplice(_leaf, 1, 1);
+    }
+    leaf.lengths[offset] = newLength;
+    var node = _root;
+    var base = 0;
+    while (node is _Inner) {
+      nodesTouched++;
+      node.chars += delta;
+      _Node? found;
+      for (final kid in node.kids) {
+        if (line < base + kid.lines) {
+          found = kid;
+          break;
+        }
+        base += kid.lines;
+      }
+      node = found ?? node.kids.last;
+    }
+    nodesTouched++;
+    node.chars += delta;
+    return LeafSplice(_leaf, 1, 1);
+  }
+
   /// Replaces lines `[start, end)` with lines of [lengths], returning the leaf
   /// splice descriptor.
   LeafSplice replace(int start, int end, Int32List lengths) {

@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import '../kernel/scanner.dart';
 import 'clock_cache.dart';
+import 'line_index.dart';
 import 'line_source.dart';
 
 /// Immutable source text indexed by line start offsets in one [Int32List].
@@ -23,21 +24,27 @@ final class SourceDocument implements LineSource {
   }) : _text = text,
        _bytes = null,
        _ascii = false,
-       _cache = ClockLineCache(cacheLines) {
-    _starts = _indexString(text);
-  }
+       _cache = ClockLineCache(cacheLines),
+       _starts = indexStringLines(text);
 
   /// Indexes UTF-8 [bytes] without copying them (invalid sequences decode to
   /// U+FFFD).
-  SourceDocument.fromUtf8(
+  factory SourceDocument.fromUtf8(
     Uint8List bytes, {
-    this.cacheLines = defaultCacheLines,
-  }) : _text = null,
-       _bytes = bytes,
-       _ascii = _isAscii(bytes),
-       _cache = ClockLineCache(cacheLines) {
-    _starts = _indexBytes(bytes);
+    int cacheLines = defaultCacheLines,
+  }) {
+    final (starts, ascii) = indexUtf8Lines(bytes);
+    return SourceDocument._utf8(bytes, starts, ascii, cacheLines);
   }
+
+  SourceDocument._utf8(
+    Uint8List bytes,
+    this._starts,
+    this._ascii,
+    this.cacheLines,
+  ) : _text = null,
+      _bytes = bytes,
+      _cache = ClockLineCache(cacheLines);
 
   /// Default number of materialized line strings held in the Clock cache.
   static const defaultCacheLines = 1024;
@@ -50,68 +57,8 @@ final class SourceDocument implements LineSource {
   final bool _ascii;
   final ClockLineCache _cache;
 
-  late final Int32List _starts;
+  final Int32List _starts;
   var _made = 0;
-
-  static bool _isAscii(Uint8List bytes) {
-    final len = bytes.length;
-    var or = 0;
-    var i = 0;
-    final limit = len - 3;
-    while (i < limit) {
-      or |= bytes[i] | bytes[i + 1] | bytes[i + 2] | bytes[i + 3];
-      if (or >= 0x80) {
-        return false;
-      }
-      i += 4;
-    }
-    while (i < len) {
-      or |= bytes[i++];
-    }
-    return or < 0x80;
-  }
-
-  static Int32List _indexString(String text) {
-    final length = text.length;
-    RangeError.checkValueInInterval(length, 0, 0x7FFFFFFE, 'length');
-    var cap = (length >>> 4) + 16;
-    if (cap < 16) {
-      cap = 16;
-    }
-    var buf = Int32List(cap);
-    var n = 1;
-    for (var i = 0; i < length; i++) {
-      if (text.codeUnitAt(i) == 0x0A) {
-        if (n + 1 >= buf.length) {
-          buf = Int32List(buf.length * 2)..setRange(0, n, buf);
-        }
-        buf[n++] = i + 1;
-      }
-    }
-    buf[n] = length + 1;
-    return Int32List(n + 1)..setRange(0, n + 1, buf);
-  }
-
-  static Int32List _indexBytes(Uint8List bytes) {
-    final length = bytes.length;
-    RangeError.checkValueInInterval(length, 0, 0x7FFFFFFE, 'length');
-    var cap = (length >>> 4) + 16;
-    if (cap < 16) {
-      cap = 16;
-    }
-    var buf = Int32List(cap);
-    var n = 1;
-    for (var i = 0; i < length; i++) {
-      if (bytes[i] == 0x0A) {
-        if (n + 1 >= buf.length) {
-          buf = Int32List(buf.length * 2)..setRange(0, n, buf);
-        }
-        buf[n++] = i + 1;
-      }
-    }
-    buf[n] = length + 1;
-    return Int32List(n + 1)..setRange(0, n + 1, buf);
-  }
 
   /// Whether this document is backed by a Dart [String].
   bool get hasText => _text != null;
@@ -213,7 +160,10 @@ final class SourceDocument implements LineSource {
       scanner.resetAsciiBytesTrusted(bytes, start, end, first: first);
       return;
     }
-    scanner.reset(readLine(index), first: first);
+    scanner.reset(
+      scanner.skipTokens ? readLine(index) : line(index),
+      first: first,
+    );
   }
 
   static bool _bytesLineIsAscii(Uint8List bytes, int start, int end) {

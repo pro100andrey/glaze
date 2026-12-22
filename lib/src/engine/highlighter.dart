@@ -158,6 +158,9 @@ final class Highlighter {
   var _cursorVerified = false;
   int _unverifiedFrom = _noLine;
   var _dirtyMax = 0;
+  var _priorKnown = 0;
+  var _editVerifyLine = -1;
+  var _editPriorEndState = -1;
 
   // Lazily allocated map of checkpoint index -> guessed StateId.
   Map<int, int>? _guesses;
@@ -332,9 +335,15 @@ final class Highlighter {
       if (existing >= 0 && _slotStartState[existing] == state.id) {
         state = StateId(_slotEndState[existing]);
         if (verifiedOrigin && at == _unverifiedFrom) {
-          if (at >= _dirtyMax) {
+          if (at >= _dirtyMax || at + 1 >= lineCount) {
             _unverifiedFrom = _noLine;
             _dirtyMax = 0;
+            _editVerifyLine = -1;
+            if (_priorKnown > _known) {
+              _known = _priorKnown;
+              _barrier = 0;
+            }
+            _priorKnown = 0;
           } else {
             _unverifiedFrom = at + 1;
           }
@@ -352,7 +361,26 @@ final class Highlighter {
         _dirtyMax = at + 1;
       }
       if (verifiedOrigin && at == _unverifiedFrom) {
-        _unverifiedFrom = at + 1;
+        if (at == _editVerifyLine && state.id == _editPriorEndState) {
+          _unverifiedFrom = _noLine;
+          _dirtyMax = 0;
+          _editVerifyLine = -1;
+          if (_priorKnown > _known) {
+            _known = _priorKnown;
+            _barrier = 0;
+          }
+          _priorKnown = 0;
+        } else {
+          if (at == _editVerifyLine) {
+            _editVerifyLine = -1;
+            _priorKnown = 0;
+          }
+          _unverifiedFrom = at + 1;
+          if (_unverifiedFrom >= lineCount) {
+            _unverifiedFrom = _noLine;
+            _dirtyMax = 0;
+          }
+        }
       }
       if (at == index) {
         targetSlot = stored;
@@ -464,17 +492,24 @@ final class Highlighter {
     final oldCount = old.lineCount;
     final count = lines.lineCount;
     final shorter = count < oldCount ? count : oldCount;
-    bool same(int a, int b) => old is SourceDocument && lines is SourceDocument
-        ? old.lineEquals(a, lines, b)
-        : old.line(a) == lines.line(b);
     var head = 0;
-    while (head < shorter && same(head, head)) {
-      head++;
-    }
     var tail = 0;
-    while (tail < shorter - head &&
-        same(oldCount - 1 - tail, count - 1 - tail)) {
-      tail++;
+    if (old is SourceDocument && lines is SourceDocument) {
+      while (head < shorter && old.lineEquals(head, lines, head)) {
+        head++;
+      }
+      while (tail < shorter - head &&
+          old.lineEquals(oldCount - 1 - tail, lines, count - 1 - tail)) {
+        tail++;
+      }
+    } else {
+      while (head < shorter && old.line(head) == lines.line(head)) {
+        head++;
+      }
+      while (tail < shorter - head &&
+          old.line(oldCount - 1 - tail) == lines.line(count - 1 - tail)) {
+        tail++;
+      }
     }
     _lines = lines;
     if (head + tail == count && head + tail == oldCount) {
@@ -493,6 +528,27 @@ final class Highlighter {
 
   @pragma('vm:prefer-inline')
   bool _isLiveSlabGen(int gen) => gen == _generation || gen == _warmGen;
+
+  int _peekVerifiedEndState(int line) {
+    if (line >= _unverifiedFrom) {
+      return -1;
+    }
+    final base = _setOf(line) * _ways;
+    for (var w = 0; w < _ways; w++) {
+      final slot = base + w;
+      if (_slotLine[slot] != line) {
+        continue;
+      }
+      final gen = _slotGen[slot];
+      if (gen == _emptyGen ||
+          (gen == _oversizeGen && _oversize?[line] != null) ||
+          gen == _generation ||
+          (gen == _warmGen && _warmGen > 0)) {
+        return _slotEndState[slot];
+      }
+    }
+    return -1;
+  }
 
   int _lookupSlotIndex(int line) {
     final base = _setOf(line) * _ways;
@@ -661,6 +717,9 @@ final class Highlighter {
     _activeTop = 0;
     _unverifiedFrom = _noLine;
     _dirtyMax = 0;
+    _priorKnown = 0;
+    _editVerifyLine = -1;
+    _editPriorEndState = -1;
     _cursorVerified = false;
   }
 
@@ -812,6 +871,9 @@ final class Highlighter {
     _cursorVerified = false;
     _unverifiedFrom = _noLine;
     _dirtyMax = 0;
+    _priorKnown = 0;
+    _editVerifyLine = -1;
+    _editPriorEndState = -1;
     _guesses?.clear();
     _clearCache();
     if (lines is EditableSourceDocument) {
@@ -831,6 +893,7 @@ final class Highlighter {
   }
 
   void _edited(LineEdit edit) {
+    final wasKnown = _known;
     final kept = _store.edited(edit);
     if (_known > kept.head) {
       _known = kept.head;
@@ -847,7 +910,21 @@ final class Highlighter {
       _cursor = -1;
     }
     final removed = edit.end - start;
-    if (edit.inserted == removed) {
+    if (edit.inserted == removed && removed > 0) {
+      if (_unverifiedFrom == _noLine) {
+        final priorEnd = _peekVerifiedEndState(edit.end - 1);
+        if (priorEnd >= 0) {
+          _editVerifyLine = edit.end - 1;
+          _editPriorEndState = priorEnd;
+          _priorKnown = wasKnown;
+        } else {
+          _editVerifyLine = -1;
+          _priorKnown = 0;
+        }
+      } else {
+        _editVerifyLine = -1;
+        _priorKnown = 0;
+      }
       _invalidateRange(start, edit.end);
       if (start < _unverifiedFrom) {
         _unverifiedFrom = start;
@@ -855,7 +932,11 @@ final class Highlighter {
       if (edit.end > _dirtyMax) {
         _dirtyMax = edit.end;
       }
+    } else if (edit.inserted == removed) {
+      _invalidateRange(start, edit.end);
     } else {
+      _editVerifyLine = -1;
+      _priorKnown = 0;
       _invalidateRange(start, _noLine);
       if (_unverifiedFrom >= start) {
         _unverifiedFrom = _noLine;
@@ -864,7 +945,10 @@ final class Highlighter {
         _dirtyMax = start;
       }
     }
-    _guesses?.removeWhere((k, _) => k >= kept.head);
+    final guesses = _guesses;
+    if (guesses != null && guesses.isNotEmpty) {
+      guesses.removeWhere((k, _) => k >= kept.head);
+    }
   }
 }
 

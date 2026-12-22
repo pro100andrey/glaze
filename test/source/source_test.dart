@@ -183,5 +183,36 @@ void main() {
       expect(doc.linesMade, 1);
       expect(s.line, 'Жello_world');
     });
+
+    test('reclaims PieceTable tip and caches non-ASCII UTF-8 viewport', () {
+      final doc = EditableSourceDocument('alpha\nbeta\ngamma');
+      final before = doc.pieceCount;
+      doc
+        ..replaceRange(0, 1, 'A')
+        ..replaceRange(0, 1, 'B')
+        ..replaceRange(0, 1, 'a');
+      expect(doc.text, 'alpha\nbeta\ngamma');
+      expect(doc.pieceCount, lessThanOrEqualTo(before + 1));
+
+      // Repeated Highlighter reads of a non-ASCII UTF-8 line decode it once.
+      final utf8Doc = SourceDocument.fromUtf8(
+        Uint8List.fromList(utf8.encode('привет мир\nвторая строка\n')),
+      );
+      Highlighter(dartLanguage, utf8Doc).lineTokenCount(0);
+      final madeAfterFirst = utf8Doc.linesMade;
+      expect(madeAfterFirst, 1);
+      Highlighter(dartLanguage, utf8Doc).lineTokenCount(0);
+      expect(utf8Doc.linesMade, madeAfterFirst);
+      // skipTokens avoids caching during skipLine catchUp.
+      final utf8Doc2 = SourceDocument.fromUtf8(
+        Uint8List.fromList(utf8.encode('привет мир\nвторая строка\n')),
+      );
+      final skipScanner = TokenScanner('')..skipTokens = true;
+      utf8Doc2.feedScanner(skipScanner, 0, first: true);
+      expect(utf8Doc2.linesMade, 1);
+      // Reading again with skipTokens still bypasses Clock cache.
+      utf8Doc2.feedScanner(skipScanner, 0, first: true);
+      expect(utf8Doc2.linesMade, 2);
+    });
   });
 }
