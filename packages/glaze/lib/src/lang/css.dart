@@ -102,6 +102,14 @@ final class _Line {
       if (c == chOpenBrace || c == chSemicolon || c == chCloseBrace) {
         break;
       }
+      // A spaced `//` comment ends the declaration text.
+      if (c == chSlash &&
+          i + 1 < len &&
+          s.unitAt(i + 1) == chSlash &&
+          isBlankUnit(s.unitAt(i - 1))) {
+        i = len;
+        break;
+      }
       i++;
     }
     _stopFrom = from;
@@ -119,6 +127,8 @@ final class _Line {
       } else if (c == chSlash && next == chStar) {
         s.emitLength(TokenKind.comment, 2);
         return s.states.node(_comment, parent: current);
+      } else if (c == chSlash && next == chSlash && _startsLineComment()) {
+        s.emitRest(TokenKind.comment);
       } else if (c == chOpenBrace) {
         s.emitLength(TokenKind.punctuation, 1);
         current = _blockAt(depth + 1);
@@ -146,6 +156,12 @@ final class _Line {
       }
     }
     return current;
+  }
+
+  /// SCSS and Less line comments; `://` and `(//` are unquoted URLs.
+  bool _startsLineComment() {
+    final before = s.peek(-1);
+    return before != chColon && before != chOpenParen;
   }
 
   int _property() {
@@ -221,6 +237,8 @@ final class _Line {
       } else if (c == chSlash && next == chStar) {
         s.emitLength(TokenKind.comment, 2);
         return s.states.node(_comment, parent: frame);
+      } else if (c == chSlash && next == chSlash && _startsLineComment()) {
+        s.emitRest(TokenKind.comment);
       } else if (c == chSemicolon) {
         s.emitLength(TokenKind.punctuation, 1);
         return frame.parent;

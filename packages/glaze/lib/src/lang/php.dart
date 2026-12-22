@@ -74,6 +74,10 @@ final _words = WordTable.combine(
   caseless: true,
 );
 
+/// The state of PHP code outside any `?>`, for Markdown fences that hold PHP
+/// without an opening tag. Not part of the public API.
+LexStateNode phpCodeFrame(StateTable states) => states.node(_code);
+
 const _braces = BalancedEmbedExit(
   openChar: chOpenBrace,
   closeChar: chCloseBrace,
@@ -175,8 +179,7 @@ final class _PhpLexer extends Lexer {
         final close = s.indexOf('?>');
         s.emit(TokenKind.comment, close < 0 ? s.length : close);
       } else if (c == chHash) {
-        final close = s.indexOfChar(chCloseBracket);
-        s.emit(TokenKind.annotation, close < 0 ? s.length : close + 1);
+        s.emit(TokenKind.annotation, _attributeEnd(s));
       } else if (c == chSlash && next == chStar) {
         final doc = s.peek(2) == chStar && s.peek(3) != chSlash;
         s.emitLength(doc ? TokenKind.docComment : TokenKind.comment, 2);
@@ -429,6 +432,31 @@ final class _PhpLexer extends Lexer {
     }
     return next;
   }
+}
+
+/// End of the `#[...]` attribute at [TokenScanner.pos], matching nested
+/// brackets and skipping strings; [TokenScanner.length] when it stays open.
+int _attributeEnd(TokenScanner s) {
+  final len = s.length;
+  var depth = 0;
+  var quote = 0;
+  for (var i = s.pos + 1; i < len; i++) {
+    final u = s.unitAt(i);
+    if (quote != 0) {
+      if (u == chBackslash) {
+        i++;
+      } else if (u == quote) {
+        quote = 0;
+      }
+    } else if (u == chQuote || u == chDoubleQuote) {
+      quote = u;
+    } else if (u == chOpenBracket) {
+      depth++;
+    } else if (u == chCloseBracket && --depth == 0) {
+      return i + 1;
+    }
+  }
+  return len;
 }
 
 int _findCloseBracket(TokenScanner s, int from) {

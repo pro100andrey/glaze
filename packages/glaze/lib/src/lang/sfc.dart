@@ -204,8 +204,9 @@ final class _SfcLexer extends Lexer {
         final next = s.peek(1);
         if (next == chHash ||
             next == chColon ||
-            next == chSlash ||
-            next == chAt) {
+            next == chAt ||
+            // `{/if}`, not the `{/* comment */}` or `{// comment` forms.
+            next == chSlash && isAlphaUnit(s.peek(2))) {
           final kwEnd = s.scanIdentifier(s.pos + 2);
           s
             ..emitLength(TokenKind.interpolation, 1)

@@ -98,6 +98,7 @@ final class _CLexer extends CFamilyLexer {
         preprocessor: true,
         includes: true,
         lineContinuation: true,
+        digitSeparators: true,
       );
 
   @override
@@ -110,6 +111,7 @@ final class _CppLexer extends CFamilyLexer {
         preprocessor: true,
         includes: true,
         lineContinuation: true,
+        digitSeparators: true,
         cppRawStrings: true,
         cppAttributes: true,
         scopes: true,

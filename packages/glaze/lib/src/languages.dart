@@ -85,7 +85,7 @@ export 'lang/nix.dart';
 export 'lang/objc.dart';
 export 'lang/ocaml.dart';
 export 'lang/perl.dart';
-export 'lang/php.dart';
+export 'lang/php.dart' hide phpCodeFrame;
 export 'lang/powershell.dart';
 export 'lang/protobuf.dart';
 export 'lang/python.dart';

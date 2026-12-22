@@ -54,7 +54,7 @@ final class _JsonLexer extends Lexer {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == chDoubleQuote) {
+      } else if (c == chDoubleQuote || c == chQuote) {
         if (skip) {
           s.emit(TokenKind.plain, _stringEnd(s));
         } else {
@@ -68,7 +68,12 @@ final class _JsonLexer extends Lexer {
         s.emitLength(TokenKind.comment, 2);
         inComment = true;
       } else if (skip) {
-        final next = s.scanUntil2(chDoubleQuote, chSlash, s.pos + 1);
+        final next = s.scanUntil3(
+          chDoubleQuote,
+          chQuote,
+          chSlash,
+          s.pos + 1,
+        );
         s.emit(TokenKind.plain, next);
       } else if (c == chMinus ||
           c == chPlus ||
@@ -98,13 +103,14 @@ final class _JsonLexer extends Lexer {
 
   int _stringEnd(TokenScanner s) {
     final len = s.length;
+    final quote = s.current;
     var end = s.pos + 1;
     while (end < len) {
-      end = s.scanUntil2(chDoubleQuote, chBackslash, end);
+      end = s.scanUntil2(quote, chBackslash, end);
       if (end >= len) {
         return len;
       }
-      if (s.unitAt(end) == chDoubleQuote) {
+      if (s.unitAt(end) == quote) {
         return end + 1;
       }
       end += 2;
@@ -114,8 +120,9 @@ final class _JsonLexer extends Lexer {
 
   void _string(TokenScanner s) {
     final len = s.length;
-    final firstStop = s.scanUntil2(chDoubleQuote, chBackslash, s.pos + 1);
-    if (firstStop < len && s.unitAt(firstStop) == chDoubleQuote) {
+    final quote = s.current;
+    final firstStop = s.scanUntil2(quote, chBackslash, s.pos + 1);
+    if (firstStop < len && s.unitAt(firstStop) == quote) {
       final end = firstStop + 1;
       final after = s.skipBlanks(end);
       final kind = after < len && s.unitAt(after) == chColon

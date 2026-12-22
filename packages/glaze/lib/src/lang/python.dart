@@ -323,8 +323,12 @@ final class _Line {
           return frame.parent;
         }
         if (next == quote && s.peek(2) == quote) {
-          final run = s.scanRunOf(quote) - s.pos;
-          s.emitLength(TokenKind.string, run > 3 && run < 6 ? run : 3);
+          // Counted only up to 6, so a long quote run stays linear.
+          var run = 3;
+          while (run < 6 && s.peek(run) == quote) {
+            run++;
+          }
+          s.emitLength(TokenKind.string, run < 6 ? run : 3);
           return frame.parent;
         }
         s.emitLength(TokenKind.string, 1);

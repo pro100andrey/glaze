@@ -44,6 +44,9 @@ const _jsxChildren = 5;
 const _jsxExpression = 6;
 const _jsxString = 7; // flags: quote code unit
 
+const _conditionLookbehind = 256;
+const _closeLookahead = 1024;
+
 const _closing = 1;
 const _named = 2;
 
@@ -194,6 +197,7 @@ final class _Line {
 
   var skip = false;
   var regex = true;
+  var _lastClose = -2;
   var _tagEnd = 0;
   var _tagDotted = false;
   var _hasRegexEnds = false;
@@ -209,6 +213,7 @@ final class _Line {
     lexer = nextLexer;
     this.skip = skip;
     regex = true;
+    _lastClose = -2;
     _tagEnd = 0;
     _tagDotted = false;
     _hasRegexEnds = false;
@@ -316,7 +321,8 @@ final class _Line {
           }
           s.emitRest(kind);
           return s.states.node(_comment, flags: doc ? 1 : 0);
-        } else if (regex && (regexEnd = _regexEnd()) > 0) {
+        } else if ((regex || _afterCondition()) &&
+            (regexEnd = _regexEnd()) > 0) {
           s.emit(TokenKind.regex, regexEnd);
           value = true;
         } else {
@@ -349,6 +355,14 @@ final class _Line {
           TokenKind.annotation,
           scanDottedIdent(s, s.pos + 1, allowDollar: true),
         );
+      } else if (typescript &&
+          c == chBang &&
+          !regex &&
+          s.peek(1) != chEquals &&
+          !isBlankUnit(s.peek(-1))) {
+        // Postfix non-null assertion: a `/` after it still divides.
+        s.emitLength(TokenKind.operator, 1);
+        value = true;
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
         if ((c == chPlus || c == chMinus) && s.peek(1) == c) {
           s.emitLength(TokenKind.operator, 2);
@@ -364,6 +378,44 @@ final class _Line {
     return null;
   }
 
+  /// Whether the `/` at [TokenScanner.pos] follows the `)` closing an `if`,
+  /// `while`, `for`, or `with` head on this line, where a regex may start.
+  bool _afterCondition() {
+    var i = s.pos - 1;
+    while (i >= 0 && isBlankUnit(s.unitAt(i))) {
+      i--;
+    }
+    if (i < 0 || s.unitAt(i) != chCloseParen) {
+      return false;
+    }
+    final limit = i > _conditionLookbehind ? i - _conditionLookbehind : 0;
+    var depth = 0;
+    for (; i >= limit; i--) {
+      final u = s.unitAt(i);
+      if (u == chCloseParen) {
+        depth++;
+      } else if (u == chOpenParen && --depth == 0) {
+        break;
+      }
+    }
+    if (depth != 0) {
+      return false;
+    }
+    var end = i;
+    while (end > 0 && isBlankUnit(s.unitAt(end - 1))) {
+      end--;
+    }
+    var start = end;
+    while (start > 0 && isAlphaUnit(s.unitAt(start - 1))) {
+      start--;
+    }
+    return s.unitAt(start - 1) != chDot &&
+        (s.isWord(start, end, 'if') ||
+            s.isWord(start, end, 'while') ||
+            s.isWord(start, end, 'for') ||
+            s.isWord(start, end, 'with'));
+  }
+
   bool _startsTag() {
     final next = s.peek(1);
     if (next == chGreater) {
@@ -374,6 +426,7 @@ final class _Line {
     }
     final from = s.pos + 1;
     final end = _scanTagName(from);
+    final dotted = _tagDotted;
     final after = end < s.length ? s.unitAt(end) : -1;
     if (after != -1 &&
         after != chGreater &&
@@ -388,8 +441,102 @@ final class _Line {
               (after == chGreater || after == chComma)) {
         return false;
       }
+      return !_isTypeSyntax(from, end, dotted);
     }
     return true;
+  }
+
+  /// Whether the `<name` at [from] is a TypeScript generic or cast, judged
+  /// from the rest of the line.
+  bool _isTypeSyntax(int from, int end, bool dotted) {
+    final len = s.length;
+    if (end >= len) {
+      return false;
+    }
+    var i = s.skipBlanks(end);
+    final next = s.unitAt(i);
+    if (i > end) {
+      // `<T extends U>`, `<T = string>`, `<A | B>x`, `<const T>`.
+      if (next == chEquals ||
+          next == chComma ||
+          next == chBar ||
+          next == chAmp ||
+          s.isWord(i, s.scanIdentifier(i), 'extends') &&
+              s.unitAt(i + 7) != chEquals) {
+        return true;
+      }
+      return (s.isWord(from, end, 'const') ||
+              s.isWord(from, end, 'in') ||
+              s.isWord(from, end, 'out')) &&
+          _isNameStart(next);
+    }
+    if (next != chGreater) {
+      return false;
+    }
+    final isConst = s.isWord(from, end, 'const');
+    if (!isConst && !dotted && !isUpperUnit(s.unitAt(from))) {
+      return false;
+    }
+    i = end + 1;
+    final operand = i < len ? s.unitAt(i) : -1;
+    final follows =
+        operand == chOpenParen ||
+        operand == chOpenBracket ||
+        operand == chQuote ||
+        operand == chDoubleQuote ||
+        operand == chBacktick ||
+        operand == chOpenBrace && s.unitAt(i + 1) == chCloseBrace ||
+        isDigitUnit(operand) ||
+        _isNameStart(operand) && !_startsProse(i);
+    return follows && !_hasClosingTag(from, end, i);
+  }
+
+  /// Whether two words in a row start at [from], as in JSX text but not after
+  /// a cast operand.
+  bool _startsProse(int from) {
+    final end = s.scanDollarIdentifier(from);
+    final next = s.skipBlanks(end);
+    if (next == end || next >= s.length || !_isNameStart(s.unitAt(next))) {
+      return false;
+    }
+    final word = s.scanDollarIdentifier(next);
+    return !s.isWord(next, word, 'as') &&
+        !s.isWord(next, word, 'satisfies') &&
+        !s.isWord(next, word, 'in') &&
+        !s.isWord(next, word, 'instanceof');
+  }
+
+  /// Whether `</name` for the name in `[from, end)` occurs after [at].
+  bool _hasClosingTag(int from, int end, int at) {
+    final len = s.length;
+    var last = _lastClose;
+    if (last == -2) {
+      last = len - 2;
+      while (last >= 0 &&
+          (s.unitAt(last) != chLess || s.unitAt(last + 1) != chSlash)) {
+        last--;
+      }
+      _lastClose = last;
+    }
+    if (last < at) {
+      return false;
+    }
+    final size = end - from;
+    final limit = at + _closeLookahead < last ? at + _closeLookahead : last;
+    for (var i = at; i <= limit; i++) {
+      if (s.unitAt(i) != chLess || s.unitAt(i + 1) != chSlash) {
+        continue;
+      }
+      var k = 0;
+      while (k < size && s.unitAt(i + 2 + k) == s.unitAt(from + k)) {
+        k++;
+      }
+      if (k == size) {
+        return true;
+      }
+    }
+    // Too far to verify: keep reading it as an element.
+    return limit < last;
   }
 
   int _scanTagName(int from) {
@@ -432,6 +579,21 @@ final class _Line {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
+      } else if (c == chSlash && s.peek(1) == chSlash) {
+        s.emitRest(TokenKind.comment);
+      } else if (c == chSlash && s.peek(1) == chStar) {
+        final doc = s.peek(2) == chStar && s.peek(3) != chSlash;
+        final kind = doc ? TokenKind.docComment : TokenKind.comment;
+        final close = s.indexFrom('*/', s.pos + 2);
+        if (close >= 0) {
+          s.emit(kind, close + 2);
+        } else {
+          final cur = existingFrame != null && existingFrame.flags == flags
+              ? existingFrame
+              : s.states.node(_jsxTag, flags: flags, parent: parent);
+          s.emitRest(kind);
+          return s.states.node(_comment, flags: doc ? 1 : 0, parent: cur);
+        }
       } else if (c == chSlash && s.peek(1) == chGreater) {
         s.emitLength(TokenKind.punctuation, 2);
         return _endElement(parent);
@@ -587,17 +749,15 @@ final class _Line {
         return true;
       }
       final tag = s.lookupLastWord(_words, start, end);
-      final isKw =
-          (tag & _reservedBit) != 0 ||
+      final contextual =
           (tag & _contextualBit) != 0 ||
           (typescript && (tag & _tsContextualBit) != 0);
-      return !isKw ||
-          s.isWord(start, end, 'this') ||
-          s.isWord(start, end, 'super');
+      if ((tag & _reservedBit) == 0 && (!contextual || _isCall(end))) {
+        return true;
+      }
+      return s.isWord(start, end, 'this') || s.isWord(start, end, 'super');
     }
-    final after = end < s.length ? s.unitAt(end) : -1;
-    final call =
-        after == chOpenParen || after == chLess && hasGenericAngleCall(s, end);
+    final call = _isCall(end);
     final typeOrPlain = (s.wordFlags & wordStartsUpper) != 0
         ? TokenKind.type
         : TokenKind.plain;
@@ -626,6 +786,12 @@ final class _Line {
     return kind != TokenKind.keyword ||
         s.isWord(start, end, 'this') ||
         s.isWord(start, end, 'super');
+  }
+
+  bool _isCall(int end) {
+    final after = end < s.length ? s.unitAt(end) : -1;
+    return after == chOpenParen ||
+        after == chLess && hasGenericAngleCall(s, end);
   }
 
   int _regexEnd() {
