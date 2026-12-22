@@ -4,6 +4,10 @@ library;
 
 export 'package:glaze/glaze.dart';
 
+export 'src/controller/glaze_editing_controller.dart';
+export 'src/controller/glaze_isolate.dart';
+export 'src/controller/glaze_search_controller.dart';
+export 'src/controller/glaze_stream_controller.dart';
 export 'src/span/language_spec.dart';
 export 'src/span/line_overlay.dart';
 export 'src/span/span_builder.dart';
