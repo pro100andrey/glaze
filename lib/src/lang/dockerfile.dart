@@ -92,14 +92,33 @@ final class _DockerLexer extends Lexer {
   const _DockerLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.unitAt(s.skipBlanks(0)) != 0x23 &&
+        s.scanUntil3(0x5C, 0x60, 0x3C) == s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     final frame = s.states[state];
-    final line = _Line(s, frame);
+    final pooled = s.lexerScratch;
+    final _Line line;
+    if (pooled is _Line) {
+      s.lexerScratch = null;
+      line = pooled..reset(s, frame);
+    } else {
+      line = _Line(s, frame)..reset(s, frame);
+    }
     final next = switch (frame?.mode) {
       _heredoc => line.body(frame!),
       _continued => line.continued(frame!),
       _ => line.start(),
     };
+    s.lexerScratch = line;
     return s.states.idOf(next);
   }
 }
@@ -112,9 +131,19 @@ final class _Line {
         _ => false,
       };
 
-  final TokenScanner s;
+  TokenScanner s;
   bool tick;
-  late final int _lead = s.skipBlanks(0);
+  var _lead = 0;
+
+  void reset(TokenScanner scanner, LexStateNode? frame) {
+    s = scanner;
+    tick = switch (frame?.mode) {
+      _ticks => true,
+      _continued || _heredoc => frame!.flags & _tick != 0,
+      _ => false,
+    };
+    _lead = scanner.skipBlanks(0);
+  }
 
   int get _escape => tick ? _backtick : _backslash;
 

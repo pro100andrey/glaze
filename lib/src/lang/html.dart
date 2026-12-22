@@ -71,6 +71,14 @@ final class _HtmlLexer extends Lexer {
   const _HtmlLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot && !s.isBalancedGuest && s.indexOfChar(_lt) < 0) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     var frame = s.states[state];
     while (!s.atEnd) {

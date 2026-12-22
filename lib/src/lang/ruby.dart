@@ -80,6 +80,19 @@ final class _RubyLexer extends Lexer {
   const _RubyLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        !s.startsWith('=begin') &&
+        !s.startsWith('__END__') &&
+        s.scanUntil4(0x22, 0x27, 0x60, 0x3C) == s.length &&
+        s.scanUntil2(0x25, 0x2F) == s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) =>
       s.states.idOf(_lex(s, s.states[state]));
 

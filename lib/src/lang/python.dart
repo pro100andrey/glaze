@@ -72,7 +72,14 @@ final class _PythonLexer extends Lexer {
     required bool skip,
   }) {
     var frame = start;
-    final line = _Line(s, skip: skip);
+    final pooled = s.lexerScratch;
+    final _Line line;
+    if (pooled is _Line) {
+      s.lexerScratch = null;
+      line = pooled..reset(s, skip: skip);
+    } else {
+      line = _Line(s, skip: skip)..reset(s, skip: skip);
+    }
     while (!s.atEnd) {
       frame = switch (frame?.mode) {
         _string => line.string(frame!),
@@ -88,6 +95,7 @@ final class _PythonLexer extends Lexer {
         carried = f.parent;
       }
     }
+    s.lexerScratch = line;
     return carried;
   }
 }
@@ -129,10 +137,17 @@ int _prefixFlags(TokenScanner s, int start, int end) {
 final class _Line {
   _Line(this.s, {required this.skip});
 
-  final TokenScanner s;
-  final bool skip;
+  TokenScanner s;
+  bool skip;
   TokenKind? declared;
-  late final int _indent = s.skipBlanks(0);
+  var _indent = 0;
+
+  void reset(TokenScanner scanner, {required bool skip}) {
+    s = scanner;
+    this.skip = skip;
+    declared = null;
+    _indent = scanner.skipBlanks(0);
+  }
 
   LexStateNode? code(LexStateNode? frame) {
     var field = frame;

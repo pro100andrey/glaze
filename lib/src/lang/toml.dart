@@ -45,7 +45,28 @@ final class _TomlLexer extends Lexer {
       case _open:
         stack = frame!.flags;
     }
-    return _Line(s, stack).run(s.states);
+    final pooled = s.lexerScratch;
+    final _Line line;
+    if (pooled is _Line) {
+      s.lexerScratch = null;
+      line = pooled..reset(s, stack);
+    } else {
+      line = _Line(s, stack);
+    }
+    final out = line.run(s.states);
+    s.lexerScratch = line;
+    return out;
+  }
+
+  @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanUntil4(_doubleQuote, _quote, _openBracket, _openBrace) ==
+            s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
   }
 }
 
@@ -94,9 +115,15 @@ int _escapeEnd(TokenScanner s, int i) {
 final class _Line {
   _Line(this.s, this.stack) : wantKey = stack & 1 == 1;
 
-  final TokenScanner s;
+  TokenScanner s;
   int stack;
   bool wantKey;
+
+  void reset(TokenScanner scanner, int nextStack) {
+    s = scanner;
+    stack = nextStack;
+    wantKey = nextStack & 1 == 1;
+  }
 
   StateId run(StateTable table) {
     while (!s.atEnd) {

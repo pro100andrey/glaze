@@ -35,6 +35,17 @@ final class _YamlLexer extends Lexer {
   const _YamlLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanUntil4(_bar, _greater, _openBracket, _openBrace) == s.length &&
+        s.scanUntil2(_quote, _doubleQuote) == s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) =>
       s.states.idOf(_lex(s, s.states[state]));
 

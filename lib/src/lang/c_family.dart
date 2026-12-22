@@ -2,6 +2,8 @@
 /// Swift.
 library;
 
+import 'dart:typed_data';
+
 import '../kernel/char_table.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -62,6 +64,32 @@ const _dollarsShift = 12;
 
 const _braces = BalancedEmbedExit(openChar: _openBrace, closeChar: _closeBrace);
 const _parens = BalancedEmbedExit(openChar: _openParen, closeChar: _closeParen);
+
+final Uint8List _cFamilySkipStop = _buildCFamilySkipStop();
+
+Uint8List _buildCFamilySkipStop() {
+  final table = Uint8List(128);
+  for (final c in const [
+    _quote,
+    _doubleQuote,
+    _slash,
+    _hash,
+    _at,
+    _dollar,
+    _openBrace,
+    _closeBrace,
+    _openParen,
+    _closeParen,
+  ]) {
+    table[c] = 1;
+  }
+  for (var c = 0; c < 128; c++) {
+    if ((asciiFlags[c] & charIdentPart) != 0) {
+      table[c] = 1;
+    }
+  }
+  return table;
+}
 
 /// Stateless base lexer parameterized by C-family syntax features and a single
 /// combined [WordTable] per language.
@@ -279,6 +307,14 @@ abstract base class CFamilyLexer extends Lexer {
   LexStateNode? _code(TokenScanner s, {required bool skip}) {
     var typeNext = false;
     while (!s.atEnd) {
+      if (skip) {
+        final next = s.scanOutsideTable(_cFamilySkipStop, null, true);
+        if (next > s.pos) {
+          typeNext = false;
+          s.advance(next - s.pos);
+          continue;
+        }
+      }
       final c = s.current;
       final afterIntroducer = typeNext;
       if (c == 0x20 || c == 0x09) {

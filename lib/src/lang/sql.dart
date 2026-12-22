@@ -96,29 +96,54 @@ final class _SqlLexer extends Lexer {
   const _SqlLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanUntil3(0x2F, 0x27, 0x24) == s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     final frame = s.states[state];
-    final line = _Line(s);
+    final pooled = s.lexerScratch;
+    final _Line line;
+    if (pooled is _Line) {
+      s.lexerScratch = null;
+      line = pooled..reset(s);
+    } else {
+      line = _Line(s);
+    }
+    LexStateNode? result;
     if (frame != null) {
       final open = switch (frame.mode) {
         _comment => line.commentRest(frame),
         _string => line.stringRest(frame),
         _ => line.dollarRest(frame),
       };
-      if (open != null) {
-        return s.states.idOf(open);
-      }
+      result = open ?? line.code();
+    } else {
+      result = line.code();
     }
-    return s.states.idOf(line.code());
+    s.lexerScratch = line;
+    return s.states.idOf(result);
   }
 }
 
 final class _Line {
   _Line(this.s);
 
-  final TokenScanner s;
+  TokenScanner s;
   var value = false;
   var _noBracketClose = false;
+
+  void reset(TokenScanner scanner) {
+    s = scanner;
+    value = false;
+    _noBracketClose = false;
+  }
 
   LexStateNode? commentRest(LexStateNode frame) {
     final depth = _commentFrom(s.pos, frame.flags);

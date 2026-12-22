@@ -153,7 +153,8 @@ void main() {
       ),
       (
         dartLanguage,
-        '/** doc /* nested */\nend */\nfinal s = \'\'\'\nhi \${"a\nb"}\n\'\'\';\n',
+        '/** doc /* nested */\nend */\nfinal s = \'\'\'\nhi \${"a\nb"}\n\'\'\';\n'
+            'const параметр"""raw?\n\${1 + 2}\n""";\n',
       ),
       (
         javascriptLanguage,

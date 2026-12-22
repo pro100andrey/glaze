@@ -56,15 +56,36 @@ final class _MakeLexer extends Lexer {
   const _MakeLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        (s.atEnd ||
+            (s.current != _tab &&
+                s.unitAt(s.length - 1) != _backslash &&
+                s.indexFrom('define', 0) < 0))) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     final frame = s.states[state];
-    final line = _Line(s);
+    final pooled = s.lexerScratch;
+    final _Line line;
+    if (pooled is _Line) {
+      s.lexerScratch = null;
+      line = pooled..reset(s);
+    } else {
+      line = _Line(s);
+    }
     final next = switch (frame?.mode) {
       _define => line.defineBody(frame!),
       _recipe => line.shell(frame),
       _continued => line.continued(frame!.flags),
       _ => line.start(),
     };
+    s.lexerScratch = line;
     return s.states.idOf(next);
   }
 }
@@ -72,8 +93,13 @@ final class _MakeLexer extends Lexer {
 final class _Line {
   _Line(this.s);
 
-  final TokenScanner s;
+  TokenScanner s;
   var _commented = false;
+
+  void reset(TokenScanner scanner) {
+    s = scanner;
+    _commented = false;
+  }
 
   LexStateNode? _more(int kind) => _carriedOn()
       ? s.states.node(_continued, flags: _commented ? _commentKind : kind)

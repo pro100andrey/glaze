@@ -112,6 +112,14 @@ final class _PhpLexer extends Lexer {
   const _PhpLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot && !s.isBalancedGuest && s.indexOfChar(0x3C) < 0) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) =>
       s.states.idOf(_lex(s, s.states[state]));
 

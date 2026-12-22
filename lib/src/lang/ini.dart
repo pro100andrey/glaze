@@ -44,14 +44,36 @@ final class _IniLexer extends Lexer {
   final bool multiline;
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot && !s.isBalancedGuest) {
+      if (!multiline) {
+        if (s.atEnd || s.unitAt(s.length - 1) != _backslash) {
+          return StateId.root;
+        }
+      } else if (s.scanUntil3(_backslash, _doubleQuote, _quote) == s.length) {
+        return StateId.root;
+      }
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     final frame = s.states[state];
-    final line = _Line(s, multiline: multiline);
+    final pooled = s.lexerScratch;
+    final _Line line;
+    if (pooled is _Line) {
+      s.lexerScratch = null;
+      line = pooled..reset(s, multiline: multiline);
+    } else {
+      line = _Line(s, multiline: multiline);
+    }
     final next = switch (frame?.mode) {
       _quoted => line.quotedRest(frame!.flags),
       _continued => line.value(first: false),
       _ => line.statement(),
     };
+    s.lexerScratch = line;
     return s.states.idOf(next);
   }
 }
@@ -59,8 +81,13 @@ final class _IniLexer extends Lexer {
 final class _Line {
   _Line(this.s, {required this.multiline});
 
-  final TokenScanner s;
-  final bool multiline;
+  TokenScanner s;
+  bool multiline;
+
+  void reset(TokenScanner scanner, {required bool multiline}) {
+    s = scanner;
+    this.multiline = multiline;
+  }
 
   LexStateNode? statement() {
     while (!s.atEnd) {

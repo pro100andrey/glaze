@@ -102,9 +102,26 @@ final class _CMakeLexer extends Lexer {
   const _CMakeLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanUntil3(0x28, 0x22, 0x5B) == s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     var frame = s.states[state];
-    final line = _Line(s);
+    final pooled = s.lexerScratch;
+    final _Line line;
+    if (pooled is _Line) {
+      s.lexerScratch = null;
+      line = pooled..reset(s);
+    } else {
+      line = _Line(s);
+    }
     while (!s.atEnd) {
       frame = switch (frame?.mode) {
         _arguments => line.arguments(frame!),
@@ -113,6 +130,7 @@ final class _CMakeLexer extends Lexer {
         _ => line.top(),
       };
     }
+    s.lexerScratch = line;
     return s.states.idOf(frame);
   }
 }
@@ -120,7 +138,11 @@ final class _CMakeLexer extends Lexer {
 final class _Line {
   _Line(this.s);
 
-  final TokenScanner s;
+  TokenScanner s;
+
+  void reset(TokenScanner scanner) {
+    s = scanner;
+  }
 
   LexStateNode _args(int depth, bool defines, bool started) => s.states.node(
     _arguments,

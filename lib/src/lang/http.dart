@@ -39,6 +39,23 @@ final class _HttpLexer extends Lexer {
   const _HttpLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot && !s.isBalancedGuest) {
+      final first = s.skipBlanks(0);
+      if (first == s.length) {
+        return StateId.root;
+      }
+      final c = s.unitAt(first);
+      if (c == _hash ||
+          c == _at ||
+          (c == _slash && s.unitAt(first + 1) == _slash)) {
+        return StateId.root;
+      }
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     final frame = s.states[state];
     final next = switch (frame?.mode) {

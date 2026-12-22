@@ -42,6 +42,14 @@ final class _AssemblyLexer extends Lexer {
   const _AssemblyLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot && !s.isBalancedGuest && s.indexOf('/*') < 0) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     if (!state.isRoot && !_closeComment(s)) {
       return state;

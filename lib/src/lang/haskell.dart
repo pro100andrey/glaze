@@ -33,6 +33,16 @@ final class _HaskellLexer extends Lexer {
   const _HaskellLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanUntil2(_openBrace, _doubleQuote) == s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     var frame = s.states[state];
     while (!s.atEnd) {

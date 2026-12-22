@@ -54,6 +54,16 @@ final class _ElixirLexer extends Lexer {
   const _ElixirLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanUntil3(_doubleQuote, _quote, _tilde) == s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     var frame = s.states[state];
     var docNext = false;

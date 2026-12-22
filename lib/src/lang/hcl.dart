@@ -49,6 +49,16 @@ final class _HclLexer extends Lexer {
   const _HclLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanUntil3(_slash, _doubleQuote, _less) == s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     var frame = s.states[state];
     while (!s.atEnd) {

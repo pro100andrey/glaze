@@ -54,6 +54,16 @@ final class _OcamlLexer extends Lexer {
   const _OcamlLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanUntil3(_openParen, _doubleQuote, _openBrace) == s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     var frame = s.states[state];
     while (!s.atEnd) {
@@ -195,9 +205,9 @@ final class _OcamlLexer extends Lexer {
     while (i < len && i - s.pos <= 24) {
       final u = s.unitAt(i);
       if (u == _pipe) {
-        final id = s.substring(s.pos + 1, i);
+        final closer = i == s.pos + 1 ? '|}' : '|${s.substring(s.pos + 1, i)}}';
         s.emit(TokenKind.string, i + 1);
-        return s.states.node(_rawString, text: '|$id}');
+        return s.states.node(_rawString, text: closer);
       }
       if (!isLowerUnit(u) && u != 0x5F) {
         return null;

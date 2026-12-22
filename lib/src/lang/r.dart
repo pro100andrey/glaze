@@ -37,6 +37,16 @@ final class _RLexer extends Lexer {
   const _RLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanUntil2(_doubleQuote, _quote) == s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     var frame = s.states[state];
     while (!s.atEnd) {
@@ -50,9 +60,41 @@ final class _RLexer extends Lexer {
   }
 
   LexStateNode? _rawBody(TokenScanner s, LexStateNode frame) {
-    final close = s.indexOf(frame.text);
-    s.emit(TokenKind.string, close < 0 ? s.length : close + frame.text.length);
-    return close < 0 ? frame : frame.parent;
+    if (frame.text.isNotEmpty) {
+      final close = s.indexOf(frame.text);
+      s.emit(
+        TokenKind.string,
+        close < 0 ? s.length : close + frame.text.length,
+      );
+      return close < 0 ? frame : frame.parent;
+    }
+    final dashes = frame.flags >>> 16;
+    final closeBrace = (frame.flags >>> 8) & 0xFF;
+    final quote = frame.flags & 0xFF;
+    final len = s.length;
+    final needed = dashes + 2;
+    final limit = len - needed;
+    var i = s.pos;
+    while (i <= limit) {
+      final at = s.indexOfChar(closeBrace, i);
+      if (at < 0 || at > limit) {
+        break;
+      }
+      var match = true;
+      for (var d = 1; d <= dashes; d++) {
+        if (s.unitAt(at + d) != _minus) {
+          match = false;
+          break;
+        }
+      }
+      if (match && s.unitAt(at + dashes + 1) == quote) {
+        s.emit(TokenKind.string, at + needed);
+        return frame.parent;
+      }
+      i = at + 1;
+    }
+    s.emitRest(TokenKind.string);
+    return frame;
   }
 
   LexStateNode? _code(TokenScanner s) {
@@ -132,11 +174,18 @@ final class _RLexer extends Lexer {
     if (closeBrace < 0) {
       return null;
     }
+    final dashCount = i - dashesStart;
+    s.emit(TokenKind.string, i + 1);
+    if (dashCount <= 1023) {
+      return s.states.node(
+        _rawString,
+        flags: (dashCount << 16) | (closeBrace << 8) | quote,
+      );
+    }
     final dashes = s.substring(dashesStart, i);
     final closer =
         '${String.fromCharCode(closeBrace)}$dashes'
         '${String.fromCharCode(quote)}';
-    s.emit(TokenKind.string, i + 1);
     return s.states.node(_rawString, text: closer);
   }
 

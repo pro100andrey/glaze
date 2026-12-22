@@ -48,6 +48,17 @@ final class _PerlLexer extends Lexer {
   const _PerlLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        (s.atEnd || s.current != 0x3D) &&
+        s.scanUntil4(_doubleQuote, _quote, _backtick, _less) == s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     var frame = s.states[state];
     if (frame == null && s.pos == 0 && _startsPod(s)) {

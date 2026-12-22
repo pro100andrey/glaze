@@ -28,6 +28,41 @@ final class _GomodLexer extends Lexer {
   const _GomodLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    var block = s.states[state]?.mode == _block;
+    final len = s.length;
+    var i = s.pos;
+    while (i < len) {
+      final c = s.unitAt(i);
+      if (isBlankUnit(c) ||
+          c == _comma ||
+          c == _openBracket ||
+          c == _closeBracket) {
+        i++;
+      } else if (c == _openParen) {
+        block = true;
+        i++;
+      } else if (c == _closeParen) {
+        block = false;
+        i++;
+      } else if (c == _slash && s.unitAt(i + 1) == _slash) {
+        break;
+      } else if (c == _doubleQuote || c == _backtick) {
+        i++;
+        while (i < len && s.unitAt(i) != c) {
+          i += c == _doubleQuote && s.unitAt(i) == _backslash ? 2 : 1;
+        }
+        i++;
+      } else if (c == _equals && s.unitAt(i + 1) == _greater) {
+        i += 2;
+      } else {
+        i = _scanWordEnd(s, i);
+      }
+    }
+    return block ? s.states.state(_block) : StateId.root;
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     var block = s.states[state]?.mode == _block;
     var first = true;

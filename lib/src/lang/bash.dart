@@ -131,13 +131,27 @@ final class _BashLexer extends Lexer {
   StateId _run(TokenScanner s, StateId state, {required bool skip}) {
     final outer = s.scratch;
     final shared = outer is _Line && identical(outer.s, s);
-    final line = shared ? outer : _Line(s, this);
+    final _Line line;
+    if (shared) {
+      line = outer;
+    } else {
+      final pooled = s.lexerScratch;
+      if (pooled is _Line) {
+        s.lexerScratch = null;
+        line = pooled..reset(s, this);
+      } else {
+        line = _Line(s, this);
+      }
+    }
     final savedSkip = line.skip;
     line.skip = skip;
     s.scratch = line;
     final end = _lex(s, line, s.states[state], !shared);
     line.skip = savedSkip;
     s.scratch = outer;
+    if (!shared) {
+      s.lexerScratch = line;
+    }
     return s.states.idOf(end);
   }
 
@@ -211,8 +225,25 @@ final class _BashLexer extends Lexer {
 final class _Line {
   _Line(this.s, this.lexer);
 
-  final TokenScanner s;
-  final _BashLexer lexer;
+  TokenScanner s;
+  _BashLexer lexer;
+
+  void reset(TokenScanner scanner, _BashLexer owner) {
+    s = scanner;
+    lexer = owner;
+    skip = false;
+    _nested = 0;
+    commandStarts = true;
+    assignedAt = -1;
+    nameNext = false;
+    inTest = false;
+    expectIn = false;
+    _noPatternBefore = 0;
+    _depthFrame = null;
+    _depthKnown = 0;
+    _depthNested = 0;
+    heredocs?.clear();
+  }
 
   var skip = false;
   var _nested = 0;

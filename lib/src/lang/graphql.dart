@@ -39,6 +39,14 @@ final class _GraphqlLexer extends Lexer {
   const _GraphqlLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot && !s.isBalancedGuest && s.indexOf('"""') < 0) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     var inBlock = !state.isRoot;
     final len = s.length;

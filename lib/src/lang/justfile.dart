@@ -32,6 +32,16 @@ final class _JustLexer extends Lexer {
   const _JustLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanUntil3(_doubleQuote, _quote, _colon) == s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     final mode = s.states[state]?.mode ?? 0;
     if (mode == _tripleDouble || mode == _tripleSingle) {

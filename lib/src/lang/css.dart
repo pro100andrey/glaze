@@ -27,9 +27,27 @@ final class CssLexer extends Lexer {
   final bool declarations;
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanUntil4(0x2F, 0x7B, 0x7D, 0x3A) == s.length) {
+      return StateId.root;
+    }
+    return lexLine(s, state);
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     var frame = s.states[state];
-    final line = _Line(s, declarations ? 1 : 0);
+    final base = declarations ? 1 : 0;
+    final pooled = s.lexerScratch;
+    final _Line line;
+    if (pooled is _Line) {
+      s.lexerScratch = null;
+      line = pooled..reset(s, base);
+    } else {
+      line = _Line(s, base);
+    }
     while (!s.atEnd) {
       frame = switch (frame?.mode) {
         _comment => line.comment(frame!),
@@ -37,6 +55,7 @@ final class CssLexer extends Lexer {
         _ => line.statement(frame),
       };
     }
+    s.lexerScratch = line;
     return s.states.idOf(frame);
   }
 }
@@ -48,10 +67,17 @@ const _value = 2;
 final class _Line {
   _Line(this.s, this.base);
 
-  final TokenScanner s;
-  final int base;
+  TokenScanner s;
+  int base;
   var _stopFrom = -1;
   var _stop = -1;
+
+  void reset(TokenScanner scanner, int nextBase) {
+    s = scanner;
+    base = nextBase;
+    _stopFrom = -1;
+    _stop = -1;
+  }
 
   LexStateNode? comment(LexStateNode frame) {
     final close = s.indexOf('*/');

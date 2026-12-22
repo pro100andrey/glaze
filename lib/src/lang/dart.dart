@@ -147,7 +147,7 @@ final class _DartLexer extends Lexer {
   LexStateNode? _code(TokenScanner s, {required bool skip}) {
     while (!s.atEnd) {
       if (skip) {
-        final next = s.scanOutsideTable(_dartSkipStop);
+        final next = s.scanOutsideTable(_dartSkipStop, null, true);
         if (next > s.pos) {
           s.advance(next - s.pos);
           continue;

@@ -123,6 +123,37 @@ final class _DiffLexer extends Lexer {
   const _DiffLexer();
 
   @override
+  StateId skipLine(TokenScanner s, StateId state) {
+    final c = s.current;
+    final node = s.states[state];
+    if (node != null) {
+      final old = (node.flags >>> 15) & _counterMask;
+      final now = node.flags & _counterMask;
+      final left = switch (c) {
+        _space || -1 when old > 0 && now > 0 => (old - 1, now - 1),
+        _minus when old > 0 => (old - 1, now),
+        _plus when now > 0 => (old, now - 1),
+        _backslash => (old, now),
+        _ => null,
+      };
+      if (left != null) {
+        return left.$1 == 0 && left.$2 == 0
+            ? StateId.root
+            : _hunk(s, left.$1, left.$2);
+      }
+    }
+    if (c == _at) {
+      final counted = _parseCountedHunk(s);
+      if (counted != null) {
+        final old = counted.$2;
+        final now = counted.$3;
+        return old == 0 && now == 0 ? StateId.root : _hunk(s, old, now);
+      }
+    }
+    return StateId.root;
+  }
+
+  @override
   StateId lexLine(TokenScanner s, StateId state) {
     final c = s.current;
     final node = s.states[state];
