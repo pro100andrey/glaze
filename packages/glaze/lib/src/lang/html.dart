@@ -115,14 +115,14 @@ final class _HtmlLexer extends Lexer {
       final c = s.current;
       final next = s.peek(1);
       if (c == chLess) {
-        if (s.startsWith('<!--')) {
+        if (next == chBang && s.startsWith('<!--')) {
           s.emitLength(TokenKind.comment, 4);
           final at = s.indexOf('-->');
           s.emit(TokenKind.comment, at < 0 ? s.length : at + 3);
           if (at < 0) {
             return s.states.node(_comment);
           }
-        } else if (s.startsWith('<![CDATA[')) {
+        } else if (next == chBang && s.startsWith('<![CDATA[')) {
           s.emitLength(TokenKind.string, 9);
           final at = s.indexOf(']]>');
           s.emit(TokenKind.string, at < 0 ? s.length : at + 3);
@@ -200,6 +200,17 @@ final class _HtmlLexer extends Lexer {
       final c = s.current;
       if (_isBlank(c)) {
         s.emit(TokenKind.plain, _scanBlank(s, s.pos));
+      } else if (flags & _pendingValue == 0 && _isNameStart(c)) {
+        final start = s.pos;
+        final end = _scanNamePart(s, start);
+        final len = end - start;
+        final attribute = len == 4 && _is(s, start, end, 'type')
+            ? _typeAttribute
+            : len == 5 && _is(s, start, end, 'style')
+            ? _styleAttribute
+            : 0;
+        flags = flags & ~(3 << _attributeShift) | attribute << _attributeShift;
+        s.emit(TokenKind.attribute, end);
       } else if (c == chGreater) {
         s.emitLength(TokenKind.punctuation, 1);
         final element = (flags >> _elementShift) & 7;
@@ -282,19 +293,6 @@ final class _HtmlLexer extends Lexer {
         }
         s.emit(TokenKind.string, end);
         flags &= ~_pendingValue;
-      } else if (_isNameStart(c)) {
-        final start = s.pos;
-        final end = _scanNamePart(s, start);
-        final len = end - start;
-        final attribute = len == 4 && _is(s, start, end, 'type')
-            ? _typeAttribute
-            : len == 5 && _is(s, start, end, 'style')
-            ? _styleAttribute
-            : 0;
-        flags =
-            flags & ~((3 << _attributeShift) | _pendingValue) |
-            attribute << _attributeShift;
-        s.emit(TokenKind.attribute, end);
       } else {
         s.emitLength(TokenKind.plain, 1);
       }
@@ -479,10 +477,10 @@ int _scanBlank(TokenScanner s, int from) {
 }
 
 int _scanNamePart(TokenScanner s, int from) {
-  final len = s.length;
-  var i = from;
-  while (i < len && _isNamePart(s.unitAt(i))) {
-    i++;
+  // Every name unit that is not an identifier unit is one of `-`, `.` and `:`.
+  var i = s.scanFlags(charIdentPart, from);
+  while (_isNamePart(s.unitAt(i))) {
+    i = s.scanFlags(charIdentPart, i + 1);
   }
   return i;
 }
@@ -497,11 +495,12 @@ int _scanUnquoted(TokenScanner s, int from) {
 }
 
 bool _isBlank(int unit) =>
-    unit == 0x20 ||
-    unit == 0x09 ||
-    unit == 0x0A ||
-    unit == 0x0D ||
-    unit == 0x0C;
+    unit <= 0x20 &&
+    (unit == 0x20 ||
+        unit == 0x09 ||
+        unit == 0x0A ||
+        unit == 0x0D ||
+        unit == 0x0C);
 
 bool _isNameStart(int unit) =>
     isAlphaUnit(unit) || unit == 0x5F || unit >= 0x80;
