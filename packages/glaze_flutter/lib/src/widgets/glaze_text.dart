@@ -76,6 +76,7 @@ class _GlazeTextState extends State<GlazeText> {
   GlazeThemeData? _cachedTheme;
   TextStyle? _cachedStyle;
   String? _cachedCode;
+  LanguageRegistry? _cachedRegistry;
   bool? _cachedBridge;
   bool? _cachedBrackets;
 
@@ -94,6 +95,7 @@ class _GlazeTextState extends State<GlazeText> {
     final span = _cachedSpan;
     if (span == null ||
         _cachedCode != widget.code ||
+        !identical(_cachedRegistry, widget.registry) ||
         !identical(_cachedLanguage, resolvedLanguage) ||
         _cachedTheme != effectiveTheme ||
         _cachedStyle != effectiveStyle ||
@@ -112,6 +114,7 @@ class _GlazeTextState extends State<GlazeText> {
         rainbowBrackets: widget.rainbowBrackets,
       );
       _cachedCode = widget.code;
+      _cachedRegistry = widget.registry;
       _cachedLanguage = resolvedLanguage;
       _cachedTheme = effectiveTheme;
       _cachedStyle = effectiveStyle;
@@ -121,6 +124,7 @@ class _GlazeTextState extends State<GlazeText> {
 
     return Text.rich(
       _cachedSpan!,
+      textDirection: TextDirection.ltr,
       maxLines: widget.maxLines,
       softWrap: widget.softWrap,
       overflow: widget.overflow,

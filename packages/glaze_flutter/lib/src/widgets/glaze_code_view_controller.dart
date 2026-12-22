@@ -7,6 +7,10 @@ import 'package:flutter/widgets.dart';
 
 import '../controller/glaze_search_controller.dart';
 
+/// A built row of a soft-wrapped viewport: its line, scroll offset of its top,
+/// and height (package-internal).
+typedef GlazeRowExtent = ({int line, double offset, double height});
+
 /// Coordinates vertical scrolling, paint-only horizontal panning, and viewport
 /// queries for a `GlazeCodeView`.
 final class GlazeCodeViewController {
@@ -42,9 +46,20 @@ final class GlazeCodeViewController {
   /// Resolved single-line extent in logical pixels.
   double get lineExtent => _lineExtent;
 
+  List<GlazeRowExtent> Function()? _rows;
+
   /// Zero-based index of the first currently visible line (or `0`).
   int get firstVisibleLine {
     if (!verticalController.hasClients || _lineCount == 0 || _lineExtent <= 0) {
+      return 0;
+    }
+    if (_rows case final rows?) {
+      final top = verticalController.offset;
+      for (final row in rows()) {
+        if (row.offset + row.height > top + _epsilon) {
+          return row.line;
+        }
+      }
       return 0;
     }
     return (verticalController.offset / _lineExtent).floor().clamp(
@@ -59,6 +74,16 @@ final class GlazeCodeViewController {
       return 0;
     }
     final pos = verticalController.position;
+    if (_rows case final rows?) {
+      final bottom = pos.pixels + pos.viewportDimension;
+      var last = 0;
+      for (final row in rows()) {
+        if (row.offset < bottom - _epsilon) {
+          last = row.line;
+        }
+      }
+      return last;
+    }
     final count = ((pos.pixels + pos.viewportDimension) / _lineExtent).ceil();
     return count.clamp(1, _lineCount) - 1;
   }
@@ -66,6 +91,66 @@ final class GlazeCodeViewController {
   void _syncHorizontal() {
     if (horizontalController.hasClients) {
       _horizontalOffset.value = horizontalController.offset;
+    }
+  }
+
+  static const _epsilon = 0.5;
+  static const _maxSeekSteps = 32;
+  var _seekTicket = 0;
+
+  /// Supplies the measured rows of a soft-wrapped viewport, sorted by line, or
+  /// `null` when every line is [lineExtent] tall (package-internal).
+  void attachRows(List<GlazeRowExtent> Function()? rows) => _rows = rows;
+
+  /// Forgets [rows] if they are still the attached ones (package-internal).
+  void detachRows(List<GlazeRowExtent> Function() rows) {
+    if (_rows == rows) {
+      _rows = null;
+    }
+  }
+
+  /// Re-reads the horizontal scroll position, which changes without notifying
+  /// when the content shrinks (package-internal).
+  void syncHorizontalOffset() => _syncHorizontal();
+
+  /// Jumps towards a wrapped row that may not be built yet, correcting the
+  /// estimate frame by frame until the row can be placed exactly.
+  void _seek(int line, double alignment, int ticket, int step) {
+    final provider = _rows;
+    if (ticket != _seekTicket ||
+        provider == null ||
+        !verticalController.hasClients) {
+      return;
+    }
+    final rows = provider();
+    if (rows.isEmpty) {
+      return;
+    }
+    final pos = verticalController.position;
+    GlazeRowExtent? target;
+    var height = 0.0;
+    for (final row in rows) {
+      height += row.height;
+      if (row.line == line) {
+        target = row;
+      }
+    }
+    final anchor = target ?? (line < rows.first.line ? rows.first : rows.last);
+    final estimate =
+        anchor.offset + (line - anchor.line) * (height / rows.length);
+    final to = (estimate - pos.viewportDimension * alignment).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
+    if ((to - pos.pixels).abs() >= _epsilon) {
+      verticalController.jumpTo(to);
+    } else if (target != null) {
+      return;
+    }
+    if (step < _maxSeekSteps) {
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) => _seek(line, alignment, ticket, step + 1))
+        ..ensureVisualUpdate();
     }
   }
 
@@ -89,6 +174,11 @@ final class GlazeCodeViewController {
     if (!verticalController.hasClients || _lineCount == 0) {
       return;
     }
+    final ticket = ++_seekTicket;
+    if (_rows != null) {
+      _seek(line.clamp(0, _lineCount - 1), alignment, ticket, 0);
+      return;
+    }
     verticalController.jumpTo(_targetOffsetForLine(line, alignment));
   }
 
@@ -101,6 +191,30 @@ final class GlazeCodeViewController {
   }) {
     if (!verticalController.hasClients || _lineCount == 0) {
       return Future.value();
+    }
+    final ticket = ++_seekTicket;
+    if (_rows case final rows?) {
+      final target = line.clamp(0, _lineCount - 1);
+      final mounted = rows();
+      if (mounted.isEmpty) {
+        return Future.value();
+      }
+      final anchor = mounted.firstWhere(
+        (row) => row.line >= target,
+        orElse: () => mounted.last,
+      );
+      final pos = verticalController.position;
+      final estimate =
+          anchor.offset +
+          (target - anchor.line) * _lineExtent -
+          pos.viewportDimension * alignment;
+      return verticalController
+          .animateTo(
+            estimate.clamp(pos.minScrollExtent, pos.maxScrollExtent),
+            duration: duration,
+            curve: curve,
+          )
+          .then((_) => _seek(target, alignment, ticket, 0));
     }
     return verticalController.animateTo(
       _targetOffsetForLine(line, alignment),

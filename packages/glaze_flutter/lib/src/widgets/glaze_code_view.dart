@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart'
 
 import '../controller/glaze_search_controller.dart';
 import '../controller/glaze_stream_controller.dart';
+import '../internal/code_extent.dart';
 import '../internal/text_metrics_cache.dart';
 import '../rendering/glaze_gutter.dart';
 import '../selection/glaze_selection_controller.dart';
@@ -272,12 +273,11 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
   GlazeGutterGlyphs? _glyphs;
   final _metrics = GlazeTextMetricsCache();
   GlazeSearchMatch? _lastMatch;
+  var _lastReveal = 0;
 
-  Highlighted? _cachedMaxSnap;
-  Highlighter? _cachedMaxHighlighter;
-  var _cachedMaxLineCount = -1;
-  var _cachedMaxStreamVersion = -1;
-  var _cachedMaxChars = 80;
+  final _extent = CodeExtent();
+  Object? _extentSource;
+  var _extentLineCount = 0;
 
   GlazeCodeViewController get _viewController =>
       widget.controller ?? (_ownedController ??= GlazeCodeViewController());
@@ -300,22 +300,35 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
   void initState() {
     super.initState();
     _rebuildOwnedHighlighter();
-    widget.streamController?.addListener(_onStreamChanged);
+    _listenToStream(widget.streamController);
     widget.searchController?.addListener(_handleSearchChanged);
-    _lastMatch = widget.searchController?.activeMatch;
+    _lastReveal = widget.searchController?.revealGeneration ?? 0;
+    _handleSearchChanged();
+  }
+
+  void _listenToStream(GlazeStreamController? stream) {
+    stream?.addListener(_onStreamChanged);
+    stream?.document.addEditListener(_handleStreamEdit);
+  }
+
+  void _unlistenToStream(GlazeStreamController? stream) {
+    stream?.removeListener(_onStreamChanged);
+    stream?.document.removeEditListener(_handleStreamEdit);
   }
 
   @override
   void didUpdateWidget(GlazeCodeView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.streamController, widget.streamController)) {
-      oldWidget.streamController?.removeListener(_onStreamChanged);
-      widget.streamController?.addListener(_onStreamChanged);
+      _unlistenToStream(oldWidget.streamController);
+      _listenToStream(widget.streamController);
     }
     if (!identical(oldWidget.searchController, widget.searchController)) {
       oldWidget.searchController?.removeListener(_handleSearchChanged);
       widget.searchController?.addListener(_handleSearchChanged);
-      _lastMatch = widget.searchController?.activeMatch;
+      _lastMatch = null;
+      _lastReveal = widget.searchController?.revealGeneration ?? 0;
+      _handleSearchChanged();
     }
     final sourceChanged =
         oldWidget.code != widget.code ||
@@ -325,9 +338,14 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
         !identical(oldWidget.streamController, widget.streamController) ||
         !identical(oldWidget.language, widget.language) ||
         oldWidget.path != widget.path ||
-        oldWidget.fence != widget.fence;
+        oldWidget.fence != widget.fence ||
+        !identical(oldWidget.registry, widget.registry);
     if (sourceChanged) {
       _rebuildOwnedHighlighter();
+    }
+    // A caller's highlighter carries no edit counter, so it is measured again.
+    if (sourceChanged || widget.highlighter != null) {
+      _extentSource = null;
     }
   }
 
@@ -397,26 +415,52 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
 
   void _handleSearchChanged() {
     final match = widget.searchController?.activeMatch;
-    if (match != null && match != _lastMatch) {
-      _lastMatch = match;
-      SchedulerBinding.instance.addPostFrameCallback((_) {
+    final reveal = widget.searchController?.revealGeneration ?? 0;
+    final wanted = match != _lastMatch || reveal != _lastReveal;
+    _lastMatch = match;
+    _lastReveal = reveal;
+    if (match == null || !wanted) {
+      return;
+    }
+    SchedulerBinding.instance
+      ..addPostFrameCallback((_) {
         if (!mounted) {
           return;
         }
         final theme = widget.theme ?? GlazeTheme.of(context);
-        final advance = _metrics
-            .resolve(theme.textStyle, MediaQuery.textScalerOf(context))
-            .charAdvance;
+        final scaler = MediaQuery.textScalerOf(context);
+        final style = _renderedStyle(theme);
+        var advance = _metrics.resolve(style, scaler).charAdvance;
+        // Columns are not all one advance wide, so measure up to the match.
+        if (!widget.softWrap &&
+            match.start > 0 &&
+            match.line < _resolveLineCount()) {
+          final text = _lineText(match.line);
+          if (match.start <= text.length) {
+            advance =
+                measureCodeWidth(
+                  text.substring(0, match.start),
+                  style,
+                  scaler,
+                ) /
+                match.start;
+          }
+        }
         _viewController.scrollToMatch(match, charAdvance: advance);
-      });
-    } else {
-      _lastMatch = match;
-    }
+      })
+      ..ensureVisualUpdate();
   }
+
+  /// The style rows are painted with: `Text` merges the ambient one.
+  TextStyle _renderedStyle(GlazeThemeData theme) =>
+      DefaultTextStyle.of(context).style.merge(theme.textStyle);
+
+  String _lineText(int line) =>
+      widget.highlighted?.lineText(line) ?? _effectiveHighlighter!.line(line);
 
   @override
   void dispose() {
-    widget.streamController?.removeListener(_onStreamChanged);
+    _unlistenToStream(widget.streamController);
     widget.searchController?.removeListener(_handleSearchChanged);
     _ownedHighlighter?.dispose();
     _glyphs?.dispose();
@@ -432,37 +476,43 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
     return _effectiveHighlighter?.lineCount ?? 0;
   }
 
-  int _maxCharsFor(int lineCount) {
+  /// Brings the widest-line tracker up to date; stream edits keep it current
+  /// without looking at the lines they did not touch.
+  void _measureExtent(int lineCount) {
     final snap = widget.highlighted;
-    final h = snap == null ? _effectiveHighlighter : null;
-    final streamVersion = widget.streamController?.version ?? -1;
-    if (identical(_cachedMaxSnap, snap) &&
-        identical(_cachedMaxHighlighter, h) &&
-        _cachedMaxLineCount == lineCount &&
-        _cachedMaxStreamVersion == streamVersion) {
-      return _cachedMaxChars;
+    final highlighter = snap == null ? _effectiveHighlighter : null;
+    final source = snap ?? widget.streamController?.document ?? highlighter;
+    if (identical(source, _extentSource) && lineCount == _extentLineCount) {
+      return;
     }
-    var maxChars = 80;
-    if (snap != null) {
-      for (var i = 0; i < snap.lineCount; i++) {
-        final len = snap.lineLength(i);
-        if (len > maxChars) {
-          maxChars = len;
-        }
-      }
-    } else if (h != null) {
-      for (var i = 0; i < h.lineCount; i++) {
-        final len = h.lineLength(i);
-        if (len > maxChars) {
-          maxChars = len;
-        }
-      }
+    _extentSource = source;
+    _extentLineCount = lineCount;
+    _extent.rescan(
+      lineCount,
+      lengthOf: snap?.lineLength ?? highlighter!.lineLength,
+      isAscii: snap?.isAsciiLine ?? highlighter!.isAsciiLine,
+      textOf: _lineText,
+    );
+  }
+
+  void _handleStreamEdit(LineEdit edit) {
+    final stream = widget.streamController!;
+    final document = stream.document;
+    if (!identical(document, _extentSource)) {
+      return;
     }
-    _cachedMaxSnap = snap;
-    _cachedMaxHighlighter = h;
-    _cachedMaxLineCount = lineCount;
-    _cachedMaxStreamVersion = streamVersion;
-    return _cachedMaxChars = maxChars;
+    _extentLineCount = document.lineCount;
+    final kept = _extent.replace(
+      edit.start,
+      edit.end,
+      edit.inserted,
+      lengthOf: document.lineLength,
+      isAscii: document.isAsciiLine,
+      textOf: document.readLine,
+    );
+    if (!kept) {
+      _extentSource = null;
+    }
   }
 
   Widget _buildSliver(
@@ -541,7 +591,8 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
     final scaler = MediaQuery.textScalerOf(context);
     final viewController = _viewController;
     final selectionController = _selectionController;
-    final metrics = _metrics.resolve(theme.textStyle, scaler);
+    final style = _renderedStyle(theme);
+    final metrics = _metrics.resolve(style, scaler);
     final lineHeight = metrics.lineHeight;
     final lineCount = _resolveLineCount();
     viewController.attachMetrics(lineHeight, lineCount);
@@ -595,7 +646,15 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
     }
 
     if (!widget.softWrap) {
-      final contentWidth = _maxCharsFor(lineCount) * metrics.charAdvance + 24;
+      _measureExtent(lineCount);
+      final contentWidth =
+          _extent.width(
+            charAdvance: metrics.charAdvance,
+            style: style,
+            scaler: scaler,
+            textOf: _lineText,
+          ) +
+          24;
       scrollView = Listener(
         onPointerSignal: (event) {
           if (event is PointerScrollEvent && event.scrollDelta.dx != 0) {
@@ -622,10 +681,17 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
                 thickness: 6,
                 radius: const Radius.circular(3),
                 thumbColor: gutter.dividerColor,
-                child: SingleChildScrollView(
-                  controller: viewController.horizontalController,
-                  scrollDirection: Axis.horizontal,
-                  child: SizedBox(width: contentWidth, height: 10),
+                // Shrinking content moves the position without notifying.
+                child: NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (_) {
+                    viewController.syncHorizontalOffset();
+                    return false;
+                  },
+                  child: SingleChildScrollView(
+                    controller: viewController.horizontalController,
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(width: contentWidth, height: 10),
+                  ),
                 ),
               ),
             ),
@@ -634,6 +700,10 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
       );
     }
 
-    return ColoredBox(color: theme.backgroundColor, child: scrollView);
+    // Code is left to right whatever the ambient direction is.
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: ColoredBox(color: theme.backgroundColor, child: scrollView),
+    );
   }
 }

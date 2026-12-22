@@ -27,6 +27,12 @@ final class BracketCheckpoints {
     _cursorDepth = 0;
   }
 
+  /// Forgets the sequential cursor, keeping the checkpoints.
+  void resetCursor() {
+    _cursorLine = 0;
+    _cursorDepth = 0;
+  }
+
   /// Invalidates checkpoints and cursor state affected by an edit at [line].
   void invalidateFrom(int line) {
     final keep = (line >>> 6) + 1;

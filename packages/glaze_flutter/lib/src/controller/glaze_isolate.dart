@@ -4,6 +4,7 @@ library;
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:glaze/glaze.dart';
 
 import '../span/language_spec.dart';
@@ -11,6 +12,9 @@ import 'glaze_search_controller.dart';
 
 /// Highlights inputs synchronously below a byte/code-unit threshold and
 /// offloads larger inputs to a background isolate via [Isolate.run].
+///
+/// The web has no isolates, so there every helper runs synchronously whatever
+/// the thresholds say.
 // ignore: avoid_classes_with_only_static_members
 abstract final class GlazeIsolate {
   /// Default length threshold (12 KiB / 12,288 code units) above which
@@ -25,7 +29,7 @@ abstract final class GlazeIsolate {
     LanguageRegistry? registry,
     int syncThreshold = defaultSyncThreshold,
   }) {
-    if (source.length < syncThreshold) {
+    if (kIsWeb || source.length < syncThreshold) {
       return Future.value(language.highlight(source, registry: registry));
     }
     return Isolate.run(() => language.highlight(source, registry: registry));
@@ -64,7 +68,7 @@ abstract final class GlazeIsolate {
     LanguageRegistry? registry,
     int syncThreshold = defaultSyncThreshold,
   }) {
-    if (bytes.length < syncThreshold) {
+    if (kIsWeb || bytes.length < syncThreshold) {
       return Future.value(language.highlightUtf8(bytes, registry: registry));
     }
     return Isolate.run(() => language.highlightUtf8(bytes, registry: registry));
@@ -104,7 +108,7 @@ abstract final class GlazeIsolate {
     int maxMatches = GlazeSearchController.defaultMaxMatches,
     int syncLineThreshold = 4096,
   }) {
-    if (highlighted.lineCount < syncLineThreshold) {
+    if (kIsWeb || highlighted.lineCount < syncLineThreshold) {
       return Future.value(
         searchHighlightedSnapshot(
           highlighted,

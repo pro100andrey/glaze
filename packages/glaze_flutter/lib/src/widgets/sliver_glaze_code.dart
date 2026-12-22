@@ -5,6 +5,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
@@ -12,6 +13,8 @@ import 'package:glaze/glaze.dart';
 import '../controller/glaze_search_controller.dart';
 import '../controller/glaze_stream_controller.dart';
 import '../internal/bracket_checkpoints.dart';
+import '../internal/catch_up.dart';
+import '../internal/min_width.dart';
 import '../internal/text_metrics_cache.dart';
 import '../rendering/glaze_gutter.dart';
 import '../rendering/glaze_horizontal_shift.dart';
@@ -276,6 +279,8 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
   var _bracketCatchUpScheduled = false;
   var _disposed = false;
   GlazeSearchMatch? _lastSearchMatch;
+  Highlighter? _bracketSource;
+  var _bracketLineCount = 0;
 
   @override
   void initState() {
@@ -311,13 +316,50 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
         !identical(oldWidget.streamController, widget.streamController) ||
         !identical(oldWidget.language, widget.language) ||
         oldWidget.path != widget.path ||
-        oldWidget.fence != widget.fence;
+        oldWidget.fence != widget.fence ||
+        !identical(oldWidget.registry, widget.registry);
+    if (!identical(oldWidget.metricsController, widget.metricsController)) {
+      oldWidget.metricsController?.detachRows(_visibleRows);
+    }
     if (sourceChanged) {
       _brackets.reset();
       _rebuildOwnedHighlighter();
-    } else if (_activeHighlighter != null && !_activeHighlighter!.isCaughtUp) {
-      _scheduleCatchUp();
+    } else if (widget.highlighter case final h?) {
+      // A caller may have edited the highlighter before rebuilding. It tells
+      // nothing but that it has lines left to re-verify or a new line count.
+      if (!h.isCaughtUp || h.lineCount != _bracketLineCount) {
+        _brackets.reset();
+      } else {
+        _brackets.resetCursor();
+      }
     }
+  }
+
+  List<GlazeRowExtent> _visibleRows() {
+    final rows = <GlazeRowExtent>[];
+    void visit(Element element) {
+      final row = element.widget;
+      if (row is! GlazeLine) {
+        element.visitChildren(visit);
+        return;
+      }
+      final box = element.findRenderObject();
+      if (box is RenderBox && box.attached && box.hasSize) {
+        rows.add((
+          line: row.lineIndex,
+          offset: RenderAbstractViewport.of(box)
+              .getOffsetToReveal(box, 0)
+              .offset,
+          height: box.size.height,
+        ));
+      }
+    }
+
+    // Not `visitChildElements`: the controller may be asked during a build.
+    if (mounted) {
+      (context as Element).visitChildren(visit);
+    }
+    return rows..sort((a, b) => a.line - b.line);
   }
 
   Highlighter? get _activeHighlighter =>
@@ -359,6 +401,7 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
         _scheduleBracketCatchUp();
       }
     });
+    SchedulerBinding.instance.ensureVisualUpdate();
   }
 
   void _rebuildOwnedHighlighter() {
@@ -367,10 +410,6 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
     if (widget.highlighted != null ||
         widget.highlighter != null ||
         widget.streamController != null) {
-      if (widget.highlighted == null &&
-          !(_activeHighlighter?.isCaughtUp ?? true)) {
-        _scheduleCatchUp();
-      }
       return;
     }
     final bytes = widget.utf8Bytes;
@@ -388,7 +427,6 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
         registry: widget.registry,
         onCorrected: _handleCorrected,
       );
-      _scheduleCatchUp();
       return;
     }
     final code = widget.code ?? '';
@@ -405,7 +443,6 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
       registry: widget.registry,
       onCorrected: _handleCorrected,
     );
-    _scheduleCatchUp();
   }
 
   void _handleCorrected(int startLine, int _) {
@@ -413,6 +450,10 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
       return;
     }
     _brackets.invalidateFrom(startLine);
+    _rebuild();
+  }
+
+  void _rebuild() {
     final phase = SchedulerBinding.instance.schedulerPhase;
     if (phase == SchedulerPhase.persistentCallbacks ||
         phase == SchedulerPhase.midFrameMicrotasks) {
@@ -432,15 +473,44 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
       return;
     }
     _catchUpScheduled = true;
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      _catchUpScheduled = false;
-      if (_disposed || !mounted || !identical(active, _activeHighlighter)) {
-        return;
-      }
-      if (!active.catchUp(widget.checkpointsPerFrame)) {
-        _scheduleCatchUp();
-      }
-    });
+    SchedulerBinding.instance
+      ..addPostFrameCallback((_) => _runCatchUp(active))
+      ..ensureVisualUpdate();
+  }
+
+  void _runCatchUp(Highlighter active) {
+    _catchUpScheduled = false;
+    if (_disposed || !mounted) {
+      return;
+    }
+    if (!identical(active, _activeHighlighter)) {
+      _scheduleCatchUp();
+      return;
+    }
+    // Rows are rebuilt for wrong guesses found here. A caller's or a stream's
+    // highlighter does not report them to this sliver by itself.
+    final prior = active.onCorrected;
+    int? correctedFrom;
+    active.onCorrected = (start, end) {
+      correctedFrom ??= start;
+      prior?.call(start, end);
+    };
+    final bool done;
+    try {
+      done = catchUpWithinBudget(active, widget.checkpointsPerFrame);
+    } finally {
+      active.onCorrected = prior;
+    }
+    if (correctedFrom case final from?) {
+      _brackets.invalidateFrom(from);
+    }
+    // One last rebuild covers guesses settled while rows were being built.
+    if (done || correctedFrom != null) {
+      setState(() {});
+    }
+    if (!done) {
+      _scheduleCatchUp();
+    }
   }
 
   void _onExternalChange() {
@@ -459,6 +529,7 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
   @override
   void dispose() {
     _disposed = true;
+    widget.metricsController?.detachRows(_visibleRows);
     widget.streamController?.removeListener(_onExternalChange);
     widget.streamController?.document.removeEditListener(_handleStreamEdit);
     widget.searchController?.removeListener(_onSearchChanged);
@@ -538,6 +609,18 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
     final search = widget.searchController;
     final snap = widget.highlighted;
     final highlighter = _activeHighlighter;
+    if (snap == null && highlighter != null) {
+      // Another highlighter over the same source may lex it differently.
+      if (!identical(highlighter, _bracketSource)) {
+        _brackets.reset();
+        _bracketSource = highlighter;
+      }
+      _scheduleCatchUp();
+    }
+    _bracketLineCount = lineCount;
+    widget.metricsController?.attachRows(
+      widget.softWrap ? _visibleRows : null,
+    );
     final shift = widget.horizontalOffset;
     final onTap = widget.onLineTap;
     final decorationOf = widget.lineDecorationOf;
@@ -669,6 +752,8 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
       }
 
       final row = Row(
+        // Code is left to right whatever the ambient direction is.
+        textDirection: TextDirection.ltr,
         crossAxisAlignment: widget.softWrap
             ? CrossAxisAlignment.start
             : CrossAxisAlignment.center,
@@ -701,7 +786,10 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
       final rowColor = isActive
           ? theme.overlays.activeLineColor
           : decoration?.backgroundColor;
-      return rowColor != null ? ColoredBox(color: rowColor, child: row) : row;
+      return MinWidthClip(
+        minWidth: gutterWidth + 8,
+        child: rowColor != null ? ColoredBox(color: rowColor, child: row) : row,
+      );
     }
 
     if (widget.softWrap) {

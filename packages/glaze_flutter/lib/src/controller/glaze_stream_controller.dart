@@ -86,12 +86,10 @@ final class GlazeStreamController extends ChangeNotifier {
     }
     final prev = _snapshot;
     if (prev != null) {
-      if (accumulated.length == prev.length &&
-          _matchesPrefix(prev, accumulated)) {
+      if (accumulated.length == prev.length && accumulated.startsWith(prev)) {
         return;
       }
-      if (accumulated.length > prev.length &&
-          _matchesPrefix(prev, accumulated)) {
+      if (accumulated.length > prev.length && accumulated.startsWith(prev)) {
         _document.insert(prev.length, accumulated.substring(prev.length));
         _snapshot = accumulated;
         _version++;
@@ -101,12 +99,12 @@ final class GlazeStreamController extends ChangeNotifier {
     } else {
       final current = _document.text;
       if (accumulated.length == current.length &&
-          _matchesPrefix(current, accumulated)) {
+          accumulated.startsWith(current)) {
         _snapshot = accumulated;
         return;
       }
       if (accumulated.length > current.length &&
-          _matchesPrefix(current, accumulated)) {
+          accumulated.startsWith(current)) {
         _document.insert(current.length, accumulated.substring(current.length));
         _snapshot = accumulated;
         _version++;
@@ -179,18 +177,5 @@ final class GlazeStreamController extends ChangeNotifier {
       _highlighter.dispose();
     }
     super.dispose();
-  }
-
-  static bool _matchesPrefix(String prefix, String full) {
-    final len = prefix.length;
-    if (full.length < len) {
-      return false;
-    }
-    for (var i = 0; i < len; i++) {
-      if (prefix.codeUnitAt(i) != full.codeUnitAt(i)) {
-        return false;
-      }
-    }
-    return true;
   }
 }
