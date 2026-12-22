@@ -4,6 +4,9 @@ library;
 
 export 'package:glaze/glaze.dart';
 
+export 'src/span/language_spec.dart';
+export 'src/span/line_overlay.dart';
+export 'src/span/span_builder.dart';
 export 'src/theme/bracket_palette.dart';
 export 'src/theme/glaze_theme.dart';
 export 'src/theme/glaze_theme_data.dart';
