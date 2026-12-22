@@ -251,6 +251,9 @@ final class TokenScanner {
 
   /// End offset of the character starting at [index] (2 units for a valid
   /// surrogate pair, otherwise 1).
+  ///
+  /// A high surrogate with no low surrogate after it counts as one unit, so the
+  /// unit that follows is still seen by the caller.
   @pragma('vm:prefer-inline')
   int characterEnd(int index) {
     if (index >= _len) {
@@ -260,9 +263,11 @@ final class TokenScanner {
       return index + 1;
     }
     final unit = _text.codeUnitAt(_start + index);
-    return unit >= 0xD800 && unit < 0xDC00 && index + 1 < _len
-        ? index + 2
-        : index + 1;
+    if (unit < 0xD800 || unit >= 0xDC00 || index + 1 >= _len) {
+      return index + 1;
+    }
+    final next = _text.codeUnitAt(_start + index + 1);
+    return next >= 0xDC00 && next < 0xE000 ? index + 2 : index + 1;
   }
 
   // ---- Zero-closure scanning primitives ----
@@ -810,38 +815,40 @@ final class TokenScanner {
       ? startsWithCapitalAscii(_bytes, _start + from, _start + to)
       : startsWithCapital(_text, _start + from, _start + to);
 
-  /// Finds the next occurrence of [text] at or after [from], or `-1`.
+  /// Finds the next occurrence of [text] on this line at or after [from], or
+  /// `-1`.
+  ///
+  /// The backing string holds the whole source, so `String.indexOf` would run
+  /// past the end of the line on every miss and cost O(source) per line.
   int indexFrom(String text, int from) {
     final n = text.length;
     if (n == 0) {
       return from <= _len ? from : -1;
     }
-    if (n == 1) {
-      return indexOfChar(text.codeUnitAt(0), from);
-    }
-    if (!_hasBytes) {
-      final at = _text.indexOf(text, _start + from);
-      return at < 0 || at - _start + n > _len ? -1 : at - _start;
-    }
     final first = text.codeUnitAt(0);
-    final limit = _len - n;
-    var i = from;
-    while (i <= limit) {
-      final at = indexOfChar(first, i);
-      if (at < 0 || at > limit) {
-        return -1;
-      }
-      var match = true;
-      for (var k = 1; k < n; k++) {
-        if (_bytes[_start + at + k] != text.codeUnitAt(k)) {
-          match = false;
-          break;
+    if (n == 1) {
+      return indexOfChar(first, from);
+    }
+    final second = text.codeUnitAt(1);
+    final last = _start + _len - n;
+    if (_hasBytes) {
+      final b = _bytes;
+      for (var i = _start + from; i <= last; i++) {
+        if (b[i] == first &&
+            b[i + 1] == second &&
+            (n == 2 || startsWithAt(text, i - _start))) {
+          return i - _start;
         }
       }
-      if (match) {
-        return at;
+      return -1;
+    }
+    final t = _text;
+    for (var i = _start + from; i <= last; i++) {
+      if (t.codeUnitAt(i) == first &&
+          t.codeUnitAt(i + 1) == second &&
+          (n == 2 || t.startsWith(text, i))) {
+        return i - _start;
       }
-      i = at + 1;
     }
     return -1;
   }
@@ -940,8 +947,9 @@ final class TokenScanner {
   /// Releases oversized token and scratch buffers back to their baselines.
   void trim() {
     if (_ownWords.length > _keptWords) {
+      final bound = isInBoundArena;
       _ownWords = Uint32List(32);
-      if (!isInBoundArena) {
+      if (!bound) {
         _words = _ownWords;
         _base = 0;
         _count = 0;

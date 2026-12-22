@@ -103,7 +103,10 @@ final class StateTable {
   /// Maximum permitted stack depth across parent and inner chains.
   static const maxDepth = 64;
 
-  /// Node count threshold after which the owner should run [collect].
+  /// Smallest node count after which the owner should run [collect].
+  ///
+  /// Raised after a collection that leaves many nodes alive, so a source that
+  /// really has that many states is not collected again at every step.
   static const collectAt = 65536;
 
   static const _fastModes = 8;
@@ -113,12 +116,14 @@ final class StateTable {
   final _fast = Int32List(_fastModes * _fastFlags);
   var _buckets = List<LexStateNode?>.filled(64, null);
   var _bucketMask = 63;
+  int _collectAt = collectAt;
 
   /// Total number of interned states including [StateId.root].
   int get length => _nodes.length;
 
-  /// Whether this table has grown beyond [collectAt].
-  bool get wantsCollect => _nodes.length > collectAt;
+  /// Whether this table has grown enough since the last [collect] to be worth
+  /// another one.
+  bool get wantsCollect => _nodes.length > _collectAt;
 
   /// Returns the frame for [id], or `null` for [StateId.root].
   @pragma('vm:prefer-inline')
@@ -294,5 +299,7 @@ final class StateTable {
         roots[i] = byOld[r];
       }
     }
+    final next = _nodes.length * 2;
+    _collectAt = next > collectAt ? next : collectAt;
   }
 }

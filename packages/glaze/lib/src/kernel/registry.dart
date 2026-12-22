@@ -39,6 +39,7 @@ final class LanguageRegistry {
 
   final _list = <Language>[];
   final _ids = <Language, int>{};
+  final _idsByOwnName = <String, int>{};
   final _byName = <String, Language>{};
   final _byExtension = <String, Language>{};
   final _byFileName = <String, Language>{};
@@ -48,20 +49,27 @@ final class LanguageRegistry {
   WordTable? _fileNameTable;
   WordTable? _extensionTable;
 
-  /// Creates a mutable copy of this registry.
-  LanguageRegistry fork() {
-    final copy = LanguageRegistry._(true);
-    for (final language in _list) {
-      copy._register(language);
-    }
-    return copy;
-  }
+  /// Creates a mutable copy of this registry in which every name, extension,
+  /// file name, prefix, and interpreter keeps its owner.
+  LanguageRegistry fork() => LanguageRegistry._(true)
+    .._list.addAll(_list)
+    .._ids.addAll(_ids)
+    .._idsByOwnName.addAll(_idsByOwnName)
+    .._byName.addAll(_byName)
+    .._byExtension.addAll(_byExtension)
+    .._byFileName.addAll(_byFileName)
+    .._byPrefix.addAll(_byPrefix)
+    .._byInterpreter.addAll(_byInterpreter);
 
   /// Unmodifiable list of all registered languages, indexed by [idOf].
   List<Language> get all => List.unmodifiable(_list);
 
-  /// Registers or replaces [language] and claims all of its names, extensions,
-  /// file names, prefixes, and interpreters.
+  /// Registers [language] and claims all of its names, extensions, file
+  /// names, prefixes, and interpreters, in any letter case.
+  ///
+  /// Replaces the language of the same [Language.name], if there is one. A
+  /// language that only had that name as an alias stays registered and loses
+  /// the alias.
   void register(Language language) {
     if (!_mutable) {
       throw StateError('this registry cannot be changed: fork() it first');
@@ -77,9 +85,11 @@ final class LanguageRegistry {
   }
 
   void _register(Language language) {
-    final existing = _byName[language.name];
-    if (existing != null) {
-      final id = _ids.remove(existing)!;
+    final name = language.name.toLowerCase();
+    final id = _idsByOwnName[name];
+    if (id != null) {
+      final existing = _list[id];
+      _ids.remove(existing);
       _ids[language] = id;
       _list[id] = language;
       _byName.removeWhere((_, l) => identical(l, existing));
@@ -88,26 +98,29 @@ final class LanguageRegistry {
       _byPrefix.removeWhere((pair) => identical(pair.$2, existing));
       _byInterpreter.removeWhere((_, l) => identical(l, existing));
     } else {
+      _idsByOwnName[name] = _list.length;
       _ids[language] = _list.length;
       _list.add(language);
     }
-    _byName[language.name] = language;
+    // Lookups fold case, so two spellings of one key must share one owner.
+    _byName[name] = language;
     for (final alias in language.aliases) {
-      _byName[alias] = language;
+      _byName[alias.toLowerCase()] = language;
     }
     for (final extension in language.extensions) {
-      _byExtension[extension] = language;
+      _byExtension[extension.toLowerCase()] = language;
     }
     for (final fileName in language.fileNames) {
-      _byFileName[fileName] = language;
+      _byFileName[fileName.toLowerCase()] = language;
     }
-    for (final prefix in language.filePrefixes) {
+    for (final raw in language.filePrefixes) {
+      final prefix = raw.toLowerCase();
       _byPrefix
         ..removeWhere((pair) => pair.$1 == prefix)
         ..add((prefix, language));
     }
     for (final interpreter in language.interpreters) {
-      _byInterpreter[interpreter] = language;
+      _byInterpreter[interpreter.toLowerCase()] = language;
     }
     _nameTable = null;
     _fileNameTable = null;
