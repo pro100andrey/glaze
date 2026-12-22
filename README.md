@@ -15,34 +15,44 @@ One set of 55 stateless lexers powers both isolate-transferable batch snapshots
 and lazy incremental viewport highlighting:
 
 - **Packed 32-bit token tape (`LineTokens`)**: stores `(end << 8) | kind.index`
-  (supporting up to 16,777,215 UTF-16 code units per line), merging adjacent
-  identical runs and omitting trailing `TokenKind.plain` text implicitly.
+  (tokenizing up to `65,536` UTF-16 code units per line via
+  `maxTokenizedLineLength`, leaving any tail beyond that cap as implicit plain
+  text), merging adjacent identical runs and omitting trailing `TokenKind.plain`
+  text implicitly.
 - **Hash-consed 30-bit `StateTable`**: interns immutable `LexStateNode` frames
   by integer `StateId` with a 128-entry `Int32List` fast path for simple modes,
   supporting nested and suspended guest languages (`RawEmbedExit` and
   `BalancedEmbedExit`, plus allocation-free same-line `embedBalanced`).
 - **Byte-backed `WordTable`**: contiguous `Uint8List` with open-addressed
-  typed-array slots, two 31-bit length masks, and 26-bit lowercase/uppercase
-  first-character masks to reject non-keywords without hashing or probing.
+  typed-array slots, two 31-bit length masks, 26-bit lowercase/uppercase
+  first-character masks, and single-pass exact + ASCII-folded hashing in
+  `TokenScanner.scanWord`.
 - **Zero-copy source layer**:
   - `SourceDocument.fromString` slices line ranges without substring copies.
-  - `SourceDocument.fromUtf8` scans pure-ASCII bytes with zero `String`
-    allocations and backs mixed UTF-8 with a 4-way Clock decoded line cache.
-  - `EditableSourceDocument` combines an append-only `PieceTable` (with O(1)
-    piece-cursor hint and zero-string multi-piece ASCII assembly) with a B-tree
-    `LineTree` (hot leaf cursor, 32–64 lines/leaf, inline checkpoint slots),
-    and surgical `ClockLineCache.invalidateEdit`.
-- **Dual engine**:
+  - `SourceDocument.fromUtf8` indexes lines and checks ASCII in a single pass
+    with zero `String` allocations on pure ASCII, and caches decoded non-ASCII
+    viewport lines in a 4-way Clock cache (bypassed during `skipLine`).
+  - `EditableSourceDocument` combines an unboxed typed-array `PieceTable`
+    (incremental prefix sums, single-piece trim/delete tip reclamation, O(1)
+    piece hint, and zero-string multi-piece ASCII assembly) with a B-tree
+    `LineTree` (in-place zero-alloc `updateLineLength`, hot leaf cursor, 32–64
+    lines/leaf, inline checkpoint slots), and surgical
+    `ClockLineCache.invalidateEdit`.
+- **Dual engine & zero-closure rendering**:
   - `Highlighted` (`Language.highlight` / `Language.highlightUtf8`): immutable
     flat 3-array snapshot (`lineStarts`, `lineOffsets`, `tokens`) safe for
-    `Isolate.run` transfer, built via single-pass line indexing and 4× unrolled
-    ASCII checks.
+    `Isolate.run` transfer, built via direct-to-arena `TokenScanner.bindArena`
+    emission and `sublistView` trimming.
   - `Highlighter`: lazy incremental engine with two-generation ping-pong
-    `Uint32List(8192)` slabs (warm-to-active promotion), a 4-way flat Clock slot
-    cache with per-slot `(startState, endState)` O(1) edit convergence,
-    zero-allocation `lineTokenCount` / `forEachLineRun` visitors, state-only
-    `skipLine` checkpoint `catchUp`, speculative viewport jumps with
-    `onCorrected`, and live `EditableSourceDocument` listening.
+    `Uint32List(8192)` slabs (direct slab binding and warm-to-active
+    promotion), a 4-way flat Clock slot cache with per-slot `(startState,
+    endState)` O(1) edit convergence and immediate `isCaughtUp` restoration on
+    state-preserving edits, state-only `skipLine` across all 55 languages,
+    speculative jumps with `onCorrected`, and live `EditableSourceDocument`
+    listening.
+  - `visitLineRuns<S>` / `LineTokens.visitRuns<S>` (`LineRunVisitor<S>`) with
+    O(log K) `[startCol, endCol)` horizontal clipping and UI-agnostic
+    `TokenTable<T>` for zero-closure, O(1) style dispatch.
 
 ## Usage
 
@@ -64,25 +74,32 @@ Future<void> main() async {
   final utf8Snap = await Isolate.run(() => dartLanguage.highlightUtf8(bytes));
   assert(utf8Snap.isAsciiBytesBacked);
 
-  // 3. Lazy incremental highlighting over UTF-8 bytes with zero-alloc visits.
+  // 3. Lazy incremental highlighting over UTF-8 bytes with zero-closure visits.
   final doc = SourceDocument.fromUtf8(bytes);
   final highlighter = Highlighter(dartLanguage, doc)..catchUp(1000);
   final count = highlighter.lineTokenCount(0);
-  highlighter.forEachLineRun(0, (start, end, kind) {
-    // Runs without allocating a LineTokens wrapper.
-  });
+  highlighter.visitLineRuns(0, null, _onRun, startCol: 0, endCol: 80);
   assert(count > 0 && doc.linesMade == 0 && highlighter.linesSliced == 0);
 
-  // 4. Live editing with O(1) convergence and zero-string ASCII piece assembly.
+  // 4. O(1) style lookup table indexed directly by TokenKind.
+  final styles = TokenTable<String>('', {TokenKind.keyword: 'bold'});
+  assert(styles[TokenKind.keyword] == 'bold');
+
+  // 5. Live editing with O(1) convergence and zero-alloc single-line edits.
   final editable = EditableSourceDocument('final x = 1;\n');
   final live = Highlighter(dartLanguage, editable)..catchUp(100);
   editable.replaceRange(6, 7, 'y');
   assert(live.lineTokenCount(0) > 0 && editable.linesMade == 0);
+  assert(live.isCaughtUp);
   live.dispose();
 
-  // 5. Language detection by filename, extension, or shebang.
+  // 6. Language detection by filename, extension, or shebang.
   final lang = LanguageRegistry.standard.forFile('app.ts');
   assert(lang == typescriptLanguage);
+}
+
+void _onRun(Object? _, int start, int end, TokenKind kind) {
+  // Static callback avoids allocating a closure per line.
 }
 ```
 
@@ -134,28 +151,29 @@ automatic detection and Markdown fenced block highlighting.
 ## Benchmarks
 
 Measured with `dart run tool/xtask.dart bench` (Dart AOT, 12,000 lines,
-median of 7 runs; all 8 rows gated at `>= 2,000 lines/ms`):
+median of 7 runs; all 9 rows gated at `>= 2,000 lines/ms`):
 
 | Workload | Throughput | Bandwidth |
 | --- | ---: | ---: |
-| `dart batch highlight (String)` | 3,129 lines/ms | 76.5 MB/s |
-| `dart batch highlightUtf8 (ASCII)` | 3,423 lines/ms | 83.7 MB/s |
-| `ts/jsx batch highlight` | 2,228 lines/ms | 65.2 MB/s |
-| `json batch highlight` | 3,011 lines/ms | 80.4 MB/s |
-| `markdown+fences batch highlight` | 4,155 lines/ms | 68.9 MB/s |
-| `dart catchUp skipLine (ASCII UTF-8)` | 10,345 lines/ms | 252.9 MB/s |
-| `dart Highlighter scroll (60-line window)` | 65,934 lines/ms | 1,611.8 MB/s |
-| `dart Editable edit + 60-line viewport` | 20,000 lines/ms | 488.9 MB/s |
+| `dart batch highlight (String)` | 3,512 lines/ms | 85.9 MB/s |
+| `dart batch highlightUtf8 (ASCII)` | 3,989 lines/ms | 97.5 MB/s |
+| `ts/jsx batch highlight` | 2,407 lines/ms | 70.5 MB/s |
+| `json batch highlight` | 3,715 lines/ms | 99.2 MB/s |
+| `markdown+fences batch highlight` | 4,426 lines/ms | 73.4 MB/s |
+| `dart catchUp skipLine (ASCII UTF-8)` | 10,939 lines/ms | 267.4 MB/s |
+| `dart Highlighter scroll (60-line window)` | 93,023 lines/ms | 2,274.0 MB/s |
+| `dart visitLineRuns [20..100) horiz clip` | 17,118 lines/ms | 418.5 MB/s |
+| `dart Editable edit + 60-line viewport` | 15,000 lines/ms | 366.7 MB/s |
 
 `UTF-8 linesMade=0`, `scroll linesSliced=0`.
 
 ### Steady-State Allocation Check (VM Service)
 
 After calibrating fixed VM Service `getAllocationProfile` RPC self-overhead
-(`_OneByteString: 17`, all other tracked classes `0`) with empty no-op
+(`_OneByteString: 17`, all other 12 tracked classes `0`) with empty no-op
 round-trips:
 
-| Class | Slab Scroll (4,000 lines) | ASCII UTF-8 `skipLine` `catchUp` (12,000 lines) | Editable `replaceRange` + 60-line `forEachLineRun` |
+| Class | Slab Scroll (4,000 lines) | ASCII UTF-8 `skipLine` `catchUp` (12,000 lines) | 50 Editable `replaceRange` + 3,000 `visitLineRuns` |
 | --- | ---: | ---: | ---: |
 | `_OneByteString` | 0 | 0 | 0 |
 | `_TwoByteString` | 0 | 0 | 0 |
@@ -163,6 +181,10 @@ round-trips:
 | `String` | 0 | 0 | 0 |
 | `_Uint32List` | 0 | 0 | 0 |
 | `Uint32List` | 0 | 0 | 0 |
+| `_Int32List` | 0 | 0 | 0 |
+| `Int32List` | 0 | 0 | 0 |
+| `_GrowableList` | 0 | 0 | 0 |
+| `_Closure` | 0 | 0 | 0 |
 | `_Map` | 0 | 0 | 0 |
 | `_LinkedHashMap` | 0 | 0 | 0 |
 | `LineTokens` | 0 | 0 | 0 |
@@ -172,7 +194,8 @@ round-trips:
 ## Verification
 
 - `dart run tool/xtask.dart check` — validates `xtask.yaml`, checks formatting,
-  runs `dart analyze --fatal-infos`, and runs all 167 tests (including the
-  `_fe_analyzer_shared` Dart SDK oracle and 55-language invariant fuzz tests).
+  runs `dart analyze --fatal-infos`, and runs all 229 tests (including the
+  `_fe_analyzer_shared` Dart SDK oracle, `skipLine` coverage audit, 55 × 1,500
+  ASCII fuzz inputs, and 55 × 200 mixed-Unicode fuzz inputs).
 - `dart run tool/xtask.dart bench` — compiles and runs the AOT throughput
-  benchmark and the VM Service steady-state allocation profiler.
+  benchmark and the 13-class VM Service steady-state allocation profiler.

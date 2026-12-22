@@ -175,6 +175,44 @@ const _samples = <String, String>{
       '*.sh text eol=lf\n*.dart @org/team\n',
 };
 
+const _unicodeChunks = <String>[
+  'п',
+  'λ',
+  'Д',
+  '🚀',
+  'a',
+  'Z',
+  '_',
+  '0',
+  ' ',
+  '\t',
+  '\n',
+  '\r\n',
+  '"',
+  "'",
+  '`',
+  r'\',
+  r'$',
+  '{',
+  '}',
+  '(',
+  ')',
+  '#',
+  '/',
+  '*',
+  '<',
+  '>',
+  '-',
+  ':',
+  '|',
+  '"""',
+  "'''",
+  '/*',
+  '*/',
+  r'${',
+  '---',
+];
+
 const _alphabet =
     'aZ_09 \t\n\r\n\'"`\$\\{}[]()#:-*/<>|&;=@!?.,~%^+rfbu#!---``` '
     '<<EOF\n\${"""\'\'\'/*//**/<!--';
@@ -381,6 +419,21 @@ void main() {
     expect(violations, isEmpty, reason: violations.join('\n'));
   });
 
+  test('every language file defines skipLine or extends CFamilyLexer', () {
+    final missing = <String>[];
+    for (final path in _libDartFiles()) {
+      if (!path.contains('${p.separator}lang${p.separator}')) {
+        continue;
+      }
+      final text = File(path).readAsStringSync();
+      if (!text.contains('skipLine(') &&
+          !text.contains('extends CFamilyLexer')) {
+        missing.add(p.relative(path));
+      }
+    }
+    expect(missing, isEmpty, reason: missing.join('\n'));
+  });
+
   for (final lang in languages) {
     final sample = _samples[lang.name]!;
     group(lang.name, () {
@@ -404,6 +457,24 @@ void main() {
           ]);
           final err = _checkInvariants(lang, source);
           expect(err, isNull, reason: 'fuzz #$n: $err');
+        }
+      });
+
+      test('200 mixed-Unicode fuzz inputs satisfy all invariants', () {
+        final rng = Random((lang.name.hashCode & 0xFFFF) + 313);
+        final buf = StringBuffer();
+        for (var n = 0; n < 200; n++) {
+          buf.clear();
+          final parts = rng.nextInt(32);
+          for (var i = 0; i < parts; i++) {
+            buf.write(_unicodeChunks[rng.nextInt(_unicodeChunks.length)]);
+          }
+          final err = _checkInvariants(
+            lang,
+            buf.toString(),
+            checkAsciiUtf8: false,
+          );
+          expect(err, isNull, reason: 'unicode fuzz #$n: $err');
         }
       });
     });

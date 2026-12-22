@@ -1,0 +1,10 @@
+.agents/
+.claude/
+.tm/
+AGENTS.md
+CLAUDE.md
+benchmark/
+tool/
+xtask.yaml
+build/
+coverage/

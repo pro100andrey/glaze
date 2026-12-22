@@ -112,7 +112,7 @@ final class _ScriptLexer extends Lexer {
     final _Line line;
     if (pooled is _Line) {
       s.lexerScratch = null;
-      line = pooled..reset(this, skip: skip);
+      line = pooled..reset(s, this, skip: skip);
     } else {
       line = _Line(s, this)..skip = skip;
     }
@@ -164,7 +164,7 @@ bool _continues(TokenScanner s) {
 final class _Line {
   _Line(this.s, this.lexer);
 
-  final TokenScanner s;
+  TokenScanner s;
   _ScriptLexer lexer;
   bool get typescript => lexer.typescript;
 
@@ -174,7 +174,12 @@ final class _Line {
   var _tagDotted = false;
   Int32List? _regexEnds;
 
-  void reset(_ScriptLexer nextLexer, {required bool skip}) {
+  void reset(
+    TokenScanner scanner,
+    _ScriptLexer nextLexer, {
+    required bool skip,
+  }) {
+    s = scanner;
     lexer = nextLexer;
     this.skip = skip;
     regex = true;

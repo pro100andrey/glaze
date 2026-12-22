@@ -210,6 +210,7 @@ void main() {
       expect(foldAscii(0x7A), 0x7A);
       expect(startsWithCapital(r'_$Foo', 0, 5), isTrue);
       expect(startsWithCapital('_bar', 0, 4), isFalse);
+      expect(TokenScanner(r'привет$1 ').scanDollarIdentifier(), 8);
     });
   });
 

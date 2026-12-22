@@ -320,7 +320,11 @@ final class _RubyLexer extends Lexer {
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
         var end = s.pos + 1;
         final limit = s.pos + 3 < s.length ? s.pos + 3 : s.length;
-        while (end < limit && (asciiFlags[s.unitAt(end)] & charCOp) != 0) {
+        while (end < limit) {
+          final next = s.unitAt(end);
+          if (next < 0 || next >= 128 || (asciiFlags[next] & charCOp) == 0) {
+            break;
+          }
           end++;
         }
         s.emit(TokenKind.operator, end);

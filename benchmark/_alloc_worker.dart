@@ -10,6 +10,14 @@ import 'package:glaze/glaze.dart';
 
 const _lines = 12000;
 
+final class _RunAcc {
+  var value = 0;
+}
+
+void _onVisitRun(_RunAcc acc, int start, int end, TokenKind kind) {
+  acc.value += end - start + kind.index;
+}
+
 const _dartChunk = r'''
 /// Doc comment line.
 final class Item {
@@ -55,6 +63,7 @@ void main(List<String> args, SendPort parent) {
   var scrollChecksum = 0;
   var catchUpChecksum = 0;
   var editChecksum = 0;
+  final runAcc = _RunAcc();
 
   void runScroll() {
     var acc = 0;
@@ -75,13 +84,15 @@ void main(List<String> args, SendPort parent) {
   }
 
   void runEdit() {
-    editFlip = !editFlip;
-    editableDoc.replaceRange(0, 1, editFlip ? ' ' : '/');
-    var acc = 0;
-    for (var line = 0; line < 60; line++) {
-      editableH.forEachLineRun(line, (s, e, k) => acc += e - s + k.index);
+    runAcc.value = 0;
+    for (var step = 0; step < 50; step++) {
+      editFlip = !editFlip;
+      editableDoc.replaceRange(0, 1, editFlip ? ' ' : '/');
+      for (var line = 0; line < 60; line++) {
+        editableH.visitLineRuns(line, runAcc, _onVisitRun);
+      }
     }
-    editChecksum ^= acc;
+    editChecksum ^= runAcc.value;
   }
 
   commands.listen((message) {

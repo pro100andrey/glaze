@@ -35,8 +35,26 @@
   `RegExp` in `lib/`, strictly portable `< 32`-bit shifts, and same-line fast
   paths across Dart, C-family, JS/TS/JSX, JSON, and Markdown.
 - Added `_fe_analyzer_shared` Dart SDK scanner oracle tests, 55-language
-  truncation/PRNG fuzz/static-audit invariant tests (167 tests total), AOT
-  throughput benchmark (`>= 2,000 lines/ms` across all 8 rows, up to
-  `20,000 lines/ms` live edit and `10,345 lines/ms` ASCII UTF-8 `skipLine`),
-  and calibrated VM Service 9-class zero-allocation profiler (including
-  `LineTokens` and live `EditableSourceDocument` edits).
+  truncation/PRNG fuzz/mixed-Unicode fuzz/`skipLine` audit/static-audit
+  invariant tests (229 tests total), AOT throughput benchmark (`>= 2,000
+  lines/ms` across all 9 rows: up to `3,989 lines/ms` ASCII UTF-8 batch,
+  `10,939 lines/ms` ASCII UTF-8 `skipLine`, `93,023 lines/ms` scroll,
+  `17,118 lines/ms` clipped `visitLineRuns`, and `15,000 lines/ms` live edit +
+  full 60-line `visitLineRuns`), and calibrated VM Service 13-class
+  zero-allocation profiler (including `_Int32List`, `Int32List`,
+  `_GrowableList`, and `_Closure` across 50 consecutive live edits and 3,000
+  `visitLineRuns` visits).
+- Round 3 audit & performance fixes: in-place zero-alloc
+  `LineTree.updateLineLength`, unboxed typed-array `PieceTable` with
+  incremental prefix sums and tip reclamation, fixed `Highlighter._edited`
+  `_unverifiedFrom` stuck state and added O(1) `isCaughtUp` restore, removed
+  `updateSource` closure, single-pass `line_index.dart` with `sublistView`,
+  non-ASCII UTF-8 viewport `ClockLineCache` caching, direct-to-arena
+  `TokenScanner.bindArena`/`unbindArena` with cold `_growOrSpill` extraction,
+  depth-isolated `lexerScratch` pooling across all `_Line`-based lexers,
+  branchless ASCII `_hasBytes` loops and single-pass `wordFoldedHash`,
+  zero-substring R/OCaml raw delimiters, `skipLine` overrides across all 55
+  built-in languages, `nonAsciiIdentFlags` dollar-identifier hang fix, Ruby
+  non-ASCII `asciiFlags` bounds fix, zero-closure `visitRuns`/`visitLineRuns`
+  with O(log K) `[startCol, endCol)` horizontal clipping, `TokenTable<T>`,
+  `example/main.dart`, and `.pubignore`.

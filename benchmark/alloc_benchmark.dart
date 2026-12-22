@@ -19,6 +19,10 @@ const _trackedClasses = [
   'String',
   '_Uint32List',
   'Uint32List',
+  '_Int32List',
+  'Int32List',
+  '_GrowableList',
+  '_Closure',
   '_Map',
   '_LinkedHashMap',
   'LineTokens',
@@ -240,7 +244,7 @@ Future<void> main() async {
       }),
     );
     _printAndAssert(
-      'Editable replaceRange + 60-line forEachLineRun',
+      '50 Editable replaceRange + 3,000 visitLineRuns',
       {
         for (final name in _trackedClasses)
           name: net(editAfter[name]!, editBefore[name]!, name),

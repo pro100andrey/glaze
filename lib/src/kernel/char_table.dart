@@ -55,7 +55,8 @@ const int charDigitSep = 1 << 15;
 final Uint16List asciiFlags = _buildAsciiFlags();
 
 /// Flag mask applied to any code unit `>= 0x80`.
-const int nonAsciiIdentFlags = charIdentStart | charIdentPart;
+const int nonAsciiIdentFlags =
+    charIdentStart | charIdentPart | charDollarIdentStart | charDollarIdentPart;
 
 Uint16List _buildAsciiFlags() {
   final t = Uint16List(128);

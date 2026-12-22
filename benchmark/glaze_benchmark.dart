@@ -11,6 +11,14 @@ const _warmupRuns = 3;
 const _timedRuns = 7;
 const _minLinesPerMs = 2000.0;
 
+final class _RunAcc {
+  var value = 0;
+}
+
+void _onVisitRun(_RunAcc acc, int start, int end, TokenKind kind) {
+  acc.value += end - start + kind.index;
+}
+
 String _repeatToLines(String chunk, int lines) {
   final chunkLines = '\n'.allMatches(chunk).length;
   final repeats = (lines + chunkLines - 1) ~/ chunkLines;
@@ -138,6 +146,7 @@ void main() {
     editableH.lineTokenCount(line);
   }
   var editFlip = false;
+  final runAcc = _RunAcc();
 
   final rows = <_Row>[
     _measure(
@@ -200,17 +209,37 @@ void main() {
       },
     ),
     _measure(
+      'dart visitLineRuns [20..100) horiz clip',
+      _targetLines,
+      dartBytes.length,
+      () {
+        runAcc.value = 0;
+        for (var top = 0; top < 200; top++) {
+          for (var r = 0; r < 60; r++) {
+            scrollH.visitLineRuns(
+              top + r,
+              runAcc,
+              _onVisitRun,
+              startCol: 20,
+              endCol: 100,
+            );
+          }
+        }
+        return runAcc.value;
+      },
+    ),
+    _measure(
       'dart Editable edit + 60-line viewport',
       60,
       dartBytes.length ~/ 200,
       () {
+        runAcc.value = 0;
         editFlip = !editFlip;
         editableDoc.replaceRange(0, 1, editFlip ? ' ' : '/');
-        var total = 0;
         for (var line = 0; line < 60; line++) {
-          total += editableH.lineTokenCount(line);
+          editableH.visitLineRuns(line, runAcc, _onVisitRun);
         }
-        return total;
+        return runAcc.value;
       },
     ),
   ];
