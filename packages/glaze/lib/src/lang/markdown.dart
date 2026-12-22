@@ -9,6 +9,7 @@ import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
 import '../kernel/token.dart';
+import 'php.dart';
 import 'yaml.dart';
 
 /// Markdown (including MDX): headings, blockquotes, lists, task boxes, rules,
@@ -18,16 +19,20 @@ import 'yaml.dart';
 const markdownLanguage = Language(
   name: 'markdown',
   aliases: ['md', 'mkd', 'mdown', 'mdx'],
-  extensions: ['md', 'markdown', 'mkd', 'mdown', 'mdx'],
+  extensions: ['md', 'markdown', 'mkd', 'mdown', 'mdx', 'rmd'],
   lexer: _MarkdownLexer(),
 );
 
 const _htmlComment = 0;
 const _fence = 1;
 const _frontMatter = 2;
+const _list = 3;
 
 const _tilde = 0x10000;
 const _fenceLength = 0xFFFF;
+const _sniffPhp = 0x20000;
+const _quoteShift = 18;
+const _maxQuoteDepth = 63;
 const _lookahead = 256;
 
 const RawEmbedExit _fenceEnd = _FenceEnd();
@@ -71,6 +76,13 @@ final class _MarkdownLexer extends Lexer {
       line = _Line(s);
     }
     var frame = s.states[state];
+    if (frame != null &&
+        frame.mode == _fence &&
+        frame.flags >= 1 << _quoteShift &&
+        _quotePrefix(s, frame.flags >> _quoteShift) < 0) {
+      // The block quote holding the fence ended, and the fence with it.
+      frame = frame.parent;
+    }
     if (frame == null && s.isFirstLine && _isFrontMatterMark(s, '---')) {
       s
         ..emitRest(TokenKind.punctuation)
@@ -82,12 +94,29 @@ final class _MarkdownLexer extends Lexer {
         _htmlComment => line.htmlComment(frame!),
         _fence => line.fenced(frame!),
         _frontMatter => line.frontMatter(frame!),
-        _ => line.block(skip: skip),
+        _ => line.block(frame, skip: skip),
       };
     }
     s.lexerScratch = line;
     return s.states.idOf(frame);
   }
+}
+
+/// Offset past [depth] block quote markers at the start of the line, or `-1`
+/// when the line has fewer.
+int _quotePrefix(TokenScanner s, int depth) {
+  var i = 0;
+  for (var n = 0; n < depth; n++) {
+    i = s.skipBlanks(i);
+    if (s.unitAt(i) != chGreater) {
+      return -1;
+    }
+    i++;
+    if (s.unitAt(i) == chSpace) {
+      i++;
+    }
+  }
+  return i;
 }
 
 final class _FrontMatterEnd extends RawEmbedExit {
@@ -119,13 +148,13 @@ final class _FenceEnd extends RawEmbedExit {
 
   @override
   int findExit(TokenScanner s, int from, int limit, LexStateNode hostFrame) =>
-      from == 0 && _closesFence(s, hostFrame.flags) ? 0 : limit;
+      _closesFence(s, hostFrame.flags, from) ? from : limit;
 }
 
-bool _closesFence(TokenScanner s, int flags) {
+bool _closesFence(TokenScanner s, int flags, int from) {
   final mark = flags & _tilde != 0 ? chTilde : chBacktick;
   final len = s.length;
-  final start = s.skipBlanks(0);
+  final start = s.skipBlanks(from);
   final end = s.scanRunOf(mark, start);
   if (end - start < (flags & _fenceLength)) {
     return false;
@@ -162,9 +191,29 @@ final class _Line {
     return next;
   }
 
-  LexStateNode? fenced(LexStateNode frame) {
+  LexStateNode? fenced(LexStateNode start) {
+    var frame = start;
+    final depth = frame.flags >> _quoteShift;
+    if (depth > 0 && s.pos == 0) {
+      final prefix = _quotePrefix(s, depth);
+      if (prefix > 0) {
+        s.emit(TokenKind.punctuation, prefix);
+        if (s.atEnd) {
+          return frame;
+        }
+      }
+    }
+    if (frame.flags & _sniffPhp != 0) {
+      final first = s.skipBlanks(s.pos);
+      if (first < s.length && !_closesFence(s, frame.flags, s.pos)) {
+        frame = frame.withInner(
+          s.unitAt(first) == chLess ? null : phpCodeFrame(s.states),
+          flags: frame.flags & ~_sniffPhp,
+        );
+      }
+    }
     if (frame.lang == 0) {
-      if (_closesFence(s, frame.flags)) {
+      if (_closesFence(s, frame.flags, s.pos)) {
         s.emitRest(TokenKind.markupCode);
         return frame.parent;
       }
@@ -179,28 +228,40 @@ final class _Line {
     return next;
   }
 
-  LexStateNode? block({required bool skip}) {
+  LexStateNode? block(LexStateNode? list, {required bool skip}) {
+    var context = list;
+    final lineStart = s.pos;
     s.emit(TokenKind.plain, s.skipBlanks());
     if (s.atEnd) {
-      return null;
+      return context;
     }
+    var indented = _isIndented(lineStart);
+    if (s.pos == 0) {
+      // Unindented text ends the list; a marker below reopens it.
+      context = null;
+    }
+    var quotes = 0;
     var c = s.current;
     while (true) {
       if (c == chGreater) {
-        s
-          ..emitLength(TokenKind.punctuation, 1)
-          ..emit(TokenKind.plain, s.skipBlanks());
+        quotes++;
+        s.emitLength(TokenKind.punctuation, 1);
+        final after = s.pos;
+        s.emit(TokenKind.plain, s.skipBlanks());
+        indented = _isIndented(after + 1);
       } else if ((c == chMinus || c == chStar || c == chPlus) &&
           _isBlankOrEnd(s.peek(1))) {
         if (_isRule(s.pos)) {
           s.emitRest(TokenKind.punctuation);
-          return null;
+          return context;
         }
+        context = s.states.node(_list);
         s
           ..emitLength(TokenKind.punctuation, 1)
           ..emit(TokenKind.plain, s.skipBlanks());
         _taskBox();
       } else if (isDigitUnit(c) && _orderedMarker()) {
+        context = s.states.node(_list);
         final end = s.scanFlags(charDigit);
         s
           ..emit(TokenKind.punctuation, end + 1)
@@ -210,12 +271,12 @@ final class _Line {
         break;
       }
       if (s.atEnd) {
-        return null;
+        return context;
       }
       c = s.current;
     }
-    if (c == chBacktick || c == chTilde) {
-      final fence = _openFence();
+    if ((c == chBacktick || c == chTilde) && (!indented || context != null)) {
+      final fence = _openFence(context, quotes);
       if (fence != null) {
         return fence;
       }
@@ -224,40 +285,53 @@ final class _Line {
       final end = s.scanRunOf(chHash);
       if (end - s.pos <= 6 && (end == s.length || isBlankUnit(s.unitAt(end)))) {
         s.emitRest(TokenKind.markupHeading);
-        return null;
+        return context;
       }
     }
     if ((c == chEquals || c == chMinus) && _onlyOf(s.pos, c)) {
       s.emitRest(
         c == chEquals ? TokenKind.markupHeading : TokenKind.punctuation,
       );
-      return null;
+      return context;
     }
     if ((c == chStar || c == chUnderscore) && _isRule(s.pos)) {
       s.emitRest(TokenKind.punctuation);
-      return null;
+      return context;
     }
     if (c == chLess && s.startsWith('<!--')) {
       s.emitLength(TokenKind.comment, 4);
       final close = s.indexOf('-->');
       s.emit(TokenKind.comment, close < 0 ? s.length : close + 3);
       if (close < 0) {
-        return s.states.node(_htmlComment);
+        return s.states.node(_htmlComment, parent: context);
       }
     }
     if (skip) {
       s.advance(s.length - s.pos);
-      return null;
+      return context;
     }
     if (c == chOpenBracket && _definition()) {
-      return null;
+      return context;
     }
     if (c == chBar) {
       _table();
     } else {
       _inline();
     }
-    return null;
+    return context;
+  }
+
+  /// Whether the blanks from [from] to [TokenScanner.pos] make indented code.
+  bool _isIndented(int from) {
+    if (s.pos - from >= 4) {
+      return true;
+    }
+    for (var i = from; i < s.pos; i++) {
+      if (s.unitAt(i) == 0x09) {
+        return true;
+      }
+    }
+    return false;
   }
 
   bool _isBlankOrEnd(int unit) => unit == -1 || isBlankUnit(unit);
@@ -301,7 +375,7 @@ final class _Line {
     }
   }
 
-  LexStateNode? _openFence() {
+  LexStateNode? _openFence(LexStateNode? list, int quotes) {
     final mark = s.current;
     final end = s.scanRunOf(mark);
     final length = end - s.pos;
@@ -322,10 +396,12 @@ final class _Line {
       nameEnd++;
     }
     var lang = 0;
+    var sniff = 0;
     if (nameEnd > nameStart) {
       final language = s.registry.byScannerRange(s, nameStart, nameEnd);
       if (language != null && language != Language.plain) {
         lang = s.registry.idOf(language) + 1;
+        sniff = identical(language, phpLanguage) ? _sniffPhp : 0;
       }
     }
     s.emitRest(TokenKind.markupCode);
@@ -333,8 +409,11 @@ final class _Line {
       _fence,
       flags:
           (length > _fenceLength ? _fenceLength : length) |
-          (mark == chTilde ? _tilde : 0),
+          (mark == chTilde ? _tilde : 0) |
+          sniff |
+          ((quotes > _maxQuoteDepth ? _maxQuoteDepth : quotes) << _quoteShift),
       lang: lang,
+      parent: list,
     );
   }
 

@@ -39,6 +39,7 @@ final class _ProtobufLexer extends CFamilyLexer {
     : super(
         singleQuoteIsString: true,
         charLiterals: false,
+        hashComments: true,
       );
 
   @override

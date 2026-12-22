@@ -53,6 +53,7 @@ final class _ObjcLexer extends CFamilyLexer {
         preprocessor: true,
         includes: true,
         lineContinuation: true,
+        digitSeparators: true,
         annotations: true,
         objcLiterals: true,
         scopes: true,

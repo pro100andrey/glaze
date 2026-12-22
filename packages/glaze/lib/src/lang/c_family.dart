@@ -75,6 +75,10 @@ const _parens = BalancedEmbedExit(
 
 final Uint8List _cFamilySkipStop = _buildCFamilySkipStop();
 
+/// Also stops at `[`, so `[[attribute]]` spans are consumed as in `lexLine`.
+final Uint8List _attributeSkipStop = _buildCFamilySkipStop()
+  ..[chOpenBracket] = 1;
+
 Uint8List _buildCFamilySkipStop() {
   final table = Uint8List(128);
   for (final c in const [
@@ -123,6 +127,8 @@ abstract base class CFamilyLexer extends Lexer {
     this.scopes = false,
     this.dottedTemplates = false,
     this.objcLiterals = false,
+    this.digitSeparators = false,
+    this.hashComments = false,
   });
 
   /// Whether `/* ... */` block comments nest.
@@ -183,6 +189,12 @@ abstract base class CFamilyLexer extends Lexer {
   /// enabled.
   final bool objcLiterals;
 
+  /// Whether `'` may separate digits, as in C++14 and C23 `1'000'000`.
+  final bool digitSeparators;
+
+  /// Whether `#` starts a line comment, as in protobuf text format.
+  final bool hashComments;
+
   /// Combined role bitmask table for this language's identifiers.
   WordTable get words;
 
@@ -222,6 +234,12 @@ abstract base class CFamilyLexer extends Lexer {
       };
     }
     var carried = frame;
+    if (lineContinuation &&
+        carried != null &&
+        carried.mode == _string &&
+        _endsWithEscape(s)) {
+      return carried;
+    }
     while (carried != null &&
         carried.mode == _string &&
         carried.flags & (_triple | _verbatim) == 0) {
@@ -288,9 +306,10 @@ abstract base class CFamilyLexer extends Lexer {
 
   LexStateNode? _code(TokenScanner s, {required bool skip}) {
     var typeNext = false;
+    final stop = cppAttributes ? _attributeSkipStop : _cFamilySkipStop;
     while (!s.atEnd) {
       if (skip) {
-        final next = s.scanOutsideTable(_cFamilySkipStop, null, true);
+        final next = s.scanOutsideTable(stop, null, true);
         if (next > s.pos) {
           typeNext = false;
           s.advance(next - s.pos);
@@ -371,7 +390,11 @@ abstract base class CFamilyLexer extends Lexer {
           s.emitLength(TokenKind.operator, 1);
         }
       } else if (isDigitUnit(c) || c == chDot && isDigitUnit(s.peek(1))) {
-        s.emit(TokenKind.number, s.numberEnd());
+        var end = s.numberEnd();
+        if (digitSeparators && s.unitAt(end) == chQuote) {
+          end = _separatedNumberEnd(s, end);
+        }
+        s.emit(TokenKind.number, end);
       } else if (c == chAt) {
         if (objcLiterals) {
           final next = s.peek(1);
@@ -391,7 +414,7 @@ abstract base class CFamilyLexer extends Lexer {
         if (string != null) {
           return string;
         }
-        _annotation(s, skip: skip);
+        _annotation(s);
       } else if (c == chDollar && csharpStrings) {
         final string = _csharpString(s);
         if (string != null) {
@@ -406,10 +429,6 @@ abstract base class CFamilyLexer extends Lexer {
       } else if (c == chOpenBracket &&
           cppAttributes &&
           s.peek(1) == chOpenBracket) {
-        if (skip) {
-          s.emitLength(TokenKind.punctuation, 2);
-          continue;
-        }
         final memo = _LineMemo.of(s);
         final none = memo?.noCloseFrom;
         final close = none != null && s.pos >= none ? -1 : s.indexOf(']]');
@@ -437,8 +456,15 @@ abstract base class CFamilyLexer extends Lexer {
       if (quote < s.length && s.unitAt(quote) == chDoubleQuote) {
         return _openString(s, quote, hashes: quote - s.pos);
       }
+      if (quote - s.pos > 1) {
+        // Consume the run at once; rescanning it per `#` is quadratic.
+        s.emit(TokenKind.punctuation, quote - 1);
+        return null;
+      }
     }
-    if (preprocessor && _atLineStart(s)) {
+    if (hashComments) {
+      s.emitRest(TokenKind.comment);
+    } else if (preprocessor && _atLineStart(s)) {
       final word = s.skipBlanks(s.pos + 1);
       final end = s.scanIdentifier(word);
       final isInclude =
@@ -513,15 +539,22 @@ abstract base class CFamilyLexer extends Lexer {
       Interpolation.brace => dollars > 0,
       Interpolation.paren => true,
     };
+    var quotes = triple ? 3 : 1;
+    var extra = hashes;
+    if (triple && csharpStrings) {
+      // A C# raw string closes with as many quotes as opened it.
+      quotes = s.scanRunOf(quote, quoteAt) - quoteAt;
+      extra = quotes > 18 ? 15 : quotes - 3;
+    }
     final flags =
         (quote == chDoubleQuote ? _double : 0) |
         (triple ? _triple : 0) |
         (verbatim ? _verbatim | _noEscape : 0) |
         (triple && rawTriples ? _noEscape : 0) |
         (interpolates ? _interpolates : 0) |
-        (hashes << _hashesShift) |
+        (extra << _hashesShift) |
         (dollars << _dollarsShift);
-    s.emit(TokenKind.string, quoteAt + (triple ? 3 : 1));
+    s.emit(TokenKind.string, quoteAt + quotes);
     return s.states.node(_string, flags: flags);
   }
 
@@ -542,6 +575,7 @@ abstract base class CFamilyLexer extends Lexer {
     final brace = interpolates && interpolation == Interpolation.brace;
     final paren = interpolates && interpolation == Interpolation.paren;
     final doubled = dollars == 1 && !triple;
+    final dollarLanguage = interpolation == Interpolation.dollar;
     final len = s.length;
     while (!s.atEnd) {
       int end;
@@ -574,6 +608,15 @@ abstract base class CFamilyLexer extends Lexer {
           }
           s.emitLength(TokenKind.string, 1);
           return frame.parent;
+        }
+        if (triple && (csharpStrings || dollarLanguage)) {
+          // Extra quotes before the closing ones are content.
+          final run = s.scanRunOf(quote) - s.pos;
+          s.emitLength(TokenKind.string, run);
+          if (run >= 3 + hashes) {
+            return frame.parent;
+          }
+          continue;
         }
         final quotes = triple ? 3 : 1;
         if ((!triple || s.peek(1) == quote && s.peek(2) == quote) &&
@@ -683,16 +726,15 @@ abstract base class CFamilyLexer extends Lexer {
     }
   }
 
-  void _annotation(TokenScanner s, {required bool skip}) {
+  void _annotation(TokenScanner s) {
     if (!annotations || !isIdentStartUnit(s.peek(1))) {
       s.emitLength(TokenKind.plain, 1);
       return;
     }
     final from = s.pos + 1;
     var end = s.scanIdentifier(from);
-    if (!skip &&
-        (s.isWord(from, end, 'interface') ||
-            (objcLiterals && s.hasWord(_objcDirectives, from, end)))) {
+    if (s.isWord(from, end, 'interface') ||
+        (objcLiterals && s.hasWord(_objcDirectives, from, end))) {
       s.emit(TokenKind.keyword, end);
       return;
     }
@@ -836,6 +878,35 @@ final class _LineMemo {
       ..lexerScratch = made
       ..scratch = made;
     return made;
+  }
+}
+
+bool _endsWithEscape(TokenScanner s) {
+  var i = s.length;
+  while (i > 0 && s.unitAt(i - 1) == chBackslash) {
+    i--;
+  }
+  return (s.length - i).isOdd;
+}
+
+/// Extends a number ending at the `'` digit separator at [from].
+int _separatedNumberEnd(TokenScanner s, int from) {
+  final hex = (s.peek(1) | 0x20) == 0x78;
+  var end = from;
+  while (true) {
+    final u = s.unitAt(end);
+    if (u == chQuote && isHexUnit(s.unitAt(end + 1))) {
+      end = s.scanFlags(charAsciiIdentPart, end + 1);
+    } else if (u == chDot && isDigitUnit(s.unitAt(end + 1))) {
+      end = s.scanFlags(charAsciiIdentPart, end + 1);
+    } else if (!hex &&
+        (u == chPlus || u == chMinus) &&
+        (s.unitAt(end - 1) | 0x20) == 0x65 &&
+        isDigitUnit(s.unitAt(end + 1))) {
+      end = s.scanFlags(charAsciiIdentPart, end + 1);
+    } else {
+      return end;
+    }
   }
 }
 
