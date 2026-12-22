@@ -29,6 +29,18 @@ extension _HighlighterSlab on Highlighter {
     return -1;
   }
 
+  /// Buffer holding the tokens of a slot of generation [gen] caching [line].
+  ///
+  /// A separate call on purpose: picking the buffer inside a reading loop makes
+  /// every `[]` of the loop a dynamic dispatch in AOT code.
+  @pragma('vm:never-inline')
+  Uint32List _arenaOf(int gen, int line) {
+    if (gen == Highlighter._oversizeGen) {
+      return _oversize![line]!;
+    }
+    return gen == _generation ? _activeSlab : _warmSlab;
+  }
+
   int _lookupSlotIndex(int line) {
     final base = _setOf(line) * Highlighter._ways;
     for (var w = 0; w < Highlighter._ways; w++) {
@@ -387,6 +399,7 @@ extension _HighlighterSlab on Highlighter {
     if (edit.end == edit.start && edit.inserted == 0) {
       return;
     }
+    _version++;
     final wasKnown = _known;
     final kept = _store.edited(edit);
     // States past the old frontier were lexed from an older text. Catching up

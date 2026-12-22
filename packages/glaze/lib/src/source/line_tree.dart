@@ -132,7 +132,9 @@ final class LineTree {
     while (node is _Inner) {
       nodesTouched++;
       _Node? found;
-      for (final kid in node.kids) {
+      final kids = node.kids;
+      for (var k = 0; k < kids.length; k++) {
+        final kid = kids[k];
         if (offset < char + kid.chars) {
           found = kid;
           break;
@@ -140,7 +142,7 @@ final class LineTree {
         line += kid.lines;
         char += kid.chars;
       }
-      node = found ?? node.kids.last;
+      node = found ?? kids.last;
     }
     nodesTouched++;
     final leaf = node as _Leaf;
@@ -176,7 +178,9 @@ final class LineTree {
     while (node is _Inner) {
       nodesTouched++;
       _Node? found;
-      for (final kid in node.kids) {
+      final kids = node.kids;
+      for (var k = 0; k < kids.length; k++) {
+        final kid = kids[k];
         if (line < base + kid.lines) {
           found = kid;
           break;
@@ -185,7 +189,7 @@ final class LineTree {
         char += kid.chars;
         leaves += kid.leaves;
       }
-      node = found ?? node.kids.last;
+      node = found ?? kids.last;
     }
     nodesTouched++;
     _line = base;
@@ -207,7 +211,9 @@ final class LineTree {
     while (node is _Inner) {
       nodesTouched++;
       _Node? found;
-      for (final kid in node.kids) {
+      final kids = node.kids;
+      for (var k = 0; k < kids.length; k++) {
+        final kid = kids[k];
         if (index < leaves + kid.leaves) {
           found = kid;
           break;
@@ -216,7 +222,7 @@ final class LineTree {
         char += kid.chars;
         leaves += kid.leaves;
       }
-      node = found ?? node.kids.last;
+      node = found ?? kids.last;
     }
     nodesTouched++;
     _line = base;
@@ -285,14 +291,16 @@ final class LineTree {
       nodesTouched++;
       node.chars += delta;
       _Node? found;
-      for (final kid in node.kids) {
+      final kids = node.kids;
+      for (var k = 0; k < kids.length; k++) {
+        final kid = kids[k];
         if (line < base + kid.lines) {
           found = kid;
           break;
         }
         base += kid.lines;
       }
-      node = found ?? node.kids.last;
+      node = found ?? kids.last;
     }
     nodesTouched++;
     node.chars += delta;

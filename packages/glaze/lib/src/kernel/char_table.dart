@@ -1,4 +1,4 @@
-/// Compact 256-byte ASCII character-class lookup table (`Uint16List(128)`).
+/// Compact character-class lookup table for code units `0..255`.
 library;
 
 import 'dart:typed_data';
@@ -51,7 +51,10 @@ const int charCPunct = 1 << 14;
 /// Digit or `_` numeric separator.
 const int charDigitSep = 1 << 15;
 
-/// 256-byte lookup table mapping ASCII code units `0..127` to bitmasks.
+/// Lookup table mapping code units `0..255` to bitmasks.
+///
+/// Units from `0x80` on carry [nonAsciiIdentFlags], so any byte is a valid
+/// index even if a caller breaks the promise of an all-ASCII buffer.
 final Uint16List asciiFlags = _buildAsciiFlags();
 
 /// Flag mask applied to any code unit `>= 0x80`.
@@ -59,7 +62,7 @@ const int nonAsciiIdentFlags =
     charIdentStart | charIdentPart | charDollarIdentStart | charDollarIdentPart;
 
 Uint16List _buildAsciiFlags() {
-  final t = Uint16List(128);
+  final t = Uint16List(256)..fillRange(128, 256, nonAsciiIdentFlags);
   t[0x20] |= charBlank;
   t[0x09] |= charBlank;
   t[0x0A] |= charLineBreak;
@@ -128,6 +131,7 @@ Uint16List _buildAsciiFlags() {
 /// Returns the character-class bitmask for [unit] (`-1` outside line returns
 /// `0`).
 @pragma('vm:prefer-inline')
+@pragma('vm:unsafe:no-bounds-checks')
 int charFlagsOf(int unit) => unit >= 0 && unit < 128
     ? asciiFlags[unit]
     : (unit >= 0x80 ? nonAsciiIdentFlags : 0);

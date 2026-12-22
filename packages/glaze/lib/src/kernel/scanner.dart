@@ -120,9 +120,8 @@ final class TokenScanner {
     _begin(first);
   }
 
-  /// Binds this scanner to `[start, end)` of [text] without bounds checking.
-  ///
-  /// Callers must guarantee `0 <= start <= end <= text.length`.
+  /// Binds this scanner to `[start, end)` of [text] for callers that have
+  /// already computed a valid range.
   @pragma('vm:prefer-inline')
   void resetRangeTrusted(
     String text,
@@ -130,10 +129,9 @@ final class TokenScanner {
     int end, {
     bool first = false,
   }) {
-    assert(
-      start >= 0 && start <= end && end <= text.length,
-      'invalid range [$start, $end) for length ${text.length}',
-    );
+    if (start < 0 || end < start || end > text.length) {
+      _throwRange(start, end, text.length);
+    }
     _setString(text, start, end);
     _begin(first);
   }
@@ -150,10 +148,8 @@ final class TokenScanner {
     resetAsciiBytesTrusted(bytes, start, end, first: first);
   }
 
-  /// Binds this scanner to pure-ASCII `[start, end)` of [bytes] without bounds
-  /// checking.
-  ///
-  /// Callers must guarantee `0 <= start <= end <= bytes.length`.
+  /// Binds this scanner to pure-ASCII `[start, end)` of [bytes] for callers
+  /// that have already computed a valid range.
   @pragma('vm:prefer-inline')
   void resetAsciiBytesTrusted(
     Uint8List bytes,
@@ -161,10 +157,9 @@ final class TokenScanner {
     int end, {
     bool first = false,
   }) {
-    assert(
-      start >= 0 && start <= end && end <= bytes.length,
-      'invalid range [$start, $end) for length ${bytes.length}',
-    );
+    if (start < 0 || end < start || end > bytes.length) {
+      _throwRange(start, end, bytes.length);
+    }
     _text = '';
     _bytes = bytes;
     _hasBytes = true;
@@ -176,6 +171,12 @@ final class TokenScanner {
     _len = len;
     _made = null;
     _begin(first);
+  }
+
+  @pragma('vm:never-inline')
+  static Never _throwRange(int start, int end, int length) {
+    RangeError.checkValidRange(start, end, length);
+    throw StateError('unreachable: [$start, $end) of $length is valid');
   }
 
   void _setString(String text, int start, int end) {
@@ -199,7 +200,8 @@ final class TokenScanner {
     _pos = 0;
     _words = _ownWords;
     _base = 0;
-    _count = 0;
+    _out = 0;
+    _lastKind = -1;
     scratch = null;
     _exit = null;
     _exited = false;
@@ -217,7 +219,7 @@ final class TokenScanner {
   /// Advances [pos] by [n] units without emitting a token.
   @pragma('vm:prefer-inline')
   void advance([int n = 1]) {
-    _pos += n;
+    _pos = _checkOffset(_pos + n);
   }
 
   /// Length of the visible line in UTF-16 code units (at most
@@ -229,8 +231,25 @@ final class TokenScanner {
   @pragma('vm:prefer-inline')
   bool get atEnd => _pos >= _len;
 
-  /// Raw code unit read at line-relative [index] (no bounds check).
+  // Members marked `vm:unsafe:no-bounds-checks` read the backing store without
+  // a check per unit. They rely on two facts: `[_start, _start + _len)` lies in
+  // the backing store, which every reset verifies and [_len] only shrinks from,
+  // and the first index read is not negative, which [_checkOffset] and
+  // [advance] verify once per call.
+
+  /// Returns [index] unless it is negative.
   @pragma('vm:prefer-inline')
+  static int _checkOffset(int index) =>
+      index < 0 ? _throwNegative(index) : index;
+
+  @pragma('vm:never-inline')
+  static Never _throwNegative(int index) =>
+      throw RangeError.range(index, 0, null, 'index');
+
+  /// Raw code unit read at line-relative [index], which the caller has proven
+  /// to be in `[0, _len)`.
+  @pragma('vm:prefer-inline')
+  @pragma('vm:unsafe:no-bounds-checks')
   int _rawAt(int index) =>
       _hasBytes ? _bytes[_start + index] : _text.codeUnitAt(_start + index);
 
@@ -275,8 +294,9 @@ final class TokenScanner {
   /// Returns the first offset from [from] (default [pos]) that is not space or
   /// tab.
   @pragma('vm:prefer-inline')
+  @pragma('vm:unsafe:no-bounds-checks')
   int skipBlanks([int? from]) {
-    var i = from ?? _pos;
+    var i = _checkOffset(from ?? _pos);
     final len = _len;
     if (_hasBytes) {
       final b = _bytes;
@@ -305,8 +325,9 @@ final class TokenScanner {
   /// Returns the first offset from [from] (default [pos]) whose character-class
   /// flags do not intersect [mask].
   @pragma('vm:prefer-inline')
+  @pragma('vm:unsafe:no-bounds-checks')
   int scanFlags(int mask, [int? from]) {
-    var i = from ?? _pos;
+    var i = _checkOffset(from ?? _pos);
     final len = _len;
     final flags = asciiFlags;
     if (_hasBytes) {
@@ -336,18 +357,21 @@ final class TokenScanner {
   /// [stopNonAscii] is `true`) or marked `0` in [stopTable] (a 128-byte lookup
   /// table).
   @pragma('vm:prefer-inline')
+  @pragma('vm:unsafe:no-bounds-checks')
   int scanOutsideTable(
     Uint8List stopTable, [
     int? from,
     bool stopNonAscii = false,
   ]) {
-    var i = from ?? _pos;
+    var i = _checkOffset(from ?? _pos);
     final len = _len;
+    final units = stopTable.length;
     final s = _start;
     if (_hasBytes) {
       final b = _bytes;
       while (i < len) {
-        if (stopTable[b[s + i]] != 0) {
+        final c = b[s + i];
+        if (c < units && stopTable[c] != 0) {
           break;
         }
         i++;
@@ -358,7 +382,7 @@ final class TokenScanner {
     if (stopNonAscii) {
       while (i < len) {
         final c = t.codeUnitAt(s + i);
-        if (c >= 128 || stopTable[c] != 0) {
+        if (c >= units || stopTable[c] != 0) {
           break;
         }
         i++;
@@ -366,7 +390,7 @@ final class TokenScanner {
     } else {
       while (i < len) {
         final c = t.codeUnitAt(s + i);
-        if (c < 128 && stopTable[c] != 0) {
+        if (c < units && stopTable[c] != 0) {
           break;
         }
         i++;
@@ -386,6 +410,7 @@ final class TokenScanner {
   /// Scans an identifier starting at [pos] in a single pass, populating
   /// [wordHash], [wordFoldedHash], and [wordFlags], and returning its end
   /// offset.
+  @pragma('vm:unsafe:no-bounds-checks')
   int scanWord({bool allowDollar = false}) {
     var i = _pos;
     final len = _len;
@@ -588,8 +613,9 @@ final class TokenScanner {
 
   /// Advances from [from] (default [pos]) while the code unit equals [unit].
   @pragma('vm:prefer-inline')
+  @pragma('vm:unsafe:no-bounds-checks')
   int scanRunOf(int unit, [int? from]) {
-    var i = from ?? _pos;
+    var i = _checkOffset(from ?? _pos);
     final len = _len;
     final s = _start;
     if (_hasBytes) {
@@ -609,8 +635,9 @@ final class TokenScanner {
   /// Finds the next occurrence of single code unit [unit] from [from] (default
   /// [pos]), or `-1` if absent.
   @pragma('vm:prefer-inline')
+  @pragma('vm:unsafe:no-bounds-checks')
   int indexOfChar(int unit, [int? from]) {
-    var i = from ?? _pos;
+    var i = _checkOffset(from ?? _pos);
     final len = _len;
     final s = _start;
     if (_hasBytes) {
@@ -635,8 +662,9 @@ final class TokenScanner {
 
   /// Scans from [from] (default [pos]) until reaching [a] or [b], or [length].
   @pragma('vm:prefer-inline')
+  @pragma('vm:unsafe:no-bounds-checks')
   int scanUntil2(int a, int b, [int? from]) {
-    var i = from ?? _pos;
+    var i = _checkOffset(from ?? _pos);
     final len = _len;
     final s = _start;
     if (_hasBytes) {
@@ -664,8 +692,9 @@ final class TokenScanner {
   /// Scans from [from] (default [pos]) until reaching [a], [b], or [c], or
   /// [length].
   @pragma('vm:prefer-inline')
+  @pragma('vm:unsafe:no-bounds-checks')
   int scanUntil3(int a, int b, int c, [int? from]) {
-    var i = from ?? _pos;
+    var i = _checkOffset(from ?? _pos);
     final len = _len;
     final s = _start;
     if (_hasBytes) {
@@ -693,8 +722,9 @@ final class TokenScanner {
   /// Scans from [from] (default [pos]) until reaching [a], [b], [c], or [d],
   /// or [length].
   @pragma('vm:prefer-inline')
+  @pragma('vm:unsafe:no-bounds-checks')
   int scanUntil4(int a, int b, int c, int d, [int? from]) {
-    var i = from ?? _pos;
+    var i = _checkOffset(from ?? _pos);
     final len = _len;
     final s = _start;
     if (_hasBytes) {
@@ -742,7 +772,7 @@ final class TokenScanner {
   /// Whether `]` followed by exactly [level] `=` characters and `]` occurs at
   /// [at], with zero allocations.
   bool hasClosingBracketRun(int at, int level) {
-    if (at < 0 || at + level + 2 > _len || _rawAt(at) != 0x5D) {
+    if (at < 0 || level < 0 || at + level + 2 > _len || _rawAt(at) != 0x5D) {
       return false;
     }
     for (var k = 1; k <= level; k++) {
@@ -754,18 +784,25 @@ final class TokenScanner {
   }
 
   /// Whether [text] matches the line at [index].
+  @pragma('vm:unsafe:no-bounds-checks')
   bool startsWithAt(String text, int index) {
     final n = text.length;
     if (index < 0 || index + n > _len) {
       return false;
     }
-    if (!_hasBytes) {
-      return _text.startsWith(text, _start + index);
-    }
-    final b = _bytes;
     final base = _start + index;
+    if (_hasBytes) {
+      final b = _bytes;
+      for (var i = 0; i < n; i++) {
+        if (b[base + i] != text.codeUnitAt(i)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    final t = _text;
     for (var i = 0; i < n; i++) {
-      if (b[base + i] != text.codeUnitAt(i)) {
+      if (t.codeUnitAt(base + i) != text.codeUnitAt(i)) {
         return false;
       }
     }
@@ -784,6 +821,7 @@ final class TokenScanner {
 
   /// Whether lowercase ASCII [lower] matches the line at [at] in any ASCII
   /// case.
+  @pragma('vm:unsafe:no-bounds-checks')
   bool hasLowerAt(String lower, int at) {
     final n = lower.length;
     if (at < 0 || at + n > _len) {
@@ -820,6 +858,7 @@ final class TokenScanner {
   ///
   /// The backing string holds the whole source, so `String.indexOf` would run
   /// past the end of the line on every miss and cost O(source) per line.
+  @pragma('vm:unsafe:no-bounds-checks')
   int indexFrom(String text, int from) {
     final n = text.length;
     if (n == 0) {
@@ -830,6 +869,7 @@ final class TokenScanner {
       return indexOfChar(first, from);
     }
     final second = text.codeUnitAt(1);
+    _checkOffset(from);
     final last = _start + _len - n;
     if (_hasBytes) {
       final b = _bytes;
@@ -901,7 +941,12 @@ final class TokenScanner {
   var _ownWords = Uint32List(32);
   Uint32List _words = _emptyWords;
   var _base = 0;
-  var _count = 0;
+
+  /// Index in [_words] the next token is written to.
+  var _out = 0;
+
+  /// Kind index of the last token of this line, or `-1` before the first one.
+  var _lastKind = -1;
   Uint8List _asciiScratch = _emptyBytes;
 
   /// Binds token emission directly into [arena] starting at [offset], avoiding
@@ -910,15 +955,20 @@ final class TokenScanner {
   void bindArena(Uint32List arena, int offset) {
     _words = arena;
     _base = offset;
-    _count = 0;
+    _out = offset;
+    _lastKind = -1;
   }
 
   /// Detaches any externally bound output arena, restoring the scanner's
   /// internal token buffer.
   @pragma('vm:prefer-inline')
   void unbindArena() {
-    _words = _ownWords;
-    _base = 0;
+    if (isInBoundArena) {
+      _words = _ownWords;
+      _base = 0;
+      _out = 0;
+      _lastKind = -1;
+    }
   }
 
   /// Whether tokens for the current line are still written directly into an
@@ -952,7 +1002,8 @@ final class TokenScanner {
       if (!bound) {
         _words = _ownWords;
         _base = 0;
-        _count = 0;
+        _out = 0;
+        _lastKind = -1;
       }
     }
     if (_asciiScratch.length > _keptWords) {
@@ -977,21 +1028,27 @@ final class TokenScanner {
       return;
     }
     final k = kind.index;
-    final count = _count;
-    final base = _base;
-    if (count > 0 && (_words[base + count - 1] & 0xFF) == k) {
-      _words[base + count - 1] = (end << 8) | k;
-    } else if (base + count == _words.length) {
-      _growOrSpill(count, base, (end << 8) | k);
+    final out = _out;
+    final word = (end << 8) | k;
+    if (k == _lastKind) {
+      _words[out - 1] = word;
     } else {
-      _words[base + count] = (end << 8) | k;
-      _count = count + 1;
+      final words = _words;
+      if (out == words.length) {
+        _growOrSpill(word);
+      } else {
+        words[out] = word;
+        _out = out + 1;
+      }
+      _lastKind = k;
     }
     _pos = end;
   }
 
   @pragma('vm:never-inline')
-  void _growOrSpill(int count, int base, int packedWord) {
+  void _growOrSpill(int packedWord) {
+    final base = _base;
+    final count = _out - base;
     final nextSize = count < 16 ? 32 : count * 2;
     if (!identical(_words, _ownWords) && nextSize < _ownWords.length) {
       _ownWords.setRange(0, count, _words, base);
@@ -1001,7 +1058,7 @@ final class TokenScanner {
     _words = _ownWords;
     _base = 0;
     _words[count] = packedWord;
-    _count = count + 1;
+    _out = count + 1;
   }
 
   /// Emits `[pos, pos + length)` as [kind].
@@ -1027,11 +1084,9 @@ final class TokenScanner {
   /// Number of explicit packed token words (excluding an implicit trailing
   /// plain token).
   int get packedCount {
-    var count = _count;
-    if (count > 0 && (_words[_base + count - 1] & 0xFF) == 0) {
-      count--;
-    }
-    return count;
+    final count = _out - _base;
+    // Kind 0 is plain; nothing emitted leaves -1.
+    return _lastKind == 0 ? count - 1 : count;
   }
 
   /// Copies the explicit packed tokens of this line into [dst] at [dstOffset]

@@ -222,7 +222,11 @@ final class WordTable {
   ///
   /// Passing a non-negative [precomputedHash] avoids rehashing characters
   /// already scanned.
+  @pragma('vm:unsafe:no-bounds-checks')
   int lookupString(String s, int from, int to, [int precomputedHash = -1]) {
+    if (from < 0 || to > s.length) {
+      throw RangeError.range(from < 0 ? from : to, 0, s.length);
+    }
     final len = to - from;
     final extra = _extra;
     if (!_mayHaveLength(len)) {
@@ -317,12 +321,16 @@ final class WordTable {
   ///
   /// Passing a non-negative [precomputedHash] avoids rehashing bytes already
   /// scanned.
+  @pragma('vm:unsafe:no-bounds-checks')
   int lookupAscii(
     Uint8List bytes,
     int from,
     int to, [
     int precomputedHash = -1,
   ]) {
+    if (from < 0 || to > bytes.length) {
+      throw RangeError.range(from < 0 ? from : to, 0, bytes.length);
+    }
     final len = to - from;
     final extra = _extra;
     if (!_mayHaveLength(len)) {

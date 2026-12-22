@@ -187,6 +187,15 @@ final class Highlighter {
   /// Whether every code unit on line [index] is pure ASCII (`< 0x80`).
   bool isAsciiLine(int index) => _lines.isAsciiLine(index);
 
+  /// Number of edits applied so far.
+  ///
+  /// Grows with every change of the source, whether it came through
+  /// [replaceLines], [update], [updateSource], or an attached
+  /// [EditableSourceDocument]. Compare it with a remembered value to tell
+  /// whether anything derived from this highlighter is out of date.
+  int get version => _version;
+  var _version = 0;
+
   /// Whether every checkpoint state is known.
   bool get isCaughtUp => _known >= _store.length;
 
@@ -265,18 +274,8 @@ final class Highlighter {
       }
       return;
     }
-    final Uint32List arena;
-    final int offset;
-    if (gen == _oversizeGen) {
-      arena = _oversize![index]!;
-      offset = 0;
-    } else if (gen == _generation) {
-      arena = _activeSlab;
-      offset = _slotOffset[slot];
-    } else {
-      arena = _warmSlab;
-      offset = _slotOffset[slot];
-    }
+    final arena = _arenaOf(gen, index);
+    final offset = _slotOffset[slot];
     var start = 0;
     for (var i = 0; i < count; i++) {
       final word = arena[offset + i];
@@ -319,18 +318,8 @@ final class Highlighter {
       }
       return;
     }
-    final Uint32List arena;
-    final int offset;
-    if (gen == _oversizeGen) {
-      arena = _oversize![index]!;
-      offset = 0;
-    } else if (gen == _generation) {
-      arena = _activeSlab;
-      offset = _slotOffset[slot];
-    } else {
-      arena = _warmSlab;
-      offset = _slotOffset[slot];
-    }
+    final arena = _arenaOf(gen, index);
+    final offset = _slotOffset[slot];
     var low = 0;
     if (from > 0) {
       var high = count;

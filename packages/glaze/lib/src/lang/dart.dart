@@ -61,23 +61,47 @@ const _braces = BalancedEmbedExit(
   closeChar: chCloseBrace,
 );
 
-final Uint8List _dartSkipStop = _buildDartSkipStop();
+/// Units that can change the state of the following lines, so skipping has to
+/// stop at them.
+final Uint8List _skipStop = _buildSkipStop(
+  const [chQuote, chDoubleQuote, chSlash, chHash, chAt],
+);
 
-Uint8List _buildDartSkipStop() {
-  final table = Uint8List(128);
-  for (final c in const [
+/// [_skipStop] and the braces an interpolation counts.
+final Uint8List _skipStopInBraces = _buildSkipStop(
+  const [
     chQuote,
     chDoubleQuote,
     chSlash,
     chHash,
     chAt,
-    0x7B,
-    0x7D,
-  ]) {
+    chOpenBrace,
+    chCloseBrace,
+  ],
+);
+
+/// [_skipStopInBraces] and every identifier unit: stops at each name and
+/// number.
+final Uint8List _skipStopAtNames = _buildSkipStop(
+  const [
+    chQuote,
+    chDoubleQuote,
+    chSlash,
+    chHash,
+    chAt,
+    chOpenBrace,
+    chCloseBrace,
+  ],
+  flags: charDollarIdentPart,
+);
+
+Uint8List _buildSkipStop(List<int> units, {int flags = 0}) {
+  final table = Uint8List(128);
+  for (final c in units) {
     table[c] = 1;
   }
   for (var c = 0; c < 128; c++) {
-    if ((asciiFlags[c] & charDollarIdentPart) != 0) {
+    if ((asciiFlags[c] & flags) != 0) {
       table[c] = 1;
     }
   }
@@ -150,12 +174,27 @@ final class _DartLexer extends Lexer {
   }
 
   LexStateNode? _code(TokenScanner s, {required bool skip}) {
+    var stops = s.isBalancedGuest ? _skipStopInBraces : _skipStop;
     while (!s.atEnd) {
       if (skip) {
-        final next = s.scanOutsideTable(_dartSkipStop, null, true);
-        if (next > s.pos) {
-          s.advance(next - s.pos);
-          continue;
+        final names = identical(stops, _skipStopAtNames);
+        final next = s.scanOutsideTable(stops, null, names);
+        final skipped = next - s.pos;
+        if (skipped > 0) {
+          if (names || s.unitAt(next - 1) != _r) {
+            s.advance(skipped);
+            continue;
+          }
+          switch (_rawPrefix(s, next)) {
+            case true:
+              s.advance(skipped - 1);
+            case false:
+              s.advance(skipped);
+              continue;
+            case null:
+              stops = _skipStopAtNames;
+              continue;
+          }
         }
       }
       final c = s.current;
@@ -243,6 +282,23 @@ final class _DartLexer extends Lexer {
       }
     }
     return null;
+  }
+
+  /// Whether the `r` right before [at] is a word of its own, which makes the
+  /// quote at [at] open a raw string.
+  ///
+  /// Returns `null` when the `r` follows a digit: whether `1r` is one number or
+  /// a number and a word takes real tokens to tell.
+  bool? _rawPrefix(TokenScanner s, int at) {
+    var start = at - 1;
+    while (start > s.pos &&
+        (charFlagsOf(s.unitAt(start - 1)) & charDollarIdentPart) != 0) {
+      start--;
+    }
+    if (isDigitUnit(s.unitAt(start))) {
+      return null;
+    }
+    return start == at - 1;
   }
 
   void _name(TokenScanner s) {

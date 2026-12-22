@@ -2,6 +2,8 @@
 /// ownership.
 library;
 
+import 'dart:typed_data';
+
 import 'package:glaze/glaze.dart';
 import 'package:glaze/lexer.dart';
 import 'package:test/test.dart';
@@ -67,6 +69,48 @@ void main() {
       s.trim();
       expect(s.isInBoundArena, isFalse);
       expect(s.packed.arena.length, lessThan(4096));
+    });
+
+    test('ranges outside the source are refused in every build mode', () {
+      final bytes = Uint8List.fromList('abc'.codeUnits);
+      final s = TokenScanner('abc');
+      for (final (start, end) in [(-1, 2), (2, 1), (0, 4), (4, 4)]) {
+        expect(() => s.resetRangeTrusted('abc', start, end), throwsRangeError);
+        expect(() => s.resetRange('abc', start, end), throwsRangeError);
+        expect(
+          () => s.resetAsciiBytesTrusted(bytes, start, end),
+          throwsRangeError,
+        );
+      }
+      for (final bind in [
+        () => s.reset('abc'),
+        () => s.resetAsciiBytes(bytes, 0, 3),
+      ]) {
+        bind();
+        expect(() => s.advance(-1), throwsRangeError);
+        expect(() => s.skipBlanks(-1), throwsRangeError);
+        expect(() => s.scanIdentifier(-1), throwsRangeError);
+        expect(() => s.indexOfChar(0x61, -1), throwsRangeError);
+        expect(() => s.scanUntil2(0x61, 0x62, -9), throwsRangeError);
+        expect(() => s.indexFrom('bc', -1), throwsRangeError);
+        expect(
+          () => s.lookupRange(WordTable.split('abc'), -3, 0),
+          throwsRangeError,
+        );
+        expect(
+          () => s.lookupRange(WordTable.split('abc'), 1, 4),
+          throwsRangeError,
+        );
+        expect((s.unitAt(-1), s.unitAt(3), s.scanIdentifier(9)), (-1, -1, 9));
+      }
+    });
+
+    test('bytes that are not ASCII do not read past the lookup tables', () {
+      final s = TokenScanner('')
+        ..resetAsciiBytes(Uint8List.fromList([0x61, 0xFF, 0x80, 0x20]), 0, 4);
+      expect(s.scanIdentifier(0), 3);
+      expect(s.scanWord(), 3);
+      expect(s.scanOutsideTable(Uint8List(128)..[0x20] = 1, 0), 3);
     });
 
     test('characterEnd pairs a high surrogate only with a low one', () {

@@ -197,7 +197,8 @@ void main() {
 
   group('CharTable', () {
     test('classifies ASCII units and folds case', () {
-      expect(asciiFlags.lengthInBytes, 256);
+      expect(asciiFlags, hasLength(256));
+      expect(asciiFlags.skip(128), everyElement(nonAsciiIdentFlags));
       expect(isBlankUnit(0x20), isTrue);
       expect(isBlankUnit(0x09), isTrue);
       expect(isBlankUnit(0x61), isFalse);

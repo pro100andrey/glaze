@@ -222,6 +222,25 @@ void main() {
       expect((edits, doc.version), (0, 0));
     });
 
+    test('version counts the edits from every source', () {
+      final h = Highlighter.fromString(cssLanguage, 'a\nb');
+      expect(h.version, 0);
+      h
+        ..catchUp(_never)
+        ..lineTokens(1)
+        ..replaceLines(1, 1, const [])
+        ..update('a\nb');
+      expect(h.version, 0);
+      h.replaceLines(1, 2, ['c']);
+      expect(h.version, 1);
+      h.update('a\nd');
+      expect(h.version, 2);
+      final doc = EditableSourceDocument('a\nb');
+      final attached = Highlighter(cssLanguage, doc);
+      doc.insert(0, 'x');
+      expect(attached.version, 1);
+    });
+
     test('cached lines survive collecting unreachable states', () {
       final text = [
         for (var i = 0; i < 70000; i++) 'auto a = R"t$i(\nint x = 1;\n)t$i";\n',

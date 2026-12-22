@@ -19,6 +19,22 @@ void _onVisitRun(_RunAcc acc, int start, int end, TokenKind kind) {
   acc.value += end - start + kind.index;
 }
 
+const _graphqlChunk = '''
+type Item implements Node {
+  id: ID!
+  title: String @deprecated(reason: "no")
+  tags(first: Int = 10): [String!]!
+}
+
+''';
+
+const _makeChunk = r'''
+build/%.o: src/%.c | build
+	$(CC) $(CFLAGS) -c $< -o $@
+
+FLAGS := -O2 -Wall
+''';
+
 String _repeatToLines(String chunk, int lines) {
   final chunkLines = '\n'.allMatches(chunk).length;
   final repeats = (lines + chunkLines - 1) ~/ chunkLines;
@@ -173,6 +189,10 @@ void main() {
   final htmlText = _repeatToLines(_htmlChunk, _targetLines);
   final htmlBytes = utf8.encode(htmlText);
   final mdText = _repeatToLines(_mdChunk, _targetLines);
+  final graphqlText = _repeatToLines(_graphqlChunk, _targetLines);
+  final makeText = _repeatToLines(_makeChunk, _targetLines);
+  // No `*/` is left, so every line stays inside the comment.
+  final unclosedText = '/*\n${dartText.replaceAll('*/', '* ')}';
 
   final dartDoc = SourceDocument.fromString(dartText);
   final dartUtf8Doc = SourceDocument.fromUtf8(dartBytes);
@@ -237,6 +257,26 @@ void main() {
       _targetLines,
       mdText.length,
       () => markdownLanguage.highlight(mdText).runCount,
+    ),
+    // An unclosed comment and languages that search every line for a marker:
+    // quadratic if a search ever leaves its line.
+    _measure(
+      'unclosed /* over dart batch highlight',
+      _targetLines,
+      unclosedText.length,
+      () => cssLanguage.highlight(unclosedText).runCount,
+    ),
+    _measure(
+      'graphql batch highlight',
+      _targetLines,
+      graphqlText.length,
+      () => graphqlLanguage.highlight(graphqlText).runCount,
+    ),
+    _measure(
+      'makefile batch highlight',
+      _targetLines,
+      makeText.length,
+      () => makefileLanguage.highlight(makeText).runCount,
     ),
     _measure(
       'dart catchUp skipLine (ASCII UTF-8)',
