@@ -122,6 +122,11 @@ final class _Line {
       if (c == chQuote || c == chDoubleQuote) {
         quote = c;
       }
+      if (c == chSlash && s.unitAt(i + 1) == chStar) {
+        final close = s.indexFrom('*/', i + 2);
+        i = close < 0 ? len : close + 2;
+        continue;
+      }
       // A spaced `//` comment ends the declaration text.
       if (c == chSlash &&
           i + 1 < len &&

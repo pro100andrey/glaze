@@ -42,7 +42,7 @@ const _typeBit = 2;
 const _litBit = 4;
 const _fnBit = 8;
 const _keyBit = 16;
-const _tableBit = 32; // a table name follows
+const _tableBit = 32; // a table or procedure name follows
 
 final _words = WordTable.combine(
   const [
@@ -95,8 +95,9 @@ final _words = WordTable.combine(
     (['key'], _keyBit),
     (
       [
-        'delete', 'exists', 'from', 'insert', 'into', 'join', 'merge', //
-        'on', 'table', 'update', 'using',
+        'delete', 'exec', 'execute', 'exists', 'from', 'identity_insert', //
+        'insert', 'into', 'join', 'merge', 'on', 'proc', 'procedure', 'table',
+        'update', 'using',
       ],
       _tableBit,
     ),
@@ -121,7 +122,7 @@ bool _endsBeforeTable(TokenScanner s) {
     end--;
   }
   var from = end;
-  while (from > 0 && end - from < 7 && isIdentPartUnit(s.unitAt(from - 1))) {
+  while (from > 0 && end - from < 16 && isIdentPartUnit(s.unitAt(from - 1))) {
     from--;
   }
   return end > from && (s.lookupRange(_words, from, end) & _tableBit) != 0;
@@ -154,7 +155,9 @@ final class _SqlLexer extends Lexer {
     }
     LexStateNode? result;
     if (frame != null && frame.mode == _tableNext) {
-      line._tableFollows = true;
+      line
+        .._tableFollows = true
+        .._tableList = true;
       result = line.code();
     } else if (frame != null) {
       final open = switch (frame.mode) {
@@ -181,6 +184,9 @@ final class _Line {
   // Whether only blanks and comments follow the last `FROM` or the like.
   var _tableFollows = false;
 
+  // Whether a comma leads to another table, as after `FROM #a x`.
+  var _tableList = false;
+
   // Whether `\'` escapes on this line: `null` until a string needs to know.
   bool? _backslashQuotes;
 
@@ -189,6 +195,7 @@ final class _Line {
     value = false;
     _noBracketClose = false;
     _tableFollows = false;
+    _tableList = false;
     _backslashQuotes = null;
   }
 
@@ -347,7 +354,11 @@ final class _Line {
       }
       s.emit(TokenKind.keyword, end);
       value = false;
-      _tableFollows = (tag & _tableBit) != 0;
+      if (length == 4 && s.hasLowerAt('from', start)) {
+        _tableList = true;
+      } else if (length != 2 || !s.hasLowerAt('as', start)) {
+        _tableList = false;
+      }
     } else if ((tag & _typeBit) != 0) {
       s.emit(TokenKind.type, end);
     } else if ((tag & _litBit) != 0) {
@@ -355,6 +366,7 @@ final class _Line {
     } else {
       s.emit(TokenKind.plain, end);
     }
+    _tableFollows = (tag & _tableBit) != 0;
     return null;
   }
 
@@ -501,7 +513,11 @@ final class _Line {
     if (s.unitAt(end - 1) != chComma) {
       return false;
     }
-    // `FROM a, #b`, but not `id INT, #the key`.
+    if (_tableList) {
+      return true;
+    }
+    // The list may have begun on an earlier line: `a, #b`, but not
+    // `id INT, #the key`.
     final next = s.skipBlanks(to);
     final after = s.unitAt(next);
     return next >= s.length ||

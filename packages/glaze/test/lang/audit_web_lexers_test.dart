@@ -283,12 +283,23 @@ void main() {
     });
   });
 
+  test('comments do not decide what a declaration is', () {
+    final (lines, _) = _lex(
+      cssLanguage,
+      "@media x {\n  a:hover /* don't */ { content: 'x'; }\n}",
+    );
+    expect(lines[1].first, startsWith('a'));
+    expect(lines[1].first, isNot(endsWith(':property')));
+    expect(lines[1], contains('content:property'));
+  });
+
   test('stops inside strings do not decide what a declaration is', () {
     for (final source in const [
       '.a { content:" // "; }',
       '.a { content:"{"; }',
       r".a { content:'\'{'; }",
       ".a { content:it's; }",
+      ".a { content: b /* don't; */; }",
     ]) {
       final (lines, _) = _lex(cssLanguage, source);
       expect(lines.single, contains('content:property'), reason: source);

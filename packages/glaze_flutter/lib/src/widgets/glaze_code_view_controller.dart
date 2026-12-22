@@ -54,9 +54,9 @@ final class GlazeCodeViewController {
     if (!verticalController.hasClients || _lineCount == 0 || _lineExtent <= 0) {
       return 0;
     }
-    if (_rows case final rows?) {
+    if (_rows?.call() case final rows? when rows.isNotEmpty) {
       final top = verticalController.offset;
-      for (final row in rows()) {
+      for (final row in rows) {
         if (row.offset + row.height > top + _epsilon) {
           return row.line;
         }
@@ -75,10 +75,10 @@ final class GlazeCodeViewController {
       return 0;
     }
     final pos = verticalController.position;
-    if (_rows case final rows?) {
+    if (_rows?.call() case final rows? when rows.isNotEmpty) {
       final bottom = pos.pixels + pos.viewportDimension;
       var last = 0;
-      for (final row in rows()) {
+      for (final row in rows) {
         if (row.offset < bottom - _epsilon) {
           last = row.line;
         }
@@ -136,10 +136,20 @@ final class GlazeCodeViewController {
       return;
     }
     final rows = provider();
+    final pos = verticalController.position;
     if (rows.isEmpty) {
+      // The code is scrolled away: go where it is about to be, then look again.
+      if (step == 0) {
+        _step(
+          _targetOffsetForLine(line, alignment),
+          line,
+          alignment,
+          ticket,
+          1,
+        );
+      }
       return;
     }
-    final pos = verticalController.position;
     GlazeRowExtent? target;
     var height = 0.0;
     for (final row in rows) {
@@ -155,17 +165,23 @@ final class GlazeCodeViewController {
       pos.minScrollExtent,
       pos.maxScrollExtent,
     );
-    if ((to - pos.pixels).abs() >= _epsilon) {
+    if (target != null && (to - pos.pixels).abs() < _epsilon) {
+      return;
+    }
+    _step(to, line, alignment, ticket, step + 1);
+  }
+
+  /// Jumps to offset [to] and goes on with [step] of the [_seek] after a frame.
+  void _step(double to, int line, double alignment, int ticket, int step) {
+    if ((to - verticalController.offset).abs() >= _epsilon) {
       _jumping = true;
       verticalController.jumpTo(to);
       _jumping = false;
-    } else if (target != null) {
-      return;
     }
-    if (step < _maxSeekSteps) {
+    if (step <= _maxSeekSteps) {
       _seeking = true;
       WidgetsBinding.instance
-        ..addPostFrameCallback((_) => _seek(line, alignment, ticket, step + 1))
+        ..addPostFrameCallback((_) => _seek(line, alignment, ticket, step))
         ..ensureVisualUpdate();
     }
   }
@@ -212,19 +228,19 @@ final class GlazeCodeViewController {
     if (_rows case final rows?) {
       final target = line.clamp(0, _lineCount - 1);
       final mounted = rows();
-      if (mounted.isEmpty) {
-        return Future.value();
-      }
-      final anchor = mounted.firstWhere(
-        (row) => row.line >= target,
-        orElse: () => mounted.last,
-      );
       final pos = verticalController.position;
-      final estimate =
-          anchor.offset +
-          (target - anchor.line) * _lineExtent -
-          pos.viewportDimension * alignment;
-      final to = estimate.clamp(pos.minScrollExtent, pos.maxScrollExtent);
+      var to = _targetOffsetForLine(target, alignment);
+      if (mounted.isNotEmpty) {
+        final anchor = mounted.firstWhere(
+          (row) => row.line >= target,
+          orElse: () => mounted.last,
+        );
+        to =
+            (anchor.offset +
+                    (target - anchor.line) * _lineExtent -
+                    pos.viewportDimension * alignment)
+                .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+      }
       _seeking = false;
       return verticalController
           .animateTo(to, duration: duration, curve: curve)

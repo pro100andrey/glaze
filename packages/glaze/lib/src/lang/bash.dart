@@ -281,6 +281,7 @@ final class _Line {
     nameNext = false;
     inTest = false;
     expectIn = false;
+    caseIn = false;
     _noPatternBefore = 0;
     _depthFrame = null;
     _depthKnown = 0;
@@ -296,6 +297,7 @@ final class _Line {
   var nameNext = false;
   var inTest = false;
   var expectIn = false;
+  var caseIn = false;
   var _noPatternBefore = 0;
 
   LexStateNode? _depthFrame;
@@ -519,8 +521,8 @@ final class _Line {
     } else if (expectIn && s.isWord(start, end, 'in') && whole) {
       expectIn = false;
       s.emit(TokenKind.keyword, end);
-      if (frame?.mode == _case) {
-        commandStarts = true;
+      if (caseIn && frame?.mode == _case) {
+        commandStarts = true; // a pattern, unlike the words of `for x in`
       }
     } else if ((s.isWord(start, end, '{') || s.isWord(start, end, '}')) &&
         whole) {
@@ -544,6 +546,7 @@ final class _Line {
             s.isWord(start, end, 'for') ||
             s.isWord(start, end, 'select') ||
             s.isWord(start, end, 'case');
+        caseIn = s.isWord(start, end, 'case');
         // Inside `$(...)` the `)` of a pattern must not end the substitution.
         if (s.isBalancedGuest) {
           if (s.isWord(start, end, 'case')) {

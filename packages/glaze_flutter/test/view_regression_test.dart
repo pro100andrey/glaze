@@ -302,6 +302,44 @@ void main() {
     expect(controller.lastVisibleLine, greaterThanOrEqualTo(3));
   });
 
+  testWidgets('a wrapped sliver out of view can be scrolled to', (
+    tester,
+  ) async {
+    for (final animate in [false, true]) {
+      final controller = GlazeCodeViewController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        app(
+          CustomScrollView(
+            key: UniqueKey(),
+            controller: controller.verticalController,
+            slivers: [
+              const SliverToBoxAdapter(child: SizedBox(height: 900)),
+              SliverGlazeCode.highlighted(
+                Language.plain.highlight(wrapped),
+                softWrap: true,
+                metricsController: controller,
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (animate) {
+        final done = controller.animateToLine(80);
+        await tester.pumpAndSettle();
+        await done;
+      } else {
+        controller.scrollToLine(80);
+        await tester.pumpAndSettle();
+      }
+      expect(controller.firstVisibleLine, lessThanOrEqualTo(80));
+      expect(controller.lastVisibleLine, greaterThanOrEqualTo(80));
+      expect(find.byType(GlazeCodeView), findsNothing);
+      expect(paragraph(tester, 'needle').attached, isTrue);
+    }
+  });
+
   testWidgets('a wrapped seek yields to the user', (tester) async {
     final controller = GlazeCodeViewController();
     addTearDown(controller.dispose);

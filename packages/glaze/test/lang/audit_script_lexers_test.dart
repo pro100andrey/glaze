@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:glaze/glaze.dart';
 import 'package:glaze/lexer.dart';
 import 'package:test/test.dart';
 
@@ -87,6 +88,13 @@ void main() {
         _kind('bash', r'x=$(case $y in a) echo 1;; esac)', 0, 'echo'),
         TokenKind.function,
       );
+      final list = _lex(
+        'bash',
+        'x=\$(case \$y in\n  a) for f in if done; do echo 1; done;;\nesac)\nls',
+      );
+      expect(list[1], isNot(contains((TokenKind.keyword, 'if'))));
+      expect(list[1], contains((TokenKind.function, 'echo')));
+      expect(list[3], [(TokenKind.function, 'ls')]);
     });
 
     test('continuation and array lines are not commands', () {
@@ -290,6 +298,65 @@ void main() {
     }
   });
 
+  test('fuzz: a fenced guest reads like the same code on its own', () {
+    const fragments = [
+      'a', '=', '"', "'", '`x', '<<EOF', 'EOF', '#', '//', '/*', '*/', '(', //
+      ')', '{', '}', '<b>', ' ', '  ', '1', r'$x', r'${', 'é', '\u{1F680}',
+      '"""',
+      'end',
+      'if',
+      'def',
+      '--',
+      '=begin',
+      '=end',
+      r'\',
+      '|',
+      ':',
+      '-',
+      '@',
+    ];
+    // These read a line differently from its start or by what is around it.
+    const skipped = {'markdown', 'php', 'http'};
+    final guests = [
+      for (final language in LanguageRegistry.standard.all)
+        if (language != Language.plain && !skipped.contains(language.name))
+          language,
+    ];
+    List<TokenKind> kinds(Highlighted h, int line) => [
+      for (final token in h.lineTokens(line).toTokens(h.lineText(line)))
+        ...List.filled(token.text.length, token.kind),
+    ];
+    final rng = Random(11);
+    for (var n = 0; n < 6000; n++) {
+      final guest = guests[rng.nextInt(guests.length)];
+      final prefix = const ['> ', '   ', '> > ', '>   '][rng.nextInt(4)];
+      final lines = [
+        for (var i = rng.nextInt(5); i >= 0; i--)
+          'x${[
+                for (var k = rng.nextInt(7); k >= 0; k--) //
+                fragments[rng.nextInt(fragments.length)],
+              ].join()}'
+              .substring(rng.nextInt(2)),
+      ]..removeWhere((line) => line.trim().isEmpty);
+      // The first line of a source has rules of its own.
+      final alone = guest.highlight(['', ...lines].join('\n'));
+      final fenced = _lang('markdown').highlight(
+        [
+          '',
+          '$prefix```${guest.name}',
+          for (final line in lines) '$prefix$line',
+        ].join('\n'),
+      );
+      for (var i = 0; i < lines.length; i++) {
+        expect(
+          kinds(fenced, i + 2).skip(prefix.length),
+          kinds(alone, i + 1),
+          reason: '${guest.name} "$prefix" $lines line $i',
+        );
+      }
+    }
+  });
+
   test('markdown: tokens behind a prefix are joined and in order', () {
     final lines = _lex(
       'markdown',
@@ -399,6 +466,11 @@ void main() {
         'SELECT a FROM b JOIN #a ON #a.id = #b.id',
         'SELECT a FROM b, #c',
         'SELECT a FROM #b, #c WHERE a = 1',
+        'SELECT * FROM #a a, #b b WHERE a.id = b.id',
+        'SELECT * FROM x AS y, #b AS b JOIN c ON b.id = c.id',
+        'CREATE PROCEDURE #p AS SELECT 1',
+        'create proc #p @a int as select 1',
+        'SET IDENTITY_INSERT #t ON',
         'CREATE INDEX ix ON #t(id)',
         'INSERT #t VALUES (1)',
         'DELETE #t WHERE a = 1',
@@ -419,6 +491,7 @@ void main() {
         '#drop table t',
         'SELECT 1 # total from last year',
         'id INT, #the key',
+        'SELECT a FROM t ORDER BY a, #then the rest',
         'id INT, # the key',
         'SELECT #first column',
       ]) {

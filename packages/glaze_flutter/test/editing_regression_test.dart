@@ -56,6 +56,35 @@ void main() {
     expect(edited, await fresh(tester, controller.text));
   });
 
+  testWidgets('a line styled from a guess is restyled when an edit drops it', (
+    tester,
+  ) async {
+    final search = GlazeSearchController();
+    final lines = List.filled(4000, 'final y = 1;')
+      ..[1] = '/*'
+      ..[3500] = 'final needle = 1;';
+    final controller = GlazeEditingController(
+      text: lines.join('\n'),
+      language: dartLanguage,
+      searchController: search,
+    );
+    addTearDown(controller.dispose);
+    addTearDown(search.dispose);
+    search.attachHighlighter(controller.highlighter);
+    final build = await builder(tester, controller);
+    build();
+    controller.text = 'a${controller.text}';
+    build();
+    // Only the far line is built, long before catch-up gets there.
+    search.setQuery('needle');
+    build();
+    controller.text = 'a${controller.text}';
+    expect(controller.highlighter.corrections, greaterThan(0));
+    search.setQuery('');
+    final edited = build();
+    expect(edited, await fresh(tester, controller.text));
+  });
+
   testWidgets('two edits before one build both restyle', (tester) async {
     final controller = GlazeEditingController(
       text: 'a\nfinal q = 2;\nfinal y = 1;\nz',

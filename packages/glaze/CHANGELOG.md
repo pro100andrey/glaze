@@ -39,7 +39,8 @@
 
 - `tsxLanguage`.
 - `Highlighter.version`, which changes with every edit.
-- `Highlighter.corrections`, which counts the guesses found wrong.
+- `Highlighter.corrections`, which grows when lines read earlier may have changed
+  without being edited.
 - `indexOfAny` on `Highlighted`, `Highlighter`, `SourceDocument`, and
   `EditableSourceDocument`: searches a line for any character of a table without
   allocating.

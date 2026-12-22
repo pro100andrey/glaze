@@ -113,6 +113,9 @@ final class GlazeEditingController extends TextEditingController {
   late LineStates _lineStates;
   var _overlaysStale = false;
 
+  // [Highlighter.corrections] that [_lineSpans] reflect.
+  var _seenCorrections = 0;
+
   /// Number of unknown checkpoints lexed via `skipLine` per frame callback.
   final int checkpointsPerFrame;
 
@@ -214,6 +217,7 @@ final class GlazeEditingController extends TextEditingController {
       registry: _registry,
       onCorrected: _handleCorrected,
     );
+    _seenCorrections = 0;
     _lineStates = LineStates(_document, _language, registry: _registry);
     _invalidateAllSpans();
     _scheduleCatchUp();
@@ -324,6 +328,7 @@ final class GlazeEditingController extends TextEditingController {
     if (_disposed) {
       return;
     }
+    _seenCorrections++;
     _cachedRootSpan = null;
     final from = startLine.clamp(0, _lineSpans.length);
     final to = endLine.clamp(from, _lineSpans.length);
@@ -411,6 +416,13 @@ final class GlazeEditingController extends TextEditingController {
     final nextText = value.text;
     if (nextText != _syncedText) {
       _syncDocument(nextText);
+    }
+    if (_seenCorrections != _highlighter.corrections) {
+      // An edit gave guesses up. The states of these lines may be the same as
+      // before, but their spans may come from a guess.
+      _seenCorrections = _highlighter.corrections;
+      _cachedRootSpan = null;
+      _lineSpans.fillRange(0, _lineSpans.length);
     }
 
     final effectiveTheme = _themeOverride ?? GlazeTheme.of(context);

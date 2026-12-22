@@ -419,6 +419,9 @@ extension _HighlighterSlab on Highlighter {
     }
     _barrier = barrier > _store.length ? _store.length : barrier;
     final droppedGuesses = _dropGuesses(kept.head);
+    if (droppedGuesses) {
+      _corrections++;
+    }
     final start = edit.start;
     if (_cursor >= start) {
       _cursor = -1;

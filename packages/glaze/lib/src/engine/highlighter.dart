@@ -226,11 +226,12 @@ final class Highlighter {
   int get version => _version;
   var _version = 0;
 
-  /// Number of guesses found wrong so far.
+  /// Number of times lines read earlier may have changed without being edited.
   ///
   /// Lines far below the last known state are lexed from a guess until catch-up
-  /// reaches them. [onCorrected] reports each wrong guess once, to its owner;
-  /// this counter tells anybody else that lines read earlier may have changed.
+  /// reaches them. The counter grows with every guess found wrong, which
+  /// [onCorrected] reports as well, and with every edit that gives guesses up,
+  /// which nothing else reports.
   int get corrections => _corrections;
   var _corrections = 0;
 
