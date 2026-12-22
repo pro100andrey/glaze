@@ -1,0 +1,21 @@
+name: glaze
+description: >-
+  Extreme-performance, zero-allocation pure Dart syntax highlighting with a
+  packed 32-bit token tape, hash-consed state DAG, lazy incremental
+  Highlighter, and flat isolate-transferable Highlighted snapshots.
+version: 0.1.0
+homepage: https://github.com/pro100andrey/glaze/tree/main/packages/glaze
+
+environment:
+  sdk: ^3.13.0
+
+resolution: workspace
+
+# Zero runtime dependencies: pure Dart across VM, AOT, Wasm, and JS.
+
+dev_dependencies:
+  # The Dart SDK's own scanner, used only by test/oracle/dart_oracle_test.dart.
+  _fe_analyzer_shared: any
+  path: ^1.9.1
+  pro_lints: ^6.2.0
+  test: ^1.32.0

@@ -22,10 +22,12 @@ own rules and checks belong outside these markers.
 
 ## Repository Checks and Rules
 
-- Run verification through `xtask`:
-  - `dart run tool/xtask.dart check` — validates `xtask.yaml`, checks formatting, runs `dart analyze --fatal-infos`, and runs the test suite.
-  - `dart run tool/xtask.dart bench` — compiles and runs the AOT throughput benchmark and the VM Service allocation check.
-- `glaze` is pure Dart with **zero runtime dependencies** (`pubspec.yaml` has no `dependencies:` section).
-- **Zero `RegExp` in `lib/`**: every scanner, number parser, directive matcher, and shebang parser uses direct code-unit loops.
+- This repository is a Dart pub workspace containing:
+  - `packages/glaze` — pure Dart core with **zero runtime dependencies** (`packages/glaze/pubspec.yaml` has no `dependencies:` section).
+  - `packages/glaze_flutter` — Flutter companion package (themes via `theme_extensions_builder`, `GlazeSpanBuilder`, controllers, widgets, and render primitives).
+- Run verification through `xtask` from the repository root:
+  - `dart run tool/xtask.dart check` — validates `xtask.yaml`, checks formatting, runs `dart analyze --fatal-infos`, and runs both `packages/glaze` and `packages/glaze_flutter` test suites.
+  - `dart run tool/xtask.dart bench` — compiles and runs the AOT throughput benchmark and the VM Service allocation check for `packages/glaze`.
+- **Zero `RegExp` in `lib/`**: every scanner, number parser, directive matcher, shebang parser, search, and word classifier in `packages/*/lib/` uses direct code-unit loops.
 - **Portable 30-bit bitwise math**: never shift by 32 or more bits in code that must run under `dart2js` / `dart2wasm` as well as the Dart VM and AOT.
 - Every public API member requires a doc comment (`public_member_api_docs: true`).

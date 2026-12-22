@@ -10,21 +10,24 @@ tasks:
     run: [dart, run, tool/xtask.dart, --validate]
 
   get:
-    desc: resolve dev dependencies
-    run: [dart, pub, get]
+    desc: resolve workspace dependencies
+    run: [flutter, pub, get]
 
   format:
-    desc: check formatting across lib, test, tool, and benchmark
+    desc: check formatting across workspace packages and tool
     gate: [quick, check]
     run:
       - dart
       - format
       - --output=none
       - --set-exit-if-changed
-      - lib
-      - test
+      - packages/glaze/lib
+      - packages/glaze/test
+      - packages/glaze/benchmark
+      - packages/glaze/example
+      - packages/glaze_flutter/lib
+      - packages/glaze_flutter/test
       - tool
-      - benchmark
 
   analyze:
     desc: run static analysis with fatal infos
@@ -32,11 +35,19 @@ tasks:
     needs: [get]
     run: [dart, analyze, --fatal-infos]
 
-  test:
-    desc: run unit, oracle, and invariant test suites
+  test-glaze:
+    desc: run glaze unit, oracle, and invariant test suites
     gate: [check]
     needs: [get]
+    in: packages/glaze
     run: [dart, test, --reporter=expanded]
+
+  test-flutter:
+    desc: run glaze_flutter unit and widget test suites
+    gate: [check]
+    needs: [get]
+    in: packages/glaze_flutter
+    run: [flutter, test, --reporter=expanded]
 
   bench:
     desc: compile and run AOT throughput and VM Service allocation benchmarks

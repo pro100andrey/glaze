@@ -136,7 +136,12 @@ Future<void> main() async {
     return c.future;
   }
 
-  final workerFile = File('benchmark/_alloc_worker.dart').absolute;
+  final localWorker = File('benchmark/_alloc_worker.dart');
+  final workerFile =
+      (localWorker.existsSync()
+              ? localWorker
+              : File('packages/glaze/benchmark/_alloc_worker.dart'))
+          .absolute;
   final worker = await Isolate.spawnUri(
     workerFile.uri,
     const [],

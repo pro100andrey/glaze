@@ -361,7 +361,10 @@ String? _checkInvariants(
 
 List<String> _libDartFiles() {
   final out = <String>[];
-  for (final entity in Directory('lib').listSync(recursive: true)) {
+  final root = Directory('lib').existsSync()
+      ? Directory('lib')
+      : Directory('packages/glaze/lib');
+  for (final entity in root.listSync(recursive: true)) {
     if (entity is File && entity.path.endsWith('.dart')) {
       out.add(entity.path);
     }

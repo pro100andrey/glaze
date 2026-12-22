@@ -17,7 +17,7 @@ Future<int> _bench(VerbContext c) async {
       'dart',
       'compile',
       'exe',
-      'benchmark/glaze_benchmark.dart',
+      'packages/glaze/benchmark/glaze_benchmark.dart',
       '-o',
       exePath,
     ]);
@@ -28,12 +28,14 @@ Future<int> _bench(VerbContext c) async {
     if (runCode != 0) {
       return ExitCode.taskFailed;
     }
-    final allocFile = File('${c.root}/benchmark/alloc_benchmark.dart');
+    final allocFile = File(
+      '${c.root}/packages/glaze/benchmark/alloc_benchmark.dart',
+    );
     if (allocFile.existsSync()) {
       final allocCode = await c.run([
         'dart',
         'run',
-        'benchmark/alloc_benchmark.dart',
+        'packages/glaze/benchmark/alloc_benchmark.dart',
       ]);
       if (allocCode != 0) {
         return ExitCode.taskFailed;

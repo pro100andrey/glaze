@@ -198,8 +198,9 @@ List<String> _unknownDisagreements(String label, String source) {
 
 List<String> _repoDartFiles() {
   final files = <String>[];
+  final base = Directory('lib').existsSync() ? '.' : 'packages/glaze';
   for (final dirName in ['lib', 'test', 'tool', 'benchmark']) {
-    final dir = Directory(dirName);
+    final dir = Directory(p.join(base, dirName));
     if (!dir.existsSync()) {
       continue;
     }

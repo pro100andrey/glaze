@@ -1,0 +1,25 @@
+name: glaze_flutter
+description: >-
+  High-performance Flutter widgets, TextSpan builders, editing/streaming
+  controllers, virtualized code views, and ThemeExtension themes for glaze.
+version: 0.1.0
+homepage: https://github.com/pro100andrey/glaze/tree/main/packages/glaze_flutter
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.24.0"
+
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  glaze: ^0.1.0
+  theme_extensions_builder_annotation: ^7.5.0
+
+dev_dependencies:
+  build_runner: ^2.16.0
+  flutter_test:
+    sdk: flutter
+  pro_lints: ^6.2.0
+  theme_extensions_builder: ^7.5.0

@@ -1,0 +1,14 @@
+include: package:pro_lints/recommended.yaml
+
+analyzer:
+  exclude:
+    - "**/*.g.theme.dart"
+    - build/**
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+
+linter:
+  rules:
+    public_member_api_docs: true
