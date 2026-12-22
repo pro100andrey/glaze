@@ -32,6 +32,95 @@ List<int> _wrongLines(Highlighter h, String text, [int from = 0, int? to]) {
   ];
 }
 
+/// Random near-by edits, reads and catch-ups of C code with few comment marks,
+/// where a line depends on lines far above it. Returns the first line that ends
+/// up wrong, either in the highlighter or for an owner that keeps the lines it
+/// has read until [Highlighter.onCorrected] names them, or `null`.
+String? _fuzzOwner(int seed) {
+  final r = Random(seed);
+  const code = ['int x;', '"a"', '// c', '', 'f();', 'int y; /* z */'];
+  String line() => switch (r.nextInt(24)) {
+    0 => '/*',
+    1 => '*/',
+    _ => code[r.nextInt(code.length)],
+  };
+  final size = 1 + r.nextInt(r.nextBool() ? 700 : 260);
+  final lines = [for (var i = 0; i < size; i++) line()];
+  if (r.nextBool()) {
+    lines[0] = '/*';
+  }
+  final document = r.nextBool()
+      ? EditableSourceDocument(lines.join('\n'))
+      : null;
+  final seen = <int, List<Token>>{};
+  final h = Highlighter(
+    cLanguage,
+    document ?? SourceDocument.fromString(lines.join('\n')),
+    checkpointInterval: 4 << r.nextInt(5),
+    speculateAfter: r.nextInt(3) == 0 ? r.nextInt(4) : 0,
+    cachedLines: 8 << r.nextInt(6),
+    onCorrected: (from, to) =>
+        seen.removeWhere((line, _) => line >= from && line < to),
+  );
+  var focus = r.nextInt(size);
+  int near() {
+    if (r.nextInt(3) == 0) {
+      focus = r.nextInt(lines.length);
+    }
+    return max(0, min(lines.length - 1, focus + r.nextInt(31) - 15));
+  }
+
+  for (var n = 3 + r.nextInt(14); n > 0; n--) {
+    final op = r.nextInt(8);
+    if (op < 3) {
+      final from = near();
+      final count = r.nextInt(3) == 0 ? 1 + r.nextInt(12) : 1;
+      for (var i = from; i < from + count && i < lines.length; i++) {
+        final tokens = h.tokens(i);
+        seen[i] = tokens;
+      }
+    } else if (op < 5) {
+      h.catchUp(r.nextInt(3) == 0 ? _never : 1 + r.nextInt(6));
+    } else {
+      final from = near();
+      final inPlace = r.nextBool();
+      final few = r.nextInt(4) == 0 ? 90 : 3;
+      final to = from + (inPlace ? 1 : r.nextInt(few));
+      final end = min(to, lines.length);
+      final next = [
+        for (var i = inPlace ? 1 : r.nextInt(few); i > 0; i--) line(),
+      ];
+      if (document == null) {
+        h.replaceLines(from, end, next);
+      } else if (next.isNotEmpty) {
+        final start = document.lineStart(from);
+        final stop = end == from
+            ? start
+            : document.lineStart(end - 1) + document.lineLength(end - 1);
+        final text = next.join('\n');
+        document.replaceRange(start, stop, end == from ? '$text\n' : text);
+      } else {
+        continue;
+      }
+      lines.replaceRange(from, end, next);
+      if (lines.isEmpty) {
+        lines.add('');
+      }
+      seen.clear();
+    }
+  }
+  h.catchUp(_never);
+  final truth = cLanguage.highlight(lines.join('\n'));
+  for (final MapEntry(key: line, value: tokens) in seen.entries) {
+    final expected = truth.lineTokens(line).toTokens(lines[line]);
+    if ('$tokens' != '$expected') {
+      return 'line $line as its owner has it';
+    }
+  }
+  final wrong = _wrongLines(h, lines.join('\n'));
+  return wrong.isEmpty ? null : 'lines $wrong';
+}
+
 const _fragments = [
   '/*', '*/', '"""', "'''", '`', '```\n', '```dart\n', '{', '}', '"', "'",
   '\n', '\n', '\n', '\n', 'x', 'ab ', ' ', '  ', '#', '--[[', ']]', //
@@ -210,6 +299,66 @@ void main() {
       expect(_wrongLines(h, lines.join('\n'), 30), isEmpty);
     });
 
+    test('an edit in place checks the lines guessed after it', () {
+      final lines = ['/*', for (var i = 0; i < 600; i++) 'int x$i = 1;'];
+      final text = lines.join('\n');
+      final edited = [...lines]..[5] = 'int y = 1;';
+      for (final document in [true, false]) {
+        final editable = document ? EditableSourceDocument(text) : null;
+        final h =
+            Highlighter(
+                cLanguage,
+                editable ?? SourceDocument.fromString(text),
+                speculateAfter: 0,
+              )
+              ..catchUp(_never)
+              ..lineTokens(5);
+        if (editable == null) {
+          h.update(edited.join('\n'));
+        } else {
+          final at = editable.lineStart(5);
+          editable.replaceRange(at, at + lines[5].length, edited[5]);
+        }
+        [450, 5].forEach(h.lineTokens);
+        h.catchUp(_never);
+        expect(_wrongLines(h, edited.join('\n')), isEmpty);
+      }
+    });
+
+    test('lines a split leaf leaves behind lose their guess', () {
+      final lines = ['/*', for (var i = 0; i < 600; i++) 'int x$i = 1;'];
+      final document = EditableSourceDocument(lines.join('\n'));
+      final h = Highlighter(cLanguage, document, speculateAfter: 0)
+        ..lineTokens(300);
+      document.insert(document.lineStart(300), '\n' * 40);
+      h.catchUp(_never);
+      lines.insertAll(300, List.filled(40, ''));
+      expect(_wrongLines(h, lines.join('\n')), isEmpty);
+    });
+
+    test('a guess that replaces another one is reported', () {
+      final corrected = <(int, int)>[];
+      final lines = ['/*', for (var i = 0; i < 100; i++) 'int x$i = 1;'];
+      final h = Highlighter(
+        cLanguage,
+        SourceDocument.fromString(lines.join('\n')),
+        checkpointInterval: 8,
+        speculateAfter: 0,
+        onCorrected: (from, to) => corrected.add((from, to)),
+      );
+      for (var i = 0; i < 2; i++) {
+        h
+          ..replaceLines(40, 41, ['/*'])
+          ..lineTokens(50);
+      }
+      corrected.clear();
+      final before = h.corrections;
+      // Reads on through line 48, guessed to be code, from inside a comment.
+      [47, 52].forEach(h.lineTokens);
+      expect(corrected, [(48, 56)]);
+      expect(h.corrections, before + 1);
+    });
+
     test('an edit of nothing changes nothing', () {
       final h = Highlighter.fromString(cssLanguage, 'a\n/*\nb\nc')
         ..catchUp(_never)
@@ -267,6 +416,12 @@ void main() {
   });
 
   group('differential fuzz', () {
+    test('near-by edits of code with comments far apart', () {
+      for (var seed = 0; seed < 6000; seed++) {
+        expect(_fuzzOwner(seed), isNull, reason: 'seed $seed');
+      }
+    });
+
     for (final scale in [12, 60, 500]) {
       test('documents of up to $scale fragments', () {
         final runs = scale == 500 ? 550 : 1100;

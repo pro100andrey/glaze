@@ -7,9 +7,10 @@
 - `GlazeEditingController`: highlighting stays correct after successive edits
   and edits that change the lexer state of later lines; CRLF text keeps its
   length; search highlights and `overlaysForLine` overlays follow edits and
-  shifted lines; catch-up finishes without user input.
+  shifted lines; catch-up finishes without user input; an edit during a search
+  notifies listeners once.
 - `GlazeSearchController`: matches follow edits made through the editing
-  controller; a repeated `setQueryAsync` returns the pending search.
+  controller, and so does the active one; a repeated `setQueryAsync` returns the pending search.
 - Web: `GlazeIsolate` and `setQueryAsync` no longer call `Isolate.run`.
 - Spans and overlays never split a surrogate pair.
 - Views: code stays left to right under RTL; wide (East Asian) and styled lines
@@ -17,7 +18,8 @@
   match is revealed on mount and on repeated navigation; soft-wrapped rows are
   scrolled to by their measured height, and yield to the user's own scrolling;
   bracket colors and caches follow source, highlighter, and `registry` changes;
-  narrow layouts clip instead of overflowing.
+  narrow layouts clip instead of overflowing; rows are as tall as text in the
+  ambient `DefaultTextStyle` and with the platform's text spacing.
 - Selection: `SelectionArea` works when content appears after mount or the
   selection controller is swapped; selection handles are anchored.
 - `GlazeCodeBlock`: the copy button works from the keyboard; streaming rebuilds
@@ -30,6 +32,8 @@
 ### Performance
 
 - Search and bracket depths of a 100,000-line file take about half the time.
+- `GlazeSearchController.refresh` searches only the edited lines of an
+  `EditableSourceDocument`, so typing during a search no longer scans the file.
 - A view over a caller's `Highlighter` measures line widths again only when the
   highlighter was edited, and only of the edited lines when it reads an
   `EditableSourceDocument`.

@@ -263,9 +263,36 @@ extension _HighlighterSlab on Highlighter {
     final guesses = _guesses ??= <int, int>{};
     final was = guesses[k];
     if (was != null && was != state.id) {
-      _forget(k);
+      _correct(k);
     }
     guesses[k] = state.id;
+  }
+
+  /// Forgets the lines lexed from the wrong guess at [k] and says so.
+  void _correct(int k) {
+    final from = _store.lineOf(k);
+    final to = k + 1 < _store.length ? _store.lineOf(k + 1) : lineCount;
+    _forget(k);
+    _corrections++;
+    onCorrected?.call(from, to);
+  }
+
+  /// Takes back the frontier from before an edit in place that turned out to
+  /// change no state after it.
+  void _restoreKnown() {
+    final from = _known;
+    final to = _priorKnown;
+    _priorKnown = 0;
+    if (to <= from) {
+      return;
+    }
+    _known = to;
+    _barrier = _priorBarrier;
+    if (_guesses?.isNotEmpty ?? false) {
+      for (var k = from; k < to; k++) {
+        _check(k, _store[k]);
+      }
+    }
   }
 
   void _forget(int k) {
@@ -284,11 +311,7 @@ extension _HighlighterSlab on Highlighter {
     }
     final guess = guesses.remove(k);
     if (guess != null && guess != state) {
-      final from = _store.lineOf(k);
-      final to = k + 1 < _store.length ? _store.lineOf(k + 1) : lineCount;
-      _forget(k);
-      _corrections++;
-      onCorrected?.call(from, to);
+      _correct(k);
     }
   }
 
@@ -418,22 +441,28 @@ extension _HighlighterSlab on Highlighter {
       barrier = pending + kept.moved;
     }
     _barrier = barrier > _store.length ? _store.length : barrier;
-    final droppedGuesses = _dropGuesses(kept.head);
+    final leaf = edit.leaf;
+    final sameLayout = leaf.removed <= 1 && leaf.added == leaf.removed;
+    // Lines of a leaf that was split or joined now belong to other checkpoints,
+    // so its own guess no longer covers what was lexed from it.
+    final droppedGuesses = _dropGuesses(sameLayout ? kept.head : leaf.first);
+    var start = edit.start;
     if (droppedGuesses) {
       _corrections++;
+      if (!sameLayout && leaf.first < _store.length) {
+        final first = _store.lineOf(leaf.first);
+        start = first < start ? first : start;
+      }
     }
-    final start = edit.start;
     if (_cursor >= start) {
       _cursor = -1;
     }
-    final removed = edit.end - start;
+    final removed = edit.end - edit.start;
     // Lines lexed from a dropped guess stay in the cache with nothing left to
     // correct them, so they go together with the guess.
     if (edit.inserted == removed && removed > 0 && !droppedGuesses) {
       if (_unverifiedFrom == Highlighter._noLine) {
         final priorEnd = _peekVerifiedEndState(edit.end - 1);
-        final leaf = edit.leaf;
-        final sameLayout = leaf.removed <= 1 && leaf.added == leaf.removed;
         if (priorEnd >= 0 && sameLayout) {
           _editVerifyLine = edit.end - 1;
           _editPriorEndState = priorEnd;

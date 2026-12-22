@@ -489,8 +489,7 @@ final class _RubyLexer extends Lexer {
       return false;
     }
     if (!marked &&
-        (quote == 0 && !isUpperUnit(s.unitAt(i)) ||
-            (quote == 0 || !isName) && !_valueExpected(s))) {
+        (quote == 0 && !isUpperUnit(s.unitAt(i)) || !_valueExpected(s))) {
       return false;
     }
     final from = i;
@@ -507,6 +506,14 @@ final class _RubyLexer extends Lexer {
         return false;
       }
       i++;
+      // After a name it may as well append: `out <<", "`. A label in capitals
+      // or an argument after it tells a heredoc.
+      if (!marked &&
+          s.unitAt(i) != chComma &&
+          !_isCapitals(label) &&
+          !_valueExpected(s, afterName: false)) {
+        return false;
+      }
       if (quote == chQuote) {
         flags |= _raw;
       }
@@ -519,7 +526,21 @@ final class _RubyLexer extends Lexer {
     return true;
   }
 
-  bool _valueExpected(TokenScanner s) {
+  static bool _isCapitals(String label) {
+    for (var i = 0; i < label.length; i++) {
+      final u = label.codeUnitAt(i);
+      if (!isUpperUnit(u) && u != 0x5F && (i == 0 || !isDigitUnit(u))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Whether the text before [TokenScanner.pos] leaves room for a value.
+  ///
+  /// A name does when it may be a method taking the value as its argument,
+  /// unless [afterName] is off.
+  bool _valueExpected(TokenScanner s, {bool afterName = true}) {
     var i = s.pos - 1;
     var blank = false;
     while (i >= 0 && isBlankUnit(s.unitAt(i)) && s.pos - i < 64) {
@@ -547,7 +568,11 @@ final class _RubyLexer extends Lexer {
         return false;
       }
       final after = s.peek(1);
-      return blank && after != -1 && !isBlankUnit(after) && after != 0x3D;
+      return afterName &&
+          blank &&
+          after != -1 &&
+          !isBlankUnit(after) &&
+          after != 0x3D;
     }
     return u != 0x29 &&
         u != 0x5D &&

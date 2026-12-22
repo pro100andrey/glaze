@@ -3,6 +3,28 @@ library;
 
 import 'package:flutter/widgets.dart';
 
+/// The style `Text` paints a code row of [style] with in [context].
+///
+/// `Text` merges the ambient style and the text settings of the platform, so
+/// rows measured without them come out taller or shorter than what they show.
+TextStyle renderedCodeStyle(BuildContext context, TextStyle style) {
+  var ambient = DefaultTextStyle.of(context).style;
+  if (MediaQuery.boldTextOf(context)) {
+    ambient = ambient.merge(const TextStyle(fontWeight: FontWeight.bold));
+  }
+  final rendered = ambient.merge(style);
+  final height = MediaQuery.maybeLineHeightScaleFactorOverrideOf(context);
+  final letterSpacing = MediaQuery.maybeLetterSpacingOverrideOf(context);
+  final wordSpacing = MediaQuery.maybeWordSpacingOverrideOf(context);
+  return height == null && letterSpacing == null && wordSpacing == null
+      ? rendered
+      : rendered.copyWith(
+          height: height,
+          letterSpacing: letterSpacing,
+          wordSpacing: wordSpacing,
+        );
+}
+
 /// Resolves and caches `(lineHeight, charAdvance)` for a
 /// `(TextStyle, TextScaler)` pair so scrolling and rebuilds avoid repeated
 /// `TextPainter` allocations.

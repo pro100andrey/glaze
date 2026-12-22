@@ -457,11 +457,7 @@ final class Highlighter {
             _unverifiedFrom = _noLine;
             _dirtyMax = 0;
             _editVerifyLine = -1;
-            if (_priorKnown > _known) {
-              _known = _priorKnown;
-              _barrier = _priorBarrier;
-            }
-            _priorKnown = 0;
+            _restoreKnown();
           } else {
             _unverifiedFrom = at + 1;
           }
@@ -490,11 +486,7 @@ final class Highlighter {
           _unverifiedFrom = _noLine;
           _dirtyMax = 0;
           _editVerifyLine = -1;
-          if (_priorKnown > _known) {
-            _known = _priorKnown;
-            _barrier = _priorBarrier;
-          }
-          _priorKnown = 0;
+          _restoreKnown();
         } else {
           if (at == _editVerifyLine) {
             _editVerifyLine = -1;

@@ -242,6 +242,9 @@ void main() {
         r'my $a = $b / 2;',
         r'my $a = shift / 2;',
         'my \$a = \$b\n  / 2;',
+        'my \$a = f(1)\n  /2;',
+        'my \$a = \$b\n  /\$c;',
+        'my \$a = \$b\n  /(\$c + 1);',
         r'my $a = f($b) / $c;',
         r'$a /= 2;',
       ]) {
@@ -350,7 +353,7 @@ void main() {
 
   test('ocaml: @@ before a string and escaped quotes in comments', () {
     _expectCode('ocaml', r'let _ = failwith @@"say \"hi\""');
-    _expectCode('ocaml', r'let p = @"c:\"');
+    _expectCode('fsharp', r'let p = @"c:\"');
     _expectCode('ocaml', r'''(* '\"' *) let s = "x"''');
     _expectCode('ocaml', r'''(* '"' '\'' *) let s = "x"''');
   });
@@ -551,10 +554,52 @@ void main() {
   });
 
   group('ocaml', () {
-    test('(*) is an operator', () {
-      final lines = _lex('ocaml', 'List.fold_left (*) 1 xs\nlet y = 1');
+    test('(*) is an operator of F# and opens a comment in OCaml', () {
+      final lines = _lex('fsharp', 'List.fold (*) 1 xs\nlet y = 1');
       expect(lines[0], contains((TokenKind.operator, '(*)')));
       expect(lines[1], contains((TokenKind.keyword, 'let')));
+      expect(_lex('ocaml', '(*) let x = 1 (**)').single, [
+        (TokenKind.comment, '(*) let x = 1 (**)'),
+      ]);
+      _expectCode('fsharp', '(* (*) *)', word: 'let zz');
+      _expectCode('ocaml', '(* (*) *) *)', word: 'let zz');
+    });
+
+    test('// is an operator of OCaml only', () {
+      _expectCode('ocaml', 'let p = dir // "a"', word: 'let zz');
+      expect(_kind('ocaml', 'dir // file', 0, '//'), TokenKind.operator);
+      for (final name in ['fsharp', 'reason']) {
+        expect(_kind(name, 'x // y', 0, '// y'), TokenKind.comment);
+        expect(_kind(name, '/// y', 0, '/// y'), TokenKind.docComment);
+      }
+    });
+
+    test('Reason block comments nest', () {
+      final lines = _lex('reason', '/* a /* b */\nc */ switch (x) {');
+      expect(lines[1].first, (TokenKind.comment, 'c */'));
+      expect(lines[1], contains((TokenKind.keyword, 'switch')));
+      expect(_kind('reason', '/** a */', 0, '/** a */'), TokenKind.docComment);
+      expect(_kind('reason', '/**/ let', 0, '/**/'), TokenKind.comment);
+    });
+
+    test('F# records are no raw strings, OCaml variants no attributes', () {
+      final record = _lex('fsharp', '{| Name = 1 |}\nlet y = 1');
+      expect(record[0].map((t) => t.$1), isNot(contains(TokenKind.string)));
+      expect(_kind('ocaml', '{|a|}', 0, '{|a|}'), TokenKind.string);
+      expect(
+        _lex('ocaml', '[< `A | `B ]').single.map((t) => t.$1),
+        isNot(contains(TokenKind.annotation)),
+      );
+      expect(_kind('fsharp', '[<Literal>]', 0, '[<L'), TokenKind.annotation);
+      expect(_kind('ocaml', '[@inline]', 0, '[@i'), TokenKind.annotation);
+    });
+
+    test('keywords of the other dialects are names', () {
+      for (final word in ['default', 'return', 'select', 'use', 'switch']) {
+        expect(_kind('ocaml', 'f $word', 0, word), TokenKind.plain);
+      }
+      expect(_kind('fsharp', 'yield x', 0, 'yield'), TokenKind.keyword);
+      expect(_kind('fsharp', 'functor x', 0, 'functor'), TokenKind.plain);
     });
 
     test('F# verbatim and triple-quoted strings', () {
@@ -777,6 +822,34 @@ void main() {
     expect(_kind('ruby', 'x = a ?b :/c/', 0, 'c'), TokenKind.regex);
   });
 
+  test('ruby: << after a name appends a string that is no label', () {
+    for (final source in const [
+      'out <<", " unless out.empty?',
+      r'buf <<"\n"',
+      "line <<' '",
+      'line <<"text"',
+      'line <<"Hello"',
+      'f(x)<<"EOS"',
+      'line<<"EOS"',
+    ]) {
+      final lines = _lex('ruby', '$source\nzz = 1');
+      expect(lines[1].last, (TokenKind.number, '1'), reason: source);
+    }
+    for (final source in const [
+      'puts <<"EOS"',
+      "module_eval <<'.,.,', 'parser.y', 20",
+      'class_eval <<"end_eval", __FILE__',
+      'x = <<"text"',
+      'f(<<"text")',
+      'return <<"text"',
+      'puts <<-"text"',
+      "puts <<~' '",
+    ]) {
+      final lines = _lex('ruby', '$source\nzz = 1');
+      expect(lines[1].single.$1, TokenKind.string, reason: source);
+    }
+  });
+
   test('ruby: operator names, prefix ! and character literals', () {
     for (final source in [
       'def /(o) end',
@@ -856,7 +929,7 @@ void main() {
     const names =
         'bash ruby yaml toml ini dotenv dockerfile sql makefile powershell '
         'lua nix assembly http hcl haskell ocaml r log just diff meson ld '
-        'gitignore gomod cmake elixir perl';
+        'gitignore gomod cmake elixir perl fsharp reason';
     const fragments = [
       '((', '))', r'$((', r'$(', '(', ')', '{', '}', '[', ']', '[[', '=(', //
       '{{', '}}', '"', "'", '`', '"""', "'''", "''", r'\', r'$', r'${', '#{',

@@ -595,8 +595,12 @@ final class _PerlLexer extends Lexer {
       i--;
     }
     if (i < 0) {
+      // The line before is unknown, so only what no divisor starts with counts.
       final next = s.peek(1);
-      return next >= 0 && !isBlankUnit(next) && next != chEquals;
+      return next == chCaret ||
+          next == chBackslash ||
+          next == chOpenBracket ||
+          next == chOpenParen && s.peek(2) == chQuestion;
     }
     return switch (s.unitAt(i)) {
       chTilde || chOpenParen || chComma || chBang => true,

@@ -11,7 +11,7 @@ Extreme-performance, zero-allocation pure Dart syntax highlighting.
 
 ## Architecture
 
-One set of 57 stateless lexers powers both isolate-transferable batch snapshots
+One set of 59 stateless lexers powers both isolate-transferable batch snapshots
 and lazy incremental viewport highlighting:
 
 - **Packed 32-bit token tape (`LineTokens`)**: stores `(end << 8) | kind.index`
@@ -47,7 +47,7 @@ and lazy incremental viewport highlighting:
     `Uint32List(8192)` slabs (direct slab binding and warm-to-active
     promotion), a 4-way flat Clock slot cache with per-slot `(startState,
     endState)` O(1) edit convergence and immediate `isCaughtUp` restoration on
-    state-preserving edits, state-only `skipLine` across all 57 languages,
+    state-preserving edits, state-only `skipLine` across all 59 languages,
     speculative jumps with `onCorrected`, and live `EditableSourceDocument`
     listening.
   - `LanguageRegistry.byFile` and `byNameRange` perform zero-substring
@@ -141,20 +141,20 @@ const zigLanguage = Language(
 Register it with `LanguageRegistry.standard.fork()..register(zigLanguage)` for
 automatic detection and Markdown fenced block highlighting.
 
-## Built-in Languages (57 + `plain`)
+## Built-in Languages (59 + `plain`)
 
 - **Systems & Core**: `c`, `cpp`, `csharp`, `java`, `kotlin`, `groovy`,
   `swift`, `dart`, `javascript`, `typescript`, `tsx`, `rust`, `go`, `gomod`,
   `python`, `zig`, `objc`, `scala`, `glsl`, `wgsl`
 - **Functional & Scripting**: `ruby`, `lua`, `bash`, `elixir`, `haskell`,
-  `ocaml` (with F# & Reason), `powershell`, `perl`, `r`
+  `ocaml`, `fsharp`, `reason`, `powershell`, `perl`, `r`
 - **Data, API & Infrastructure**: `json`, `yaml`, `toml`, `ini`, `dotenv`,
   `sql`, `protobuf`, `graphql`, `hcl`, `nix`, `just`
 - **Low-level & Diff**: `assembly`, `ld`, `diff`
-- **Web, Markup, Build & Diagnostics**: `css`, `scss` (with Less), `html`, `php`, `vue`,
-  `svelte` (with Astro), `cmake`, `dockerfile`, `makefile`, `meson`, `markdown`, `http`,
-  `log`, `gitignore` (with `.gitattributes` & `CODEOWNERS`)
-- **Fallback**: `plain`
+- **Web, Markup, Build & Diagnostics**: `css`, `scss` (with Less), `html`,
+  `php`, `vue`, `svelte` (with Astro), `cmake`, `dockerfile`, `makefile`,
+  `meson`, `markdown`, `http`, `log`, `gitignore` (with `.gitattributes` &
+  `CODEOWNERS`)
 
 ## Benchmarks
 
@@ -209,7 +209,7 @@ round-trips:
 
 - `dart run tool/xtask.dart check` — validates `xtask.yaml`, checks formatting,
   runs `dart analyze --fatal-infos`, and runs all 230 tests (including the
-  `_fe_analyzer_shared` Dart SDK oracle, `skipLine` coverage audit, 57 × 1,500
-  ASCII fuzz inputs, and 57 × 200 mixed-Unicode fuzz inputs).
+  `_fe_analyzer_shared` Dart SDK oracle, `skipLine` coverage audit, 59 × 1,500
+  ASCII fuzz inputs, and 59 × 200 mixed-Unicode fuzz inputs).
 - `dart run tool/xtask.dart bench` — compiles and runs the AOT throughput
   benchmark and the 13-class VM Service steady-state allocation profiler.

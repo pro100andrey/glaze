@@ -1,5 +1,5 @@
 /// Comprehensive invariants, fuzzing, static audits, and cross-mode
-/// equivalence tests covering all 57 built-in languages.
+/// equivalence tests covering all 59 built-in languages.
 @TestOn('vm')
 library;
 
@@ -147,7 +147,13 @@ const _samples = <String, String>{
   'haskell':
       '-- | Module doc\nmodule Demo where\n{- nested {- comment -} -}\n'
       "id' :: a -> a\nid' x = x\n",
-  'ocaml': "(** Doc *)\nlet f (x : 'a) = {raw|hello|raw}\n// F# comment\n",
+  'ocaml': "(** Doc *)\nlet f (x : 'a) = {raw|hello|raw}\nlet p = a // b\n",
+  'fsharp':
+      '/// Doc\n[<Literal>]\nlet p = @"c:\\" // F# comment\n'
+      'let q = """a\n"b" """ + f (*) 1\n',
+  'reason':
+      "/** Doc */\nlet f = (x: list('a)) => /* a /* b */ */\n"
+      '  switch (x) { | [] => {js|raw|js} };\n',
   'powershell':
       '<# block #>\n\$x = "hi \$(1 + 2)"\n'
       'if (\$x -eq \$null) { Write-Host ok }\n',
@@ -379,9 +385,9 @@ List<String> _libDartFiles() {
 }
 
 void main() {
-  test('registers all 57 built-in languages', () {
-    expect(languages.length, 57);
-    expect(LanguageRegistry.standard.all.length, 58);
+  test('registers all 59 built-in languages', () {
+    expect(languages.length, 59);
+    expect(LanguageRegistry.standard.all.length, 60);
     expect(
       {for (final l in languages) l.name},
       _samples.keys.toSet(),

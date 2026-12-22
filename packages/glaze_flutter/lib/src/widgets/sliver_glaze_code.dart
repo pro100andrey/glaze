@@ -602,7 +602,8 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
       lineLengthOf: _lineLength,
     );
 
-    final lineHeight = _metrics.resolve(theme.textStyle, scaler).lineHeight;
+    final style = renderedCodeStyle(context, theme.textStyle);
+    final lineHeight = _metrics.resolve(style, scaler).lineHeight;
     widget.metricsController?.attachMetrics(lineHeight, lineCount);
     final gutter = theme.gutter;
     final glyphs = widget.showLineNumbers

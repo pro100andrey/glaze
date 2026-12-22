@@ -154,6 +154,27 @@ void main() {
     expect(build().where((r) => r.$3 != null).map((r) => r.$1), ['baz']);
   });
 
+  testWidgets('an edit during a search notifies once', (tester) async {
+    final search = GlazeSearchController();
+    final controller = GlazeEditingController(
+      text: 'foo bar',
+      language: Language.plain,
+      searchController: search,
+    );
+    addTearDown(controller.dispose);
+    addTearDown(search.dispose);
+    search
+      ..attachHighlighter(controller.highlighter)
+      ..setQuery('foo');
+    final seen = <int>[];
+    controller
+      ..addListener(() => seen.add(search.matches.length))
+      ..text = 'foo bar foo';
+    expect(seen, [2]);
+    search.setQuery('bar');
+    expect(seen, [2, 1]);
+  });
+
   testWidgets('line overlays stay keyed by line number', (tester) async {
     const mark = Color(0xFF000001);
     final controller = GlazeEditingController(

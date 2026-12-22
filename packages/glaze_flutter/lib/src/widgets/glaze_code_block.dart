@@ -276,7 +276,8 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         ? totalLines
         : widget.maxLines!.clamp(0, totalLines);
 
-    final lineHeight = _metrics.resolve(theme.textStyle, scaler).lineHeight;
+    final style = renderedCodeStyle(context, theme.textStyle);
+    final lineHeight = _metrics.resolve(style, scaler).lineHeight;
     final gutter = theme.gutter;
     final glyphs = widget.showLineNumbers
         ? (_glyphs = GlazeGutterGlyphs.reuseOrCreate(_glyphs, gutter, scaler))

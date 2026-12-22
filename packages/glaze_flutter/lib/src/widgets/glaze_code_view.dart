@@ -431,7 +431,7 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
         }
         final theme = widget.theme ?? GlazeTheme.of(context);
         final scaler = MediaQuery.textScalerOf(context);
-        final style = _renderedStyle(theme);
+        final style = renderedCodeStyle(context, theme.textStyle);
         var advance = _metrics.resolve(style, scaler).charAdvance;
         // Columns are not all one advance wide, so measure up to the match.
         if (!widget.softWrap &&
@@ -452,10 +452,6 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
       })
       ..ensureVisualUpdate();
   }
-
-  /// The style rows are painted with: `Text` merges the ambient one.
-  TextStyle _renderedStyle(GlazeThemeData theme) =>
-      DefaultTextStyle.of(context).style.merge(theme.textStyle);
 
   String _lineText(int line) =>
       widget.highlighted?.lineText(line) ?? _effectiveHighlighter!.line(line);
@@ -602,7 +598,7 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
     final scaler = MediaQuery.textScalerOf(context);
     final viewController = _viewController;
     final selectionController = _selectionController;
-    final style = _renderedStyle(theme);
+    final style = renderedCodeStyle(context, theme.textStyle);
     final metrics = _metrics.resolve(style, scaler);
     final lineHeight = metrics.lineHeight;
     final lineCount = _resolveLineCount();

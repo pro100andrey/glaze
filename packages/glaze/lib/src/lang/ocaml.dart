@@ -1,4 +1,4 @@
-/// OCaml, F#, and Reason language definition and lexer.
+/// OCaml, F#, and Reason language definitions and their lexer.
 library;
 
 import '../kernel/ascii.dart';
@@ -9,17 +9,43 @@ import '../kernel/state_table.dart';
 import '../kernel/token.dart';
 import '../kernel/word_table.dart';
 
-/// OCaml, F#, and Reason (`.ml`, `.mli`, `.fs`, `.fsi`, `.fsx`, `.re`,
-/// `.rei`): nested `(* ... *)` / `(** ... *)` comments, F# `//`/`///`
+/// OCaml (`.ml`, `.mli`, `.mll`, `.mly`): nested `(* ... *)` / `(** ... *)`
 /// comments, `{id|...|id}` raw quoted strings, `'a` type variables vs `'c'`
 /// character literals, attributes, labels, constructors, and keywords.
+///
+/// `//` is an operator here; see [fsharpLanguage] and [reasonLanguage].
 const ocamlLanguage = Language(
   name: 'ocaml',
-  aliases: ['ml', 'mli', 'fsharp', 'fs', 'reason'],
-  extensions: ['ml', 'mli', 'mll', 'mly', 'fs', 'fsi', 'fsx', 're', 'rei'],
+  aliases: ['ml', 'mli'],
+  extensions: ['ml', 'mli', 'mll', 'mly'],
   interpreters: ['ocaml', 'utop'],
-  lexer: _OcamlLexer(),
+  lexer: _OcamlLexer(_ocaml),
 );
+
+/// F# (`.fs`, `.fsi`, `.fsx`): [ocamlLanguage] with `//` / `///` comments,
+/// `(*)` as an operator, `@"..."` and triple-quoted strings, `[<...>]`
+/// attributes, and `{| ... |}` records instead of raw strings.
+const fsharpLanguage = Language(
+  name: 'fsharp',
+  aliases: ['fs', 'fsi', 'fsx', 'f#'],
+  extensions: ['fs', 'fsi', 'fsx'],
+  interpreters: ['fsharpi'],
+  lexer: _OcamlLexer(_fsharp),
+);
+
+/// Reason (`.re`, `.rei`): [ocamlLanguage] with `//` and nested `/* ... */`
+/// comments.
+const reasonLanguage = Language(
+  name: 'reason',
+  aliases: ['reasonml'],
+  extensions: ['re', 'rei'],
+  lexer: _OcamlLexer(_reason),
+);
+
+// Dialects. A keyword of one has its bit in [_words].
+const _ocaml = 1;
+const _fsharp = 2;
+const _reason = 4;
 
 const _comment = 0; // flags: (depth << 1) | doc
 const _string = 1;
@@ -27,22 +53,38 @@ const _rawString = 2; // text holds `|id}`
 const _verbatim = 3; // F# `@"..."`
 const _triple = 4; // F# `"""..."""`
 
-const _kwBit = 1;
-const _typeBit = 2;
-const _constBit = 4;
+const _typeBit = 8;
+const _constBit = 16;
 
 final _words = WordTable.combine([
   (
     'and as assert asr begin class constraint do done downto else end '
             'exception external for fun function functor if in include '
-            'inherit initializer land lazy let lor lsl lsr lxor match '
-            'method mod module mutable new nonrec object of open or private '
-            'rec sig struct then to try type val virtual when while with '
-            'abstract async base default delegate elif extern finally global '
-            'interface member namespace override return select static use '
-            'yield'
+            'inherit initializer land lazy let lor lsl lsr lxor match method '
+            'mod module mutable new nonrec object of open or private rec sig '
+            'struct then to try type val virtual when while with'
         .split(' '),
-    _kwBit,
+    _ocaml,
+  ),
+  (
+    'abstract and as asr assert async base begin class default delegate do '
+            'done downcast downto elif else end exception extern finally '
+            'fixed for fun function global if in inherit inline interface '
+            'internal land lazy let lor lsl lsr lxor match member mod module '
+            'mutable namespace new null of open or override private public rec '
+            'return select sig static struct then to try type upcast use '
+            'val void when while with yield'
+        .split(' '),
+    _fsharp,
+  ),
+  (
+    'and as assert asr begin class constraint do done downto else end esfun '
+            'exception external for fun function functor if in include '
+            'inherit initializer land lazy let lor lsl lsr lxor mod module '
+            'mutable new nonrec object of open or pri pub rec sig struct '
+            'switch then to try type val virtual when while with'
+        .split(' '),
+    _reason,
   ),
   (
     'bool bytes char exn float int int32 int64 list option ref result string '
@@ -54,13 +96,20 @@ final _words = WordTable.combine([
 ]);
 
 final class _OcamlLexer extends Lexer {
-  const _OcamlLexer();
+  const _OcamlLexer(this._dialect);
+
+  final int _dialect;
 
   @override
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil3(chOpenParen, chDoubleQuote, chOpenBrace) == s.length) {
+        s.scanUntil3(
+              _dialect == _reason ? chSlash : chOpenParen,
+              chDoubleQuote,
+              chOpenBrace,
+            ) ==
+            s.length) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -86,11 +135,13 @@ final class _OcamlLexer extends Lexer {
     final doc = frame.flags & 1;
     final kind = doc == 1 ? TokenKind.docComment : TokenKind.comment;
     var depth = frame.flags >> 1;
+    final open = _dialect == _reason ? chSlash : chOpenParen;
+    final shut = _dialect == _reason ? chSlash : chCloseParen;
     final len = s.length;
     var i = s.pos;
     var unclosed = false;
     while (i < len) {
-      final at = s.scanUntil4(chOpenParen, chStar, chDoubleQuote, chQuote, i);
+      final at = s.scanUntil4(open, chStar, chDoubleQuote, chQuote, i);
       if (at >= len) {
         i = len;
         break;
@@ -109,14 +160,14 @@ final class _OcamlLexer extends Lexer {
           s.unitAt(at + 1) == chBackslash &&
           s.unitAt(at + 3) == chQuote) {
         i = at + 4;
-      } else if (c == chOpenParen && s.unitAt(at + 1) == chStar) {
-        if (s.unitAt(at + 2) == chCloseParen) {
+      } else if (c == open && s.unitAt(at + 1) == chStar) {
+        if (_dialect == _fsharp && s.unitAt(at + 2) == chCloseParen) {
           i = at + 3; // `(*)`
           continue;
         }
         depth++;
         i = at + 2;
-      } else if (c == chStar && s.unitAt(at + 1) == chCloseParen) {
+      } else if (c == chStar && s.unitAt(at + 1) == shut) {
         depth--;
         i = at + 2;
         if (depth == 0) {
@@ -140,31 +191,34 @@ final class _OcamlLexer extends Lexer {
 
   LexStateNode? _code(TokenScanner s) {
     final len = s.length;
+    final fsharp = _dialect == _fsharp;
+    final open = _dialect == _reason ? chSlash : chOpenParen;
     while (!s.atEnd) {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == chOpenParen &&
+      } else if (fsharp &&
+          c == chOpenParen &&
           s.peek(1) == chStar &&
           s.peek(2) == chCloseParen) {
-        s.emitLength(TokenKind.operator, 3); // F# multiplication as a value
-      } else if (c == chOpenParen && s.peek(1) == chStar) {
-        final doc = s.peek(2) == chStar && s.peek(3) != chCloseParen;
+        s.emitLength(TokenKind.operator, 3); // multiplication as a value
+      } else if (c == open && s.peek(1) == chStar) {
+        final after = s.peek(3);
+        final doc =
+            s.peek(2) == chStar && after != chCloseParen && after != chSlash;
         s.emitLength(doc ? TokenKind.docComment : TokenKind.comment, 2);
         return s.states.node(_comment, flags: 2 | (doc ? 1 : 0));
-      } else if (c == chSlash && s.peek(1) == chSlash) {
+      } else if (_dialect != _ocaml && c == chSlash && s.peek(1) == chSlash) {
         final doc = s.peek(2) == chSlash && s.peek(3) != chSlash;
         s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
-      } else if (c == chAt &&
-          s.peek(1) == chDoubleQuote &&
-          s.peek(-1) != chAt) {
-        // F# verbatim string; `f @@"x"` applies OCaml's `@@` to a plain one.
+      } else if (fsharp && c == chAt && s.peek(1) == chDoubleQuote) {
         s.emitLength(TokenKind.string, 2);
         final next = _verbatimBody(s, null);
         if (next != null) {
           return next;
         }
-      } else if (c == chDoubleQuote &&
+      } else if (fsharp &&
+          c == chDoubleQuote &&
           s.peek(1) == chDoubleQuote &&
           s.peek(2) == chDoubleQuote) {
         s.emitLength(TokenKind.string, 3);
@@ -179,13 +233,12 @@ final class _OcamlLexer extends Lexer {
           return next;
         }
       } else if (c == chOpenBrace) {
-        final raw = _openRaw(s);
+        final raw = fsharp ? null : _openRaw(s);
         if (raw != null) {
           return raw;
         }
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (c == chOpenBracket &&
-          (s.peek(1) == chAt || s.peek(1) == chLess)) {
+      } else if (c == chOpenBracket && s.peek(1) == (fsharp ? chLess : chAt)) {
         final close = s.indexOfChar(chCloseBracket, s.pos + 1);
         s.emit(TokenKind.annotation, close < 0 ? len : close + 1);
       } else if (c == chQuote) {
@@ -220,7 +273,7 @@ final class _OcamlLexer extends Lexer {
         final TokenKind kind;
         if ((tag & _constBit) != 0) {
           kind = TokenKind.constant;
-        } else if ((tag & _kwBit) != 0) {
+        } else if ((tag & _dialect) != 0) {
           kind = TokenKind.keyword;
         } else if ((tag & _typeBit) != 0 ||
             (s.wordFlags & wordStartsUpper) != 0) {

@@ -112,6 +112,7 @@ final class GlazeEditingController extends TextEditingController {
   late List<int> _lineLengths;
   late LineStates _lineStates;
   var _overlaysStale = false;
+  var _refreshingSearch = false;
 
   // [Highlighter.corrections] that [_lineSpans] reflect.
   var _seenCorrections = 0;
@@ -235,7 +236,10 @@ final class GlazeEditingController extends TextEditingController {
     // Only the lines whose overlays differ are rebuilt.
     _cachedRootSpan = null;
     _overlaysStale = true;
-    _scheduleNotify();
+    // The change of the text that refreshed the search is being reported now.
+    if (!_refreshingSearch) {
+      _scheduleNotify();
+    }
   }
 
   void _handleValueChanged() {
@@ -247,7 +251,12 @@ final class GlazeEditingController extends TextEditingController {
       _syncDocument(nextText);
       final search = _searchController;
       if (search != null && search.query.isNotEmpty) {
-        search.refresh();
+        _refreshingSearch = true;
+        try {
+          search.refresh();
+        } finally {
+          _refreshingSearch = false;
+        }
       }
     }
   }

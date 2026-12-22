@@ -7,7 +7,7 @@
 - `Highlighter`: highlighting stays correct after successive edits. Typing
   inside a comment that had just been opened could leave every later line wrong
   while `isCaughtUp` was `true`; lines lexed from a speculative guess outlived
-  the guess.
+  the guess, or were corrected without a call of `onCorrected`.
 - `TokenScanner`: `indexFrom` stops at the end of the line. An unclosed `/*` and
   ordinary GraphQL, assembly, Makefile, Meson, HTTP, and PHP sources took
   quadratic time. `trim` releases an oversized token buffer, and `characterEnd`
@@ -40,11 +40,14 @@
   `<Name>` always starts an element. In `typescriptLanguage` it may be a cast.
 - `.scss` and `.less` files and names resolve to the new `scssLanguage`, where
   `//` starts a comment. In `cssLanguage` it does not.
+- F# and Reason files and names resolve to the new `fsharpLanguage` and
+  `reasonLanguage`. In `ocamlLanguage` `//` is an operator and `(*)` opens a
+  comment.
 - `.rmd` files are Markdown with embedded R instead of R.
 
 ### Added
 
-- `tsxLanguage` and `scssLanguage`.
+- `tsxLanguage`, `scssLanguage`, `fsharpLanguage`, and `reasonLanguage`.
 - `Highlighter.source`, the lines being highlighted.
 - `Highlighter.version`, which changes with every edit.
 - `Highlighter.corrections`, which grows when lines read earlier may have changed

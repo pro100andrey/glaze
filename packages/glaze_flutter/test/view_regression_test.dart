@@ -480,6 +480,50 @@ void main() {
     }
   });
 
+  testWidgets('rows are as tall as the text they paint', (tester) async {
+    final theme = GlazeThemes.light.copyWith(
+      textStyle: const TextStyle(fontSize: 14),
+    ) as GlazeThemeData;
+    const code = 'one\ntwo\nthree';
+    final views = <String, Widget>{
+      'view': GlazeCodeView(code: code, language: dartLanguage, theme: theme),
+      'block': GlazeCodeBlock(code: code, language: dartLanguage, theme: theme),
+      'sliver': CustomScrollView(
+        slivers: [
+          SliverGlazeCode(
+            highlighted: dartLanguage.highlight(code),
+            theme: theme,
+          ),
+        ],
+      ),
+    };
+    for (final MapEntry(key: name, value: view) in views.entries) {
+      for (final ambient in [true, false]) {
+        await tester.pumpWidget(
+          app(
+            ambient
+                ? DefaultTextStyle.merge(
+                    style: const TextStyle(height: 3),
+                    child: view,
+                  )
+                : MediaQuery(
+                    data: const MediaQueryData(
+                      size: Size(800, 600),
+                      lineHeightScaleFactorOverride: 3,
+                    ),
+                    child: view,
+                  ),
+          ),
+        );
+        double top(String text) =>
+            tester.getTopLeft(find.text(text, findRichText: true)).dy;
+        final reason = '$name, ${ambient ? 'ambient style' : 'platform'}';
+        expect(top('two') - top('one'), 42, reason: reason);
+        expect(top('three') - top('two'), 42, reason: reason);
+      }
+    }
+  });
+
   testWidgets('code stays left to right under right-to-left', (tester) async {
     const code = 'foo(a);';
     for (final child in const [

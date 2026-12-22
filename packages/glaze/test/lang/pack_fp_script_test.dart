@@ -5,7 +5,9 @@ void main() {
   test('registers elixir, haskell, ocaml, powershell, perl, and r', () {
     expect(LanguageRegistry.standard.forFile('mix.exs'), same(elixirLanguage));
     expect(LanguageRegistry.standard.forFile('Main.hs'), same(haskellLanguage));
-    expect(LanguageRegistry.standard.forFile('app.fs'), same(ocamlLanguage));
+    expect(LanguageRegistry.standard.forFile('app.ml'), same(ocamlLanguage));
+    expect(LanguageRegistry.standard.forFile('app.fs'), same(fsharpLanguage));
+    expect(LanguageRegistry.standard.forFile('app.re'), same(reasonLanguage));
     expect(
       LanguageRegistry.standard.forFile('run.ps1'),
       same(powershellLanguage),
