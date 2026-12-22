@@ -4,6 +4,7 @@ library;
 
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
 
@@ -94,6 +95,9 @@ final class GlazeSearchController extends ChangeNotifier {
   var _truncated = false;
   var _searchGeneration = 0;
   var _disposed = false;
+  var _revealGeneration = 0;
+  Future<void>? _pending;
+  var _pendingGeneration = -1;
 
   Highlighter? _highlighter;
   Highlighted? _highlighted;
@@ -116,6 +120,10 @@ final class GlazeSearchController extends ChangeNotifier {
       _activeIndex >= 0 && _activeIndex < _matches.length
       ? _matches[_activeIndex]
       : null;
+
+  /// Bumped by [next], [previous], and [selectMatch], so views can scroll to
+  /// the active match again even when it did not change.
+  int get revealGeneration => _revealGeneration;
 
   /// Whether indexing stopped early at [maxMatches].
   bool get isTruncated => _truncated;
@@ -150,7 +158,7 @@ final class GlazeSearchController extends ChangeNotifier {
   /// Updates the search query and optional [caseSensitive] flag synchronously.
   void setQuery(String query, {bool? caseSensitive}) {
     final nextCase = caseSensitive ?? _caseSensitive;
-    if (query == _query && nextCase == _caseSensitive) {
+    if (query == _query && nextCase == _caseSensitive && !_isPending) {
       return;
     }
     _searchGeneration++;
@@ -159,17 +167,23 @@ final class GlazeSearchController extends ChangeNotifier {
     _reindex();
   }
 
+  bool get _isPending =>
+      _pending != null && _pendingGeneration == _searchGeneration;
+
   /// Updates the search query, offloading [Highlighted] snapshots with at least
   /// [isolateLineThreshold] lines to `Isolate.run` and discarding stale results
   /// if another query or attachment arrives before completion.
+  ///
+  /// Repeating the query of a pending search returns that search's future. The
+  /// web has no isolates, so there the search always runs synchronously.
   Future<void> setQueryAsync(
     String query, {
     bool? caseSensitive,
     int isolateLineThreshold = 20000,
-  }) async {
+  }) {
     final nextCase = caseSensitive ?? _caseSensitive;
     if (query == _query && nextCase == _caseSensitive) {
-      return;
+      return _isPending ? _pending! : Future.value();
     }
     _query = query;
     _caseSensitive = nextCase;
@@ -180,25 +194,49 @@ final class GlazeSearchController extends ChangeNotifier {
       _activeIndex = -1;
       _truncated = false;
       notifyListeners();
-      return;
+      return Future.value();
     }
-    if (snap != null && snap.lineCount >= isolateLineThreshold) {
-      final cap = maxMatches;
-      final result = await Isolate.run(
-        () => searchHighlightedSnapshot(
-          snap,
-          query,
-          caseSensitive: nextCase,
-          maxMatches: cap,
-        ),
+    if (!kIsWeb && snap != null && snap.lineCount >= isolateLineThreshold) {
+      _pendingGeneration = generation;
+      return _pending = _searchInIsolate(
+        _isolateSearch(snap, query, nextCase, maxMatches),
+        generation,
       );
-      if (_disposed || generation != _searchGeneration) {
-        return;
-      }
-      _applyResult(result, preserveActive: false, prevMatch: null);
-      return;
     }
     _reindex();
+    return Future.value();
+  }
+
+  // Static, so the closure sent to the isolate cannot capture the controller.
+  static Future<GlazeSearchResult> _isolateSearch(
+    Highlighted snap,
+    String query,
+    bool caseSensitive,
+    int maxMatches,
+  ) => Isolate.run(
+    () => searchHighlightedSnapshot(
+      snap,
+      query,
+      caseSensitive: caseSensitive,
+      maxMatches: maxMatches,
+    ),
+  );
+
+  Future<void> _searchInIsolate(
+    Future<GlazeSearchResult> search,
+    int generation,
+  ) async {
+    try {
+      final result = await search;
+      if (!_disposed && generation == _searchGeneration) {
+        _pending = null;
+        _applyResult(result, preserveActive: false, prevMatch: null);
+      }
+    } finally {
+      if (generation == _pendingGeneration) {
+        _pending = null;
+      }
+    }
   }
 
   /// Clears the current query and match list.
@@ -216,6 +254,7 @@ final class GlazeSearchController extends ChangeNotifier {
       return null;
     }
     _activeIndex = (_activeIndex + 1) % _matches.length;
+    _revealGeneration++;
     notifyListeners();
     return _matches[_activeIndex];
   }
@@ -226,6 +265,7 @@ final class GlazeSearchController extends ChangeNotifier {
       return null;
     }
     _activeIndex = (_activeIndex - 1 + _matches.length) % _matches.length;
+    _revealGeneration++;
     notifyListeners();
     return _matches[_activeIndex];
   }
@@ -239,6 +279,7 @@ final class GlazeSearchController extends ChangeNotifier {
       return;
     }
     _activeIndex = index;
+    _revealGeneration++;
     notifyListeners();
   }
 

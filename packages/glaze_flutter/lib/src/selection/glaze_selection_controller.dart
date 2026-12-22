@@ -152,12 +152,18 @@ final class GlazeSelectionController extends ChangeNotifier {
     required String Function(int line) lineTextOf,
     int Function(int line)? lineLengthOf,
   }) {
+    final contentChanged = (_lineCount == 0) != (lineCount == 0);
     _lineCount = lineCount;
     _lineTextOf = lineTextOf;
     _lineLengthOf = lineLengthOf;
     _cachedContentLength = null;
     _cachedRangeKey = null;
     _cachedSelectedRange = null;
+    // `SelectionArea` registers a selectable only while it has content, and
+    // learns of a change only through a notification.
+    if (contentChanged) {
+      _scheduleNotifySelection();
+    }
     if (_start != null && _end != null) {
       if (lineCount == 0 ||
           _start!.line >= lineCount ||

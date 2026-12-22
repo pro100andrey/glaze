@@ -4,6 +4,7 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import 'glaze_selectable_line.dart';
@@ -98,6 +99,9 @@ final class RenderGlazeVirtualSelectable extends RenderProxyBox
   ScrollController? _vertical;
   ScrollController? _horizontal;
   double _codeLeft;
+  LayerLink? _startHandle;
+  LayerLink? _endHandle;
+  final _listeners = <VoidCallback>[];
 
   static const _edgeZone = 12.0;
   static const _minStep = 4.0;
@@ -119,22 +123,45 @@ final class RenderGlazeVirtualSelectable extends RenderProxyBox
     if (attached) {
       _unlisten();
     }
+    final prior = _controller;
     _controller = controller;
     _vertical = vertical;
     _horizontal = horizontal;
+    if (!identical(prior, controller)) {
+      for (final listener in _listeners) {
+        prior.removeListener(listener);
+        controller.addListener(listener);
+      }
+      // This runs during build, where listeners may not call `setState`.
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        for (final listener in List.of(_listeners)) {
+          listener();
+        }
+      });
+    }
+    // Only now, so the repaint listener is not registered twice.
     if (attached) {
       _listen();
     }
   }
 
   void _listen() {
+    addListener(_repaintHandles);
     _vertical?.addListener(_onScroll);
     _horizontal?.addListener(_onScroll);
   }
 
   void _unlisten() {
+    removeListener(_repaintHandles);
     _vertical?.removeListener(_onScroll);
     _horizontal?.removeListener(_onScroll);
+  }
+
+  // The handle anchors are painted here, so they follow the selection.
+  void _repaintHandles() {
+    if (_startHandle != null || _endHandle != null) {
+      markNeedsPaint();
+    }
   }
 
   void _onScroll() {
@@ -162,17 +189,63 @@ final class RenderGlazeVirtualSelectable extends RenderProxyBox
   }
 
   @override
-  void addListener(VoidCallback listener) => _controller.addListener(listener);
+  void addListener(VoidCallback listener) {
+    _listeners.add(listener);
+    _controller.addListener(listener);
+  }
 
   @override
-  void removeListener(VoidCallback listener) =>
-      _controller.removeListener(listener);
+  void removeListener(VoidCallback listener) {
+    _listeners.remove(listener);
+    _controller.removeListener(listener);
+  }
 
   @override
   List<Rect> get boundingBoxes => [paintBounds];
 
   @override
-  void pushHandleLayers(LayerLink? startHandle, LayerLink? endHandle) {}
+  void pushHandleLayers(LayerLink? startHandle, LayerLink? endHandle) {
+    if (identical(startHandle, _startHandle) &&
+        identical(endHandle, _endHandle)) {
+      return;
+    }
+    _startHandle = startHandle;
+    _endHandle = endHandle;
+    // The selection host takes the handles back while this box is torn down.
+    if (attached) {
+      markNeedsCompositingBitsUpdate();
+      markNeedsPaint();
+    }
+  }
+
+  @override
+  bool get alwaysNeedsCompositing => _startHandle != null || _endHandle != null;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    super.paint(context, offset);
+    final startHandle = _startHandle;
+    final endHandle = _endHandle;
+    if (startHandle == null && endHandle == null) {
+      return;
+    }
+    final geometry = value;
+    void anchor(LayerLink? link, SelectionPoint? point) {
+      // A point of zero height stands for an edge scrolled out of the list,
+      // where a handle would have nothing to hang on.
+      if (link == null || point == null || point.lineHeight == 0) {
+        return;
+      }
+      context.pushLayer(
+        LeaderLayer(link: link, offset: offset + point.localPosition),
+        (_, _) {},
+        Offset.zero,
+      );
+    }
+
+    anchor(startHandle, geometry.startSelectionPoint);
+    anchor(endHandle, geometry.endSelectionPoint);
+  }
 
   @override
   int get contentLength => _controller.contentLength;

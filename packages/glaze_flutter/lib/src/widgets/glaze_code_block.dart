@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
 
 import '../controller/glaze_stream_controller.dart';
+import '../internal/min_width.dart';
 import '../internal/text_metrics_cache.dart';
 import '../rendering/glaze_gutter.dart';
 import '../span/language_spec.dart';
@@ -99,6 +100,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   var _copied = false;
 
   String? _cachedCode;
+  LanguageRegistry? _cachedRegistry;
   Language? _cachedLanguage;
   Highlighted? _cachedSnapshot;
 
@@ -108,6 +110,8 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   final _streamStartDepths = <int>[];
   final _streamEndDepths = <int>[];
   var _streamDirtyFrom = 0;
+  final _codeChunks = <Widget>[];
+  final _gutterChunks = <Widget>[];
   GlazeThemeData? _streamTheme;
   Language? _streamLanguage;
   var _streamLineHeight = 0.0;
@@ -149,6 +153,8 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
     _streamGutterRows.clear();
     _streamStartDepths.clear();
     _streamEndDepths.clear();
+    _codeChunks.clear();
+    _gutterChunks.clear();
     _streamDirtyFrom = 0;
   }
 
@@ -182,6 +188,48 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
     });
   }
 
+  /// Rows per repaint boundary.
+  static const _chunkRows = 32;
+
+  /// Groups [rows] into separately painted columns, so a frame repaints only
+  /// the group that changed. Groups before row [firstChanged] are reused from
+  /// [cache].
+  static List<Widget> _chunk(
+    List<Widget> rows,
+    List<Widget> cache,
+    int firstChanged,
+  ) {
+    var keep = firstChanged ~/ _chunkRows;
+    final count = (rows.length + _chunkRows - 1) ~/ _chunkRows;
+    if (keep > cache.length) {
+      keep = cache.length;
+    }
+    // A shortened document leaves its last group partial.
+    if (keep == count && count > 0 && rows.length % _chunkRows != 0) {
+      keep--;
+    }
+    cache.length = keep < count ? keep : count;
+    for (
+      var start = cache.length * _chunkRows;
+      start < rows.length;
+      start += _chunkRows
+    ) {
+      final end = start + _chunkRows;
+      cache.add(
+        RepaintBoundary(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: rows.sublist(
+              start,
+              end < rows.length ? end : rows.length,
+            ),
+          ),
+        ),
+      );
+    }
+    return List<Widget>.of(cache, growable: false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = widget.theme ?? GlazeTheme.of(context);
@@ -208,8 +256,11 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         source: widget.code,
         registry: widget.registry,
       );
-      if (_cachedCode != widget.code || !identical(_cachedLanguage, language)) {
+      if (_cachedCode != widget.code ||
+          !identical(_cachedRegistry, widget.registry) ||
+          !identical(_cachedLanguage, language)) {
         _cachedCode = widget.code;
+        _cachedRegistry = widget.registry;
         _cachedLanguage = language;
         _cachedSnapshot = language.highlight(
           widget.code,
@@ -268,13 +319,21 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
           _streamGutterRows.length = displayLines;
         }
       }
-      var depth = 0;
-      for (var i = 0; i < displayLines; i++) {
+      // Rows before the first edited line are not even looked at.
+      final from = _streamDirtyFrom < _streamCodeRows.length
+          ? _streamDirtyFrom
+          : _streamCodeRows.length;
+      var firstChanged = _streamCodeRows.length;
+      var depth = from == 0 ? 0 : _streamEndDepths[from - 1];
+      for (var i = from; i < displayLines; i++) {
         if (i < _streamDirtyFrom &&
             i < _streamCodeRows.length &&
             _streamStartDepths[i] == depth) {
           depth = _streamEndDepths[i];
           continue;
+        }
+        if (i < firstChanged) {
+          firstChanged = i;
         }
         final built = builder.buildHighlighterLineWithBrackets(
           liveHighlighter,
@@ -289,6 +348,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
           height: lineHeight,
           child: Text.rich(
             built.span,
+            textDirection: TextDirection.ltr,
             maxLines: 1,
             softWrap: false,
             overflow: TextOverflow.visible,
@@ -324,10 +384,10 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         depth = built.endBracketDepth;
       }
       _streamDirtyFrom = displayLines;
-      codeRows = List<Widget>.of(_streamCodeRows, growable: false);
+      codeRows = _chunk(_streamCodeRows, _codeChunks, firstChanged);
       gutterRows = glyphs == null
           ? const []
-          : List<Widget>.of(_streamGutterRows, growable: false);
+          : _chunk(_streamGutterRows, _gutterChunks, firstChanged);
     } else {
       codeRows = <Widget>[];
       gutterRows = <Widget>[];
@@ -348,6 +408,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
             height: lineHeight,
             child: Text.rich(
               built.span,
+              textDirection: TextDirection.ltr,
               maxLines: 1,
               softWrap: false,
               overflow: TextOverflow.visible,
@@ -372,7 +433,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
       }
     }
 
-    final body = Row(
+    final rows = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (glyphs != null)
@@ -383,7 +444,9 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: gutterRows,
+              children: liveHighlighter == null
+                  ? _chunk(gutterRows, [], 0)
+                  : gutterRows,
             ),
           ),
         Expanded(
@@ -393,11 +456,22 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
             padding: block.padding,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: codeRows,
+              children: liveHighlighter == null
+                  ? _chunk(codeRows, [], 0)
+                  : codeRows,
             ),
           ),
         ),
       ],
+    );
+
+    // Code is left to right whatever the ambient direction is.
+    final body = Directionality(
+      textDirection: TextDirection.ltr,
+      child: MinWidthClip(
+        minWidth: gutterWidth + block.padding.horizontal,
+        child: rows,
+      ),
     );
 
     final label = widget.headerLabel ?? language.name;
@@ -421,26 +495,29 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
                 ),
                 child: Padding(
                   padding: block.headerPadding,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: block.headerTextStyle,
-                        ),
-                      ),
-                      if (widget.showCopyButton)
-                        _CopyButton(
-                          copied: _copied,
-                          color: block.iconColor,
-                          textStyle: block.headerTextStyle,
-                          onTap: () => unawaited(
-                            _copy(stream?.text ?? widget.code),
+                  child: MinWidthClip(
+                    minWidth: _copied ? 96 : 24,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: block.headerTextStyle,
                           ),
                         ),
-                    ],
+                        if (widget.showCopyButton)
+                          _CopyButton(
+                            copied: _copied,
+                            color: block.iconColor,
+                            textStyle: block.headerTextStyle,
+                            onTap: () => unawaited(
+                              _copy(stream?.text ?? widget.code),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -452,7 +529,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   }
 }
 
-final class _CopyButton extends StatelessWidget {
+final class _CopyButton extends StatefulWidget {
   const _CopyButton({
     required this.copied,
     required this.color,
@@ -466,28 +543,52 @@ final class _CopyButton extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    label: copied ? 'Copied' : 'Copy code',
-    child: MouseRegion(
-      cursor: SystemMouseCursors.click,
+  State<_CopyButton> createState() => _CopyButtonState();
+}
+
+class _CopyButtonState extends State<_CopyButton> {
+  var _focusVisible = false;
+
+  late final _actions = <Type, Action<Intent>>{
+    ActivateIntent: CallbackAction<ActivateIntent>(
+      onInvoke: (_) => widget.onTap(),
+    ),
+    ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
+      onInvoke: (_) => widget.onTap(),
+    ),
+  };
+
+  @override
+  Widget build(BuildContext context) => FocusableActionDetector(
+    actions: _actions,
+    mouseCursor: SystemMouseCursors.click,
+    onShowFocusHighlight: (visible) => setState(() => _focusVisible = visible),
+    child: Semantics(
+      button: true,
+      label: widget.copied ? 'Copied' : 'Copy code',
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CustomPaint(
-              size: const Size.square(14),
-              painter: copied
-                  ? _CheckIconPainter(color)
-                  : _CopyIconPainter(color),
-            ),
-            if (copied) ...[
-              const SizedBox(width: 4),
-              Text('Copied', style: textStyle),
+        onTap: widget.onTap,
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: _focusVisible ? Border.all(color: widget.color) : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CustomPaint(
+                size: const Size.square(14),
+                painter: widget.copied
+                    ? _CheckIconPainter(widget.color)
+                    : _CopyIconPainter(widget.color),
+              ),
+              if (widget.copied) ...[
+                const SizedBox(width: 4),
+                Text('Copied', style: widget.textStyle),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     ),

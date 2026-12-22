@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `GlazeEditingController`: highlighting stays correct after successive edits
+  and edits that change the lexer state of later lines; CRLF text keeps its
+  length; search highlights and `overlaysForLine` overlays follow edits and
+  shifted lines; catch-up finishes without user input.
+- `GlazeSearchController`: matches follow edits made through the editing
+  controller; a repeated `setQueryAsync` returns the pending search.
+- Web: `GlazeIsolate` and `setQueryAsync` no longer call `Isolate.run`.
+- Spans and overlays never split a surrogate pair.
+- Views: code stays left to right under RTL; wide (East Asian) and styled lines
+  are fully scrollable; horizontal offset follows shrinking content; the active
+  match is revealed on mount and on repeated navigation; soft-wrapped rows are
+  scrolled to by their measured height; bracket colors and caches follow
+  source, highlighter, and `registry` changes; narrow layouts clip instead of
+  overflowing.
+- Selection: `SelectionArea` works when content appears after mount or the
+  selection controller is swapped; selection handles are anchored.
+- `GlazeCodeBlock`: the copy button works from the keyboard; streaming rebuilds
+  and repaints only the rows around the change.
+
+### Added
+
+- `GlazeSearchController.revealGeneration`.
+
 ## 0.1.0
 
 - Initial release of `glaze_flutter` companion package on top of `glaze`:
@@ -34,6 +61,6 @@
   - **Split entrypoints**: consumer API in `package:glaze_flutter/glaze_flutter.dart`
     and low-level `RenderGlaze*` classes in
     `package:glaze_flutter/rendering.dart`.
-  - **Verification**: 37 unit/widget tests (including zero-`RegExp` and
+  - **Verification**: unit/widget tests (including zero-`RegExp` and
     `< 32`-bit shift checks) plus `benchmark/flutter_benchmark.dart` integrated
     into `dart run tool/xtask.dart bench`.

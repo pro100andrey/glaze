@@ -108,11 +108,7 @@ final class GlazeSpanBuilder {
     int initialBracketDepth = 0,
     bool allowUnmatchedBrackets = true,
   }) {
-    final len = text.length;
-    final from = startCol < 0 ? 0 : (startCol > len ? len : startCol);
-    final limit = endCol == null
-        ? len
-        : (endCol < from ? from : (endCol > len ? len : endCol));
+    final (from, limit) = _clipColumns(text, startCol, endCol);
     final effectiveBase = baseStyle ?? theme.textStyle;
     if (limit <= from) {
       return (
@@ -122,7 +118,7 @@ final class GlazeSpanBuilder {
     }
     _collector.reset();
     tokens.visitRuns(
-      len,
+      text.length,
       _collector,
       _collectRun,
       startCol: from,
@@ -185,11 +181,7 @@ final class GlazeSpanBuilder {
     bool allowUnmatchedBrackets = true,
   }) {
     final text = lineText ?? highlighter.line(line);
-    final len = text.length;
-    final from = startCol < 0 ? 0 : (startCol > len ? len : startCol);
-    final limit = endCol == null
-        ? len
-        : (endCol < from ? from : (endCol > len ? len : endCol));
+    final (from, limit) = _clipColumns(text, startCol, endCol);
     final effectiveBase = baseStyle ?? theme.textStyle;
     if (limit <= from) {
       return (
@@ -262,11 +254,7 @@ final class GlazeSpanBuilder {
     bool allowUnmatchedBrackets = true,
   }) {
     final text = lineText ?? highlighted.lineText(line);
-    final len = text.length;
-    final from = startCol < 0 ? 0 : (startCol > len ? len : startCol);
-    final limit = endCol == null
-        ? len
-        : (endCol < from ? from : (endCol > len ? len : endCol));
+    final (from, limit) = _clipColumns(text, startCol, endCol);
     final effectiveBase = baseStyle ?? theme.textStyle;
     if (limit <= from) {
       return (
@@ -499,6 +487,31 @@ final class GlazeSpanBuilder {
     return TextSpan(style: effectiveBase, children: children);
   }
 
+  /// Clamps a column range to [text], widening a non-empty range so it never
+  /// cuts a surrogate pair.
+  static (int, int) _clipColumns(String text, int startCol, int? endCol) {
+    final len = text.length;
+    var from = startCol < 0 ? 0 : (startCol > len ? len : startCol);
+    var limit = endCol == null
+        ? len
+        : (endCol < from ? from : (endCol > len ? len : endCol));
+    if (limit > from) {
+      if (_splitsPair(text, from)) {
+        from--;
+      }
+      if (_splitsPair(text, limit)) {
+        limit++;
+      }
+    }
+    return (from, limit);
+  }
+
+  static bool _splitsPair(String text, int index) =>
+      index > 0 &&
+      index < text.length &&
+      (text.codeUnitAt(index) & 0xFC00) == 0xDC00 &&
+      (text.codeUnitAt(index - 1) & 0xFC00) == 0xD800;
+
   static void _collectRun(
     _RunCollector state,
     int start,
@@ -577,7 +590,7 @@ final class GlazeSpanBuilder {
     }
 
     if (hasOverlays) {
-      _applyOverlays(from, limit, overlays);
+      _applyOverlays(text, from, limit, overlays);
     }
 
     return (
@@ -796,7 +809,12 @@ final class GlazeSpanBuilder {
     _segStyles.length = nextLen;
   }
 
-  void _applyOverlays(int from, int limit, List<GlazeLineOverlay> overlays) {
+  void _applyOverlays(
+    String text,
+    int from,
+    int limit,
+    List<GlazeLineOverlay> overlays,
+  ) {
     _activeOverlays.clear();
     _bounds
       ..clear()
@@ -805,10 +823,16 @@ final class GlazeSpanBuilder {
 
     for (var i = 0; i < overlays.length; i++) {
       final ov = overlays[i];
-      final s = ov.start < from ? from : ov.start;
-      final e = ov.end > limit ? limit : ov.end;
+      var s = ov.start < from ? from : ov.start;
+      var e = ov.end > limit ? limit : ov.end;
       if (e <= s) {
         continue;
+      }
+      if (_splitsPair(text, s)) {
+        s--;
+      }
+      if (_splitsPair(text, e)) {
+        e++;
       }
       _activeOverlays.add(
         s == ov.start && e == ov.end

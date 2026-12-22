@@ -67,6 +67,22 @@ final controller = GlazeEditingController(
 );
 ```
 
+## Behaviour Notes
+
+- Code surfaces are always laid out left to right, also under an RTL
+  `Directionality`. Header labels follow the ambient direction.
+- On the web there are no isolates: `GlazeIsolate` and
+  `GlazeSearchController.setQueryAsync` run synchronously there.
+- `GlazeCodeView` scrolls to the active search match when it mounts, and again
+  on every `next`, `previous`, or `selectMatch`, even if the match is the same
+  (`GlazeSearchController.revealGeneration`).
+- `GlazeEditingController` re-runs a non-empty search query after each text
+  change.
+- With `softWrap`, `GlazeCodeViewController` uses the measured row heights.
+  `scrollToLine` to an unbuilt line may take a few frames to settle.
+- Background work (checkpoint and bracket catch-up) schedules its own frames,
+  stays within a per-frame budget, and stops when done.
+
 ## Diff & Line Decorations
 
 ```dart

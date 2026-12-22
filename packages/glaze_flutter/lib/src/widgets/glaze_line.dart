@@ -51,6 +51,7 @@ final class GlazeLine extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget content = Text.rich(
       span,
+      textDirection: TextDirection.ltr,
       softWrap: softWrap,
       maxLines: softWrap ? null : 1,
       overflow: overflow,

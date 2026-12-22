@@ -1,0 +1,156 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:glaze_flutter/glaze_flutter.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'support.dart';
+
+/// `(text, color, background)` of every run.
+List<(String, Color?, Color?)> runs(TextSpan span) {
+  final out = <(String, Color?, Color?)>[];
+  span.visitChildren((child) {
+    if (child is TextSpan && (child.text?.isNotEmpty ?? false)) {
+      out.add((child.text!, child.style?.color, child.style?.backgroundColor));
+    }
+    return true;
+  });
+  return out;
+}
+
+void main() {
+  Future<List<(String, Color?, Color?)> Function()> builder(
+    WidgetTester tester,
+    GlazeEditingController controller,
+  ) async {
+    await tester.pumpWidget(app(const SizedBox()));
+    final context = tester.element(find.byType(SizedBox).last);
+    return () => runs(
+      controller.buildTextSpan(context: context, withComposing: true),
+    );
+  }
+
+  /// What a controller that never saw an edit renders for [text].
+  Future<List<(String, Color?, Color?)>> fresh(
+    WidgetTester tester,
+    String text,
+  ) async {
+    final controller = GlazeEditingController(
+      text: text,
+      language: dartLanguage,
+    );
+    addTearDown(controller.dispose);
+    return (await builder(tester, controller))();
+  }
+
+  testWidgets('opening a comment restyles lines below an unchanged one', (
+    tester,
+  ) async {
+    final controller = GlazeEditingController(
+      text: 'a\n// x\nfinal y = 1;',
+      language: dartLanguage,
+    );
+    addTearDown(controller.dispose);
+    final build = await builder(tester, controller);
+    build();
+    controller.text = '/*\n// x\nfinal y = 1;';
+    final edited = build();
+    expect(edited, await fresh(tester, controller.text));
+  });
+
+  testWidgets('two edits before one build both restyle', (tester) async {
+    final controller = GlazeEditingController(
+      text: 'a\nfinal q = 2;\nfinal y = 1;\nz',
+      language: dartLanguage,
+    );
+    addTearDown(controller.dispose);
+    final build = await builder(tester, controller);
+    build();
+    controller
+      ..text = '/*\nfinal q = 2;\nfinal y = 1;\nz'
+      ..text = '/*\nfinal q = 2;\nfinal y = 1;\nzz';
+    final edited = build();
+    expect(edited, await fresh(tester, controller.text));
+  });
+
+  testWidgets('CRLF text renders every code unit of the value', (tester) async {
+    final controller = GlazeEditingController(
+      text: 'ab\r\ncd\r\nef\r',
+      language: dartLanguage,
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      app(TextField(controller: controller, maxLines: 9, autofocus: true)),
+    );
+    final editable = tester
+        .state<EditableTextState>(find.byType(EditableText))
+        .renderEditable;
+    expect(editable.text!.toPlainText(), controller.text);
+  });
+
+  testWidgets('search highlight follows its line across an insertion', (
+    tester,
+  ) async {
+    final search = GlazeSearchController();
+    final controller = GlazeEditingController(
+      text: 'foo\nbar\nbaz',
+      language: Language.plain,
+      searchController: search,
+    );
+    addTearDown(controller.dispose);
+    addTearDown(search.dispose);
+    search
+      ..attachHighlighter(controller.highlighter)
+      ..setQuery('baz');
+    final build = await builder(tester, controller);
+    build();
+    controller.text = 'new\nfoo\nbar\nbaz';
+    expect(search.activeMatch?.line, 3);
+    expect(build().where((r) => r.$3 != null).map((r) => r.$1), ['baz']);
+  });
+
+  testWidgets('line overlays stay keyed by line number', (tester) async {
+    const mark = Color(0xFF000001);
+    final controller = GlazeEditingController(
+      text: 'a\nb\nc\nd\ne',
+      language: Language.plain,
+      overlaysForLine: (line) => line == 3
+          ? const [
+              GlazeLineOverlay(
+                start: 0,
+                end: 1,
+                style: TextStyle(backgroundColor: mark),
+              ),
+            ]
+          : null,
+    );
+    addTearDown(controller.dispose);
+    final build = await builder(tester, controller);
+    build();
+    controller.text = 'x\na\nb\nc\nd\ne';
+    expect(build().where((r) => r.$3 == mark).map((r) => r.$1), ['c']);
+  });
+
+  testWidgets('overlays and clips never split a surrogate pair', (
+    tester,
+  ) async {
+    final spans = GlazeSpanBuilder(GlazeThemes.dark);
+    final snapshot = Language.plain.highlight('a😀b');
+    for (final span in [
+      spans.buildHighlightedLine(
+        snapshot,
+        0,
+        overlays: const [
+          GlazeLineOverlay(
+            start: 2,
+            end: 3,
+            style: TextStyle(backgroundColor: Color(0xFF000001)),
+          ),
+        ],
+      ),
+      spans.buildHighlightedLine(snapshot, 0, startCol: 2),
+      spans.buildHighlightedLine(snapshot, 0, endCol: 2),
+    ]) {
+      await tester.pumpWidget(app(Text.rich(span)));
+      expect(tester.takeException(), isNull);
+    }
+  });
+}
