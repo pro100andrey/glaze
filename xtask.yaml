@@ -27,6 +27,7 @@ tasks:
       - packages/glaze/example
       - packages/glaze_flutter/lib
       - packages/glaze_flutter/test
+      - packages/glaze_flutter/example
       - tool
 
   analyze:

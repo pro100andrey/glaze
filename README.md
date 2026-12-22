@@ -7,9 +7,25 @@ Pub workspace hosting two packages:
   hash-consed state DAG, lazy incremental `Highlighter`, flat `Highlighted`
   snapshots, zero-closure `visitLineRuns<S>`).
 - [`packages/glaze_flutter`](packages/glaze_flutter/README.md) — Flutter
-  companion package (themes generated with `theme_extensions_builder`,
-  coalescing `GlazeSpanBuilder`, adaptive isolate/streaming/editing/search
-  controllers, drop-in widgets, and composable render primitives).
+  companion package (`ThemeExtension` themes generated with
+  `theme_extensions_builder`, coalescing `GlazeSpanBuilder`, adaptive
+  isolate/streaming/editing/search controllers, `GlazeText`, `GlazeCodeBlock`,
+  virtualized `GlazeCodeView` / `SliverGlazeCode`, and composable render
+  primitives `GlazeGutter`, `GlazeHorizontalShift`, `GlazeVirtualSelectable`).
+
+## Quick Examples
+
+```dart
+// Pure Dart (packages/glaze)
+final snap = dartLanguage.highlight('final count = 42;\n');
+
+// Flutter (packages/glaze_flutter)
+const block = GlazeCodeBlock(
+  code: 'final count = 42;',
+  fence: 'dart',
+  showLineNumbers: true,
+);
+```
 
 ## Verification
 
