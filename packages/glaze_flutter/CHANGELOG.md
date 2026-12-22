@@ -15,9 +15,9 @@
 - Views: code stays left to right under RTL; wide (East Asian) and styled lines
   are fully scrollable; horizontal offset follows shrinking content; the active
   match is revealed on mount and on repeated navigation; soft-wrapped rows are
-  scrolled to by their measured height; bracket colors and caches follow
-  source, highlighter, and `registry` changes; narrow layouts clip instead of
-  overflowing.
+  scrolled to by their measured height, and yield to the user's own scrolling;
+  bracket colors and caches follow source, highlighter, and `registry` changes;
+  narrow layouts clip instead of overflowing.
 - Selection: `SelectionArea` works when content appears after mount or the
   selection controller is swapped; selection handles are anchored.
 - `GlazeCodeBlock`: the copy button works from the keyboard; streaming rebuilds
@@ -26,6 +26,12 @@
 ### Added
 
 - `GlazeSearchController.revealGeneration`.
+
+### Performance
+
+- Search and bracket depths of a 100,000-line file take about half the time.
+- A view over a caller's `Highlighter` measures line widths again only when the
+  highlighter was edited.
 
 ## 0.1.0
 

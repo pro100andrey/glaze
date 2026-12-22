@@ -97,10 +97,30 @@ final class _Line {
     }
     final len = s.length;
     var i = from;
+    // Quote of the string at [i], and the first stop inside it: that one counts
+    // when the quote turns out to be a lone apostrophe.
+    var quote = 0;
+    var inside = len;
     while (i < len) {
       final c = s.unitAt(i);
-      if (c == chOpenBrace || c == chSemicolon || c == chCloseBrace) {
+      final stops = c == chOpenBrace || c == chSemicolon || c == chCloseBrace;
+      if (quote != 0) {
+        if (c == quote) {
+          quote = 0;
+          inside = len;
+        } else if (c == chBackslash) {
+          i++;
+        } else if (stops && inside == len) {
+          inside = i;
+        }
+        i++;
+        continue;
+      }
+      if (stops) {
         break;
+      }
+      if (c == chQuote || c == chDoubleQuote) {
+        quote = c;
       }
       // A spaced `//` comment ends the declaration text.
       if (c == chSlash &&
@@ -111,6 +131,9 @@ final class _Line {
         break;
       }
       i++;
+    }
+    if (quote != 0) {
+      i = inside;
     }
     _stopFrom = from;
     return _stop = i < len ? i : -1;

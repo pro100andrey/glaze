@@ -61,25 +61,34 @@ final class LexStateNode {
   LexStateNode? _next;
 
   /// Returns the interned frame identical to this one except for [flags].
-  LexStateNode withFlags(int flags) => _table.node(
-    mode,
-    flags: flags,
-    text: text,
-    parent: parent,
-    inner: inner,
-    lang: lang,
-  );
+  LexStateNode withFlags(int flags) => flags == this.flags
+      ? this
+      : _table.node(
+          mode,
+          flags: flags,
+          text: text,
+          parent: parent,
+          inner: inner,
+          lang: lang,
+        );
 
   /// Returns the interned frame identical to this one except for [inner] and,
   /// when provided, [flags].
-  LexStateNode withInner(LexStateNode? inner, {int? flags}) => _table.node(
-    mode,
-    flags: flags ?? this.flags,
-    text: text,
-    parent: parent,
-    inner: inner,
-    lang: lang,
-  );
+  LexStateNode withInner(LexStateNode? inner, {int? flags}) {
+    final nextFlags = flags ?? this.flags;
+    // A guest usually ends a line in the state it started in.
+    if (identical(inner, this.inner) && nextFlags == this.flags) {
+      return this;
+    }
+    return _table.node(
+      mode,
+      flags: nextFlags,
+      text: text,
+      parent: parent,
+      inner: inner,
+      lang: lang,
+    );
+  }
 
   /// Numeric identifier of this frame in its owning [StateTable].
   int get id => _id;

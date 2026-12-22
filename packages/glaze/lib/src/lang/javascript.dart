@@ -24,14 +24,23 @@ const javascriptLanguage = Language(
   lexer: _ScriptLexer(typescript: false),
 );
 
-/// TypeScript: extends JavaScript with TypeScript keywords, built-in types,
-/// and TSX generic disambiguation.
+/// TypeScript: extends JavaScript with TypeScript keywords and built-in types.
+///
+/// JSX is not valid here, so where `<Name>` may be either it is read as a cast.
+/// Use [tsxLanguage] for sources with JSX.
 const typescriptLanguage = Language(
   name: 'typescript',
-  aliases: ['ts', 'tsx', 'mts', 'cts'],
-  extensions: ['ts', 'tsx', 'mts', 'cts', 'd.ts'],
+  aliases: ['ts', 'mts', 'cts'],
+  extensions: ['ts', 'mts', 'cts', 'd.ts'],
   interpreters: ['ts-node', 'tsx'],
   lexer: _ScriptLexer(typescript: true),
+);
+
+/// TypeScript with JSX, where `<Name>` starts an element and never a cast.
+const tsxLanguage = Language(
+  name: 'tsx',
+  extensions: ['tsx'],
+  lexer: _ScriptLexer(typescript: true, casts: false),
 );
 
 // Frame modes.
@@ -109,9 +118,12 @@ final _jsQuoteBacktickStop = Uint8List(128)
   ..[chBacktick] = 1;
 
 final class _ScriptLexer extends Lexer {
-  const _ScriptLexer({required this.typescript});
+  const _ScriptLexer({required this.typescript, this.casts = true});
 
   final bool typescript;
+
+  /// Whether `<Name>value` is a TypeScript cast; not so in TSX.
+  final bool casts;
 
   @override
   StateId lexLine(TokenScanner s, StateId state) => _run(s, state, skip: false);
@@ -471,7 +483,7 @@ final class _Line {
               s.isWord(from, end, 'out')) &&
           _isNameStart(next);
     }
-    if (next != chGreater) {
+    if (next != chGreater || !lexer.casts) {
       return false;
     }
     final isConst = s.isWord(from, end, 'const');
@@ -488,46 +500,16 @@ final class _Line {
         operand == chBacktick ||
         operand == chOpenBrace && s.unitAt(i + 1) == chCloseBrace ||
         isDigitUnit(operand) ||
-        _isNameStart(operand) && !_startsProse(from - 1, i);
+        _isNameStart(operand) && !_startsProse(i);
     return follows && !_hasClosingTag(from, end, i);
   }
 
-  /// Whether the word at [from] after the tag at [tag] starts JSX text rather
-  /// than a cast operand.
-  bool _startsProse(int tag, int from) {
-    final len = s.length;
+  /// Whether two words in a row start at [from], as in JSX text but not after
+  /// a cast operand.
+  bool _startsProse(int from) {
     final end = s.scanDollarIdentifier(from);
     final next = s.skipBlanks(end);
-    if (next >= len) {
-      // `(<Text>hello` and `<Text>Hello`, but not `= <Foo>bar` or `<Foo>BAR`.
-      return s.unitAt(tag - 1) == chOpenParen || _isCapitalized(from, end);
-    }
-    final unit = s.unitAt(next);
-    if (next == end) {
-      if (unit == chQuote || unit == chDoubleQuote || unit == chOpenBrace) {
-        return true;
-      }
-      if (s.skipBlanks(next + 1) < len) {
-        // `Name: {value}`, `Hello, world`.
-        return _isCapitalized(from, end) &&
-            (unit == chColon || unit == chComma && _isPlainText(next + 1));
-      }
-      return unit == chColon ||
-          unit == chDot ||
-          unit == chQuestion ||
-          unit == chBang && _isCapitalized(from, end);
-    }
-    if (unit == chQuote ||
-        unit == chDoubleQuote ||
-        unit == chOpenBrace ||
-        unit == chOpenParen ||
-        isDigitUnit(unit)) {
-      return true;
-    }
-    if (unit == chLess) {
-      return s.unitAt(next + 1) == chSlash || _isNameStart(s.unitAt(next + 1));
-    }
-    if (!_isNameStart(unit)) {
+    if (next == end || next >= s.length || !_isNameStart(s.unitAt(next))) {
       return false;
     }
     final word = s.scanDollarIdentifier(next);
@@ -535,28 +517,6 @@ final class _Line {
         !s.isWord(next, word, 'satisfies') &&
         !s.isWord(next, word, 'in') &&
         !s.isWord(next, word, 'instanceof');
-  }
-
-  /// Whether `[from, to)` is written like the first word of a sentence.
-  bool _isCapitalized(int from, int to) =>
-      isUpperUnit(s.unitAt(from)) &&
-      (to == from + 1 || !isUpperUnit(s.unitAt(from + 1)));
-
-  /// Whether the line has only words and sentence punctuation from [from] on.
-  bool _isPlainText(int from) {
-    final len = s.length;
-    for (var i = from; i < len; i++) {
-      final unit = s.unitAt(i);
-      if (!isIdentPartUnit(unit) &&
-          !isBlankUnit(unit) &&
-          unit != chDot &&
-          unit != chBang &&
-          unit != chQuestion &&
-          unit != chQuote) {
-        return false;
-      }
-    }
-    return true;
   }
 
   /// Whether `</name` for the name in `[from, end)` occurs after [at].

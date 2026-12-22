@@ -296,8 +296,9 @@ final class GlazeSpanBuilder {
   }
 
   /// Advances rainbow bracket nesting depth across [line] in [highlighted]
-  /// without constructing any [TextSpan] objects (or allocating a line [String]
-  /// when [lineText] is omitted).
+  /// without constructing any [TextSpan] objects or allocating a line [String].
+  ///
+  /// [lineText] is not needed any more and is ignored.
   int advanceHighlightedBracketDepth(
     Highlighted highlighted,
     int line,
@@ -320,8 +321,9 @@ final class GlazeSpanBuilder {
   }
 
   /// Advances rainbow bracket nesting depth across [line] in [highlighter]
-  /// without constructing any [TextSpan] objects (or allocating a line [String]
-  /// when [lineText] is omitted).
+  /// without constructing any [TextSpan] objects or allocating a line [String].
+  ///
+  /// [lineText] is not needed any more and is ignored.
   int advanceHighlighterBracketDepth(
     Highlighter highlighter,
     int line,

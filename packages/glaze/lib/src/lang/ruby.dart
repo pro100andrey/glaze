@@ -76,6 +76,9 @@ const _braces = BalancedEmbedExit(
   closeChar: chCloseBrace,
 );
 
+/// Marks a line that has opened no heredoc yet for the code inside `#{}`.
+const _noHeredocs = 'ruby';
+
 final class _Heredocs {
   final labels = <(String, int)>[];
 }
@@ -123,7 +126,7 @@ final class _RubyLexer extends Lexer {
     // start on the next line whatever is still open. Any other host keeps its
     // own line data in the slot.
     final host = s.scratch;
-    final nested = host is _Heredocs;
+    final nested = host is _Heredocs || identical(host, _noHeredocs);
     if (!nested) {
       s.scratch = null;
     }
@@ -162,6 +165,7 @@ final class _RubyLexer extends Lexer {
   }
 
   LexStateNode? _interpolate(TokenScanner s, LexStateNode frame) {
+    s.scratch ??= _noHeredocs;
     final next = s.embed(this, frame, _braces);
     if (identical(next, frame.parent)) {
       s.emitLength(TokenKind.interpolation, 1);

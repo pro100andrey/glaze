@@ -275,8 +275,12 @@ final class _Line {
       }
       c = s.current;
     }
-    if ((c == chBacktick || c == chTilde) && (!indented || context != null)) {
-      final fence = _openFence(context, quotes);
+    if (c == chBacktick || c == chTilde) {
+      final fence = _openFence(
+        context,
+        quotes,
+        indented: indented && context == null,
+      );
       if (fence != null) {
         return fence;
       }
@@ -375,7 +379,15 @@ final class _Line {
     }
   }
 
-  LexStateNode? _openFence(LexStateNode? list, int quotes) {
+  /// Opens the fence at [TokenScanner.pos].
+  ///
+  /// Text [indented] by four columns is code already, but MDX has no such code,
+  /// so a fence that names a language opens there too.
+  LexStateNode? _openFence(
+    LexStateNode? list,
+    int quotes, {
+    required bool indented,
+  }) {
     final mark = s.current;
     final end = s.scanRunOf(mark);
     final length = end - s.pos;
@@ -414,6 +426,9 @@ final class _Line {
         lang = s.registry.idOf(language) + 1;
         sniff = identical(language, phpLanguage) ? _sniffPhp : 0;
       }
+    }
+    if (indented && lang == 0) {
+      return null;
     }
     s.emitRest(TokenKind.markupCode);
     return s.states.node(

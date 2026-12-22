@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `Highlighter`: highlighting stays correct after successive edits. Typing
+  inside a comment that had just been opened could leave every later line wrong
+  while `isCaughtUp` was `true`; lines lexed from a speculative guess outlived
+  the guess.
+- `TokenScanner`: `indexFrom` stops at the end of the line. An unclosed `/*` and
+  ordinary GraphQL, assembly, Makefile, Meson, HTTP, and PHP sources took
+  quadratic time. `trim` releases an oversized token buffer, and `characterEnd`
+  pairs a high surrogate only with a low one.
+- `LanguageRegistry`: registering a language replaces only the language of the
+  same name, not one that has the name as an alias. Keys ignore letter case.
+- JavaScript and TypeScript: generics and casts are not read as JSX; comments
+  inside tags; `/` after `!` and after a condition.
+- Markdown: fences inside block quotes, indented code, and fence names in braces
+  (`{r setup}`, `{.python}`).
+- SQL: MySQL `\'` and `#` comments, temporary tables of SQL Server, and
+  PostgreSQL operators that start with `#`.
+- Perl: quote operators, punctuation variables, and heredocs. Ruby: operator
+  names, character literals, and heredocs inside interpolation.
+- C family: raw strings of C#, digit separators, continued strings; protobuf `#`
+  comments; JSON5 strings; SCSS and Less `//` comments; PHP attributes; Svelte
+  and Astro comments.
+- Bash, justfile, PowerShell, log, gitignore, YAML, OCaml, and F#: multi-line
+  state leaks, a stack overflow, and quadratic scans.
+
+### Changed
+
+- `.tsx` files and the `tsx` name resolve to the new `tsxLanguage`, where
+  `<Name>` always starts an element. In `typescriptLanguage` it may be a cast.
+- `.rmd` files are Markdown with embedded R instead of R.
+
+### Added
+
+- `tsxLanguage`.
+- `Highlighter.version`, which changes with every edit.
+- `indexOfAny` on `Highlighted`, `Highlighter`, and `SourceDocument`: searches a
+  line for any character of a table without allocating.
+
+### Performance
+
+- Batch highlighting executes 17 to 32 percent fewer instructions, Dart
+  catch-up 45 percent fewer, and an edit with a 60-line viewport 28 percent
+  fewer, compared with the fixes above alone.
+
 ## 0.1.0
 
 - Added zero-dependency pure Dart syntax highlighting kernel: packed 32-bit

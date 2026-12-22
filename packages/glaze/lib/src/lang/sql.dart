@@ -33,6 +33,7 @@ const sqlLanguage = Language(
 const _comment = 0; // flags: nesting depth
 const _string = 1; // flags: 1 when backslash escapes enabled
 const _dollarQuoted = 2; // text: closing `$tag$`
+const _tableNext = 3; // the last line ended with `FROM` or the like
 
 const _kwBit = 1;
 const _typeBit = 2;
@@ -93,6 +94,43 @@ final _words = WordTable.combine(
   caseless: true,
 );
 
+/// Whether the line ends with a keyword that a table name follows.
+bool _endsBeforeTable(TokenScanner s) {
+  var end = s.length;
+  while (end > 0 && isBlankUnit(s.unitAt(end - 1))) {
+    end--;
+  }
+  return _precedesTable(s, end);
+}
+
+/// Whether the word that ends at [end] is a keyword that a table name follows.
+bool _precedesTable(TokenScanner s, int end) {
+  var from = end;
+  while (from > 0 && end - from < 7 && isAlphaUnit(s.unitAt(from - 1))) {
+    from--;
+  }
+  if (from > 0 && isIdentPartUnit(s.unitAt(from - 1))) {
+    return false;
+  }
+  return switch (end - from) {
+    2 => s.hasLowerAt('on', from),
+    4 =>
+      s.hasLowerAt('from', from) ||
+          s.hasLowerAt('into', from) ||
+          s.hasLowerAt('join', from),
+    5 =>
+      s.hasLowerAt('table', from) ||
+          s.hasLowerAt('using', from) ||
+          s.hasLowerAt('merge', from),
+    6 =>
+      s.hasLowerAt('update', from) ||
+          s.hasLowerAt('exists', from) ||
+          s.hasLowerAt('delete', from) ||
+          s.hasLowerAt('insert', from),
+    _ => false,
+  };
+}
+
 final class _SqlLexer extends Lexer {
   const _SqlLexer();
 
@@ -100,7 +138,8 @@ final class _SqlLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil3(0x2F, 0x27, 0x24) == s.length) {
+        s.scanUntil3(0x2F, 0x27, 0x24) == s.length &&
+        !_endsBeforeTable(s)) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -118,7 +157,10 @@ final class _SqlLexer extends Lexer {
       line = _Line(s);
     }
     LexStateNode? result;
-    if (frame != null) {
+    if (frame != null && frame.mode == _tableNext) {
+      line.tableNext = true;
+      result = line.code();
+    } else if (frame != null) {
       final open = switch (frame.mode) {
         _comment => line.commentRest(frame),
         _string => line.stringRest(frame),
@@ -140,6 +182,9 @@ final class _Line {
   var value = false;
   var _noBracketClose = false;
 
+  // Whether the previous line ended where a table name follows.
+  var tableNext = false;
+
   // Whether `\'` escapes on this line: `null` until a string needs to know.
   bool? _backslashQuotes;
 
@@ -147,6 +192,7 @@ final class _Line {
     s = scanner;
     value = false;
     _noBracketClose = false;
+    tableNext = false;
     _backslashQuotes = null;
   }
 
@@ -299,6 +345,10 @@ final class _Line {
       }
       s.emit(TokenKind.keyword, end);
       value = false;
+      if (s.skipBlanks(end) == s.length && _endsBeforeTable(s)) {
+        s.emitRest(TokenKind.plain);
+        return s.states.node(_tableNext);
+      }
     } else if ((tag & _typeBit) != 0) {
       s.emit(TokenKind.type, end);
     } else if ((tag & _litBit) != 0) {
@@ -441,6 +491,9 @@ final class _Line {
     while (end > 0 && isBlankUnit(s.unitAt(end - 1))) {
       end--;
     }
+    if (end == 0) {
+      return tableNext;
+    }
     if (s.unitAt(end - 1) == chComma) {
       // `FROM a, #b`, but not `id INT, #the key`.
       final next = s.skipBlanks(to);
@@ -451,27 +504,7 @@ final class _Line {
           after == chCloseParen ||
           s.scanIdentifier(next) == next + 5 && s.hasLowerAt('where', next);
     }
-    from = end;
-    while (from > 0 && isAlphaUnit(s.unitAt(from - 1))) {
-      from--;
-    }
-    return switch (end - from) {
-      2 => s.hasLowerAt('on', from),
-      4 =>
-        s.hasLowerAt('from', from) ||
-            s.hasLowerAt('into', from) ||
-            s.hasLowerAt('join', from),
-      5 =>
-        s.hasLowerAt('table', from) ||
-            s.hasLowerAt('using', from) ||
-            s.hasLowerAt('merge', from),
-      6 =>
-        s.hasLowerAt('update', from) ||
-            s.hasLowerAt('exists', from) ||
-            s.hasLowerAt('delete', from) ||
-            s.hasLowerAt('insert', from),
-      _ => false,
-    };
+    return _precedesTable(s, end);
   }
 
   static bool _startsColumn(int unit) =>

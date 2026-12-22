@@ -587,6 +587,7 @@ final class Highlighter {
       return;
     }
     if (old is EditableSourceDocument || lines is EditableSourceDocument) {
+      _version++;
       _detach();
       _lines = lines;
       _attach();

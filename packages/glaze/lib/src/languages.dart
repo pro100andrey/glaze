@@ -101,7 +101,7 @@ export 'lang/toml.dart';
 export 'lang/yaml.dart';
 export 'lang/zig.dart';
 
-/// All 55 built-in languages installed in [LanguageRegistry.standard].
+/// All 56 built-in languages installed in [LanguageRegistry.standard].
 const List<Language> languages = [
   cLanguage,
   cppLanguage,
@@ -113,6 +113,7 @@ const List<Language> languages = [
   dartLanguage,
   javascriptLanguage,
   typescriptLanguage,
+  tsxLanguage,
   rustLanguage,
   goLanguage,
   gomodLanguage,

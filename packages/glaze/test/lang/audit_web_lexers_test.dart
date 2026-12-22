@@ -100,16 +100,6 @@ void main() {
         'const a = <T>hello</T>;',
         'const a = (\n  <Title>Welcome home\n  </Title>\n);',
         'const a = (\n  <Button>\n    Save\n  </Button>\n);',
-        'const a = (<Text>Hello\n</Text>);',
-        'const a = (<Text>hello\n</Text>);',
-        'const a = <Label>Name:\n</Label>;',
-        'const a = <Label>Name: {name}\n</Label>;',
-        'const a = <Text>Hello, world\n</Text>;',
-        'const a = <Text>Hello!\n</Text>;',
-        "const a = <Text>Don't\n</Text>;",
-        'const a = <Text>Hello {name}\n</Text>;',
-        'const a = <Text>Version 2\n</Text>;',
-        'const a = <Text>see <b>this</b>\n</Text>;',
       ]) {
         final (lines, state) = _lex(typescriptLanguage, '$source\n$_after');
         expect(state, StateId.root, reason: source);
@@ -121,6 +111,50 @@ void main() {
           reason: source,
         );
       }
+    });
+
+    test('TSX reads every tag as an element and no cast', () {
+      for (final source in const [
+        'const a = (<Text>Hello\n</Text>);',
+        'const a = (<Text>hello\n</Text>);',
+        'const a = <Label>Name:\n</Label>;',
+        'const a = <Label>Name: {name}\n</Label>;',
+        'const a = <Text>Hello, world\n</Text>;',
+        'const a = <Text>Hello!\n</Text>;',
+        "const a = <Text>Don't\n</Text>;",
+        'const a = <Text>Hello {name}\n</Text>;',
+        'const a = <Text>Version 2\n</Text>;',
+        'const a = <Text>see <b>this</b>\n</Text>;',
+        'const a = <Count>5 items\n</Count>;',
+        'const a = <Label>"quoted"\n</Label>;',
+        'const a = <Menu.Item>(x)\n</Menu.Item>;',
+        'const a = <Label>name\n</Label>;',
+      ]) {
+        final (lines, state) = _lex(tsxLanguage, '$source\n$_after');
+        expect(state, StateId.root, reason: source);
+        expect(
+          lines[1].first,
+          allOf(startsWith('</'), endsWith(':punctuation')),
+          reason: source,
+        );
+      }
+      for (final source in const [
+        'const f = <T,>(x: T) => x;',
+        'const f = <T extends unknown>(x: T) => x;',
+        'const f = <const T extends string>(k: T) => k;',
+        'const f = <Props = object>(p: Props) => <div />;',
+      ]) {
+        _expectRecovers(tsxLanguage, source);
+      }
+      final standard = LanguageRegistry.standard;
+      expect(standard.byName('tsx'), tsxLanguage);
+      expect(standard.byFile('app.tsx'), tsxLanguage);
+      expect(standard.byFile('app.ts'), typescriptLanguage);
+      final (vue, _) = _lex(
+        vueLanguage,
+        '<script lang="tsx">\nconst a = <Count>5 items\n</Count>;\n</script>',
+      );
+      expect(vue[2].first, '</:punctuation');
     });
 
     test('keeps an extends attribute on an element', () {
@@ -222,6 +256,16 @@ void main() {
       expect(nested[3], contains('const:keyword'));
     });
 
+    test('an indented fence of a known language opens in MDX markup', () {
+      final (lines, state) = _lex(
+        markdownLanguage,
+        '<Tabs>\n    <TabItem>\n    ```js\n    const a = 1;\n    ```\n'
+        '    </TabItem>\n</Tabs>',
+      );
+      expect(lines[3], contains('const:keyword'));
+      expect(state, StateId.root);
+    });
+
     test('a PHP fence without an opening tag is PHP', () {
       final (lines, state) = _lex(
         markdownLanguage,
@@ -237,6 +281,18 @@ void main() {
     test('claims R Markdown files', () {
       expect(markdownLanguage.extensions, contains('rmd'));
     });
+  });
+
+  test('stops inside strings do not decide what a declaration is', () {
+    for (final source in const [
+      '.a { content:" // "; }',
+      '.a { content:"{"; }',
+      r".a { content:'\'{'; }",
+      ".a { content:it's; }",
+    ]) {
+      final (lines, _) = _lex(cssLanguage, source);
+      expect(lines.single, contains('content:property'), reason: source);
+    }
   });
 
   test('SCSS line comments leave the following lines alone', () {

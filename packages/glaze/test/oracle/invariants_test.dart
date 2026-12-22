@@ -1,5 +1,5 @@
 /// Comprehensive invariants, fuzzing, static audits, and cross-mode
-/// equivalence tests covering all 55 built-in languages.
+/// equivalence tests covering all 56 built-in languages.
 @TestOn('vm')
 library;
 
@@ -43,6 +43,9 @@ const _samples = <String, String>{
       'type Id = string | number;\n'
       'const x = <string>"hi";\n'
       'export const App = () => <span>{x}</span>;\n',
+  'tsx':
+      'const f = <T,>(x: T) => x as string;\n'
+      'export const App = () => (\n  <Text>5 items\n  </Text>\n);\n',
   'rust':
       "/// doc\n//! inner\nfn f<'a>(s: &'a str) {\n"
       '  println!(r#"hi "# there"#);\n}\n',
@@ -375,9 +378,9 @@ List<String> _libDartFiles() {
 }
 
 void main() {
-  test('registers all 55 built-in languages', () {
-    expect(languages.length, 55);
-    expect(LanguageRegistry.standard.all.length, 56);
+  test('registers all 56 built-in languages', () {
+    expect(languages.length, 56);
+    expect(LanguageRegistry.standard.all.length, 57);
     expect(
       {for (final l in languages) l.name},
       _samples.keys.toSet(),

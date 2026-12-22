@@ -34,7 +34,7 @@ const _comment = 0;
 const _frontmatter = 1;
 const _tag = 2;
 const _quoted = 3; // flags: quote unit
-const _rawScript = 4; // flags: 1 for TypeScript
+const _rawScript = 4; // flags: 1 for TypeScript, 2 for TSX
 const _rawStyle = 5;
 const _expr = 6; // flags: brace balance; inner: JS/TS state
 
@@ -44,6 +44,7 @@ const _styleBit = 4;
 const _tsBit = 8;
 const _langAttrBit = 16;
 const _pendingValBit = 32;
+const _tsxBit = 64;
 const _mustache = 7; // flags: brace balance; inner: JS state
 
 const _braces = BalancedEmbedExit(
@@ -111,9 +112,11 @@ final class _SfcLexer extends Lexer {
   }) {
     final guest = isStyle
         ? cssLanguage.lexer
-        : (frame.flags == 1
-              ? typescriptLanguage.lexer
-              : javascriptLanguage.lexer);
+        : switch (frame.flags) {
+            1 => typescriptLanguage.lexer,
+            2 => tsxLanguage.lexer,
+            _ => javascriptLanguage.lexer,
+          };
     return s.embed(guest, frame, exit);
   }
 
@@ -244,7 +247,9 @@ final class _SfcLexer extends Lexer {
           if ((flags & _scriptBit) != 0) {
             return s.states.node(
               _rawScript,
-              flags: (flags & _tsBit) != 0 ? 1 : 0,
+              flags: (flags & _tsxBit) != 0
+                  ? 2
+                  : ((flags & _tsBit) != 0 ? 1 : 0),
             );
           }
           if ((flags & _styleBit) != 0) {
@@ -264,14 +269,14 @@ final class _SfcLexer extends Lexer {
             (_langAttrBit | _pendingValBit);
         final close = s.indexOfChar(c, s.pos + 1);
         if (close >= 0) {
-          if (isLang && _isTsValue(s, s.pos + 1, close)) {
-            flags |= _tsBit;
+          if (isLang) {
+            flags |= _scriptBits(s, s.pos + 1, close);
           }
           s.emit(TokenKind.string, close + 1);
           flags &= ~(_langAttrBit | _pendingValBit);
         } else {
-          if (isLang && _isTsValue(s, s.pos + 1, len)) {
-            flags |= _tsBit;
+          if (isLang) {
+            flags |= _scriptBits(s, s.pos + 1, len);
           }
           s.emitRest(TokenKind.string);
           return s.states.node(
@@ -305,8 +310,8 @@ final class _SfcLexer extends Lexer {
         if (end == start) {
           s.emitLength(TokenKind.plain, 1);
         } else {
-          if ((flags & _langAttrBit) != 0 && _isTsValue(s, start, end)) {
-            flags |= _tsBit;
+          if ((flags & _langAttrBit) != 0) {
+            flags |= _scriptBits(s, start, end);
           }
           s.emit(TokenKind.string, end);
         }
@@ -375,10 +380,11 @@ final class _TagExit extends RawEmbedExit {
   }
 }
 
-bool _isTsValue(TokenScanner s, int from, int to) =>
-    _eqLower(s, from, to, 'ts') ||
-    _eqLower(s, from, to, 'tsx') ||
-    _eqLower(s, from, to, 'typescript');
+/// Tag flags for the value `[from, to)` of a `lang` attribute.
+int _scriptBits(TokenScanner s, int from, int to) =>
+    _eqLower(s, from, to, 'ts') || _eqLower(s, from, to, 'typescript')
+    ? _tsBit
+    : (_eqLower(s, from, to, 'tsx') ? _tsxBit : 0);
 
 bool _eqLower(TokenScanner s, int from, int to, String lower) =>
     to - from == lower.length && s.hasLowerAt(lower, from);

@@ -244,7 +244,7 @@ void main() {
       hl.dispose();
 
       final reg = LanguageRegistry.standard;
-      expect(reg.byFile('src/components/UserBadge.TSX'), typescriptLanguage);
+      expect(reg.byFile('src/components/UserBadge.TSX'), tsxLanguage);
       expect(reg.byFile('types/global.d.ts'), typescriptLanguage);
       expect(reg.byFile('docker/Dockerfile.prod'), dockerfileLanguage);
       expect(reg.byFile('pkg/Makefile'), makefileLanguage);

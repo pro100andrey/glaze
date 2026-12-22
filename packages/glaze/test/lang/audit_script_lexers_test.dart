@@ -228,6 +228,23 @@ void main() {
     expect(lines.last.map((t) => t.$1), contains(TokenKind.number));
   });
 
+  test('ruby: a heredoc opened in closed interpolation has a body', () {
+    for (final open in const [
+      'q = "SELECT #{<<~COLS} FROM t"',
+      'q = "#{a} #{f(<<~COLS)} #{b}"',
+      'q = "#{"#{<<~COLS}"}"',
+    ]) {
+      final lines = _lex('ruby', "$open\n  it's 1\nCOLS\nzz = 1");
+      expect(lines[1], [(TokenKind.string, "  it's 1")], reason: open);
+      expect(lines[2], [(TokenKind.string, 'COLS')], reason: open);
+      expect(
+        lines[3].map((t) => t.$1),
+        contains(TokenKind.number),
+        reason: open,
+      );
+    }
+  });
+
   test('markdown: braced fence names select the language', () {
     for (final info in const [
       '{r}',
@@ -285,6 +302,19 @@ void main() {
           (TokenKind.keyword, 'SELECT'),
           reason: source,
         );
+      }
+    });
+
+    test('a temporary table may follow its keyword on the next line', () {
+      for (final head in const ['SELECT * FROM', 'a  left Join ', 'INTO']) {
+        final lines = _lex('sql', '$head\n    #orders o\n#note one\nSELECT 1');
+        final kinds = [for (final line in lines) line.map((t) => t.$1)];
+        expect(kinds[1], isNot(contains(TokenKind.comment)), reason: head);
+        expect(kinds[2].single, TokenKind.comment, reason: head);
+      }
+      for (final head in const ['-- taken from', 'SELECT', "'\n' my_from"]) {
+        final line = _lex('sql', '$head\n#orders o').last;
+        expect(line.single.$1, TokenKind.comment, reason: head);
       }
     });
 

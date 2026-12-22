@@ -239,6 +239,10 @@ void main() {
       final attached = Highlighter(cssLanguage, doc);
       doc.insert(0, 'x');
       expect(attached.version, 1);
+      attached.updateSource(EditableSourceDocument('b'));
+      expect(attached.version, 2);
+      attached.updateSource(SourceDocument.fromString('b'));
+      expect(attached.version, 3);
     });
 
     test('cached lines survive collecting unreachable states', () {
