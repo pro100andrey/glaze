@@ -329,6 +329,8 @@ final class _RubyLexer extends Lexer {
         }
       } else if (c == chColon && isIdentStartUnit(next)) {
         s.emit(TokenKind.constant, _nameEnd(s, s.pos + 1));
+      } else if (c == chColon && _operatorSymbolEnd(s) > 0) {
+        s.emit(TokenKind.constant, _operatorSymbolEnd(s));
       } else if (isDigitUnit(c)) {
         s.emit(TokenKind.number, s.numberEnd());
       } else if (c == chAt || c == chDollar && next != -1) {
@@ -434,6 +436,34 @@ final class _RubyLexer extends Lexer {
     );
   }
 
+  /// End of the symbol of an operator at [TokenScanner.pos], such as `:/`, or
+  /// `-1`. Only those whose operator would open a literal matter.
+  static int _operatorSymbolEnd(TokenScanner s) {
+    final next = s.peek(1);
+    final int end;
+    if (next == chSlash || next == chPercent || next == chBacktick) {
+      end = s.pos + 2;
+    } else if (next == chLess && s.peek(2) == chLess) {
+      end = s.pos + 3;
+    } else {
+      return -1;
+    }
+    if (isIdentPartUnit(s.peek(-1))) {
+      return -1; // `a ?b :/c/`
+    }
+    final after = s.unitAt(end);
+    return after < 0 ||
+            isBlankUnit(after) ||
+            after == chComma ||
+            after == chCloseParen ||
+            after == chCloseBracket ||
+            after == chCloseBrace ||
+            after == chDot ||
+            after == chSemicolon
+        ? end
+        : -1;
+  }
+
   bool _heredocStart(TokenScanner s) {
     final len = s.length;
     var i = s.pos + 2;
@@ -451,16 +481,26 @@ final class _RubyLexer extends Lexer {
       quote = s.unitAt(i);
       i++;
     }
-    if (i >= len || !isIdentStartUnit(s.unitAt(i))) {
+    if (i >= len) {
       return false;
     }
-    if (quote == 0 && !marked) {
-      if (!isUpperUnit(s.unitAt(i)) || !_valueExpected(s)) {
-        return false;
-      }
+    final isName = isIdentStartUnit(s.unitAt(i));
+    if (!isName && quote == 0) {
+      return false;
+    }
+    if (!marked &&
+        (quote == 0 && !isUpperUnit(s.unitAt(i)) ||
+            (quote == 0 || !isName) && !_valueExpected(s))) {
+      return false;
     }
     final from = i;
     i = s.scanIdentifier(i);
+    if (quote != 0 && s.unitAt(i) != quote) {
+      i = s.indexOfChar(quote, i); // `<<'.,.,'`
+      if (i <= from) {
+        return false;
+      }
+    }
     final label = s.substring(from, i);
     if (quote != 0) {
       if (i >= len || s.unitAt(i) != quote) {
@@ -522,7 +562,7 @@ final class _RubyLexer extends Lexer {
   /// ternary is never taken for a literal.
   int _characterEnd(TokenScanner s) {
     final next = s.peek(1);
-    if (next != chQuote && next != chDoubleQuote && next != chBackslash) {
+    if (next <= chSpace || next >= 0x7F || isIdentPartUnit(next)) {
       return -1;
     }
     var i = s.pos - 1;
@@ -535,7 +575,8 @@ final class _RubyLexer extends Lexer {
           u == chCloseBracket ||
           u == chCloseBrace ||
           u == chQuote ||
-          u == chDoubleQuote) {
+          u == chDoubleQuote ||
+          u == chQuestion && isIdentPartUnit(s.unitAt(i - 1))) {
         return -1;
       }
       if (isIdentPartUnit(u)) {

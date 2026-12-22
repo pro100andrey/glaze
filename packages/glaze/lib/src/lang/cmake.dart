@@ -289,7 +289,9 @@ final class _Line {
         s.emit(TokenKind.escape, j);
         continue;
       }
-      final stop = c == chDollar || c == chAt ? _referenceEnd(j) : j + 1;
+      final stop = c == chDollar || c == chAt
+          ? _referenceEnd(j, quoted: true)
+          : j + 1;
       if (stop > j + 1) {
         s
           ..emit(TokenKind.string, j)
@@ -319,7 +321,9 @@ final class _Line {
         j = s.characterEnd(j + 1);
         continue;
       }
-      final stop = c == chDollar || c == chAt ? _referenceEnd(j) : j + 1;
+      final stop = c == chDollar || c == chAt
+          ? _referenceEnd(j, quoted: false)
+          : j + 1;
       if (stop > j + 1) {
         s.put(TokenKind.variable, j, stop);
         references = true;
@@ -358,7 +362,9 @@ final class _Line {
     return digits ? TokenKind.number : TokenKind.plain;
   }
 
-  int _referenceEnd(int at) {
+  /// End of the reference at [at], or `at + 1` when there is none. The quote
+  /// that ends a quoted argument ends its references too.
+  int _referenceEnd(int at, {required bool quoted}) {
     final len = s.length;
     final limit = at + _reach < len ? at + _reach : len;
     final next = at + 1 < len ? s.unitAt(at + 1) : -1;
@@ -374,7 +380,14 @@ final class _Line {
       var j = at + 2;
       while (j < limit && depth > 0) {
         final c = s.unitAt(j);
-        if (c == chDollar && j + 1 < limit && s.unitAt(j + 1) == chLess) {
+        if (quoted && c == chDoubleQuote) {
+          return at + 1;
+        }
+        if (quoted && c == chBackslash) {
+          j++;
+        } else if (c == chDollar &&
+            j + 1 < limit &&
+            s.unitAt(j + 1) == chLess) {
           depth++;
           j++;
         } else if (c == chGreater) {
@@ -382,7 +395,7 @@ final class _Line {
         }
         j++;
       }
-      return j;
+      return j < len ? j : len;
     }
     var open = at + 1;
     while (open < limit && isUpperUnit(s.unitAt(open))) {
@@ -395,6 +408,9 @@ final class _Line {
     var j = open + 1;
     while (j < limit && depth > 0) {
       final c = s.unitAt(j);
+      if (quoted && c == chDoubleQuote) {
+        return at + 1;
+      }
       if (c == chOpenBrace) {
         depth++;
       } else if (c == chCloseBrace) {

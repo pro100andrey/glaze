@@ -25,6 +25,7 @@ const perlLanguage = Language(
 const _pod = 0;
 const _heredoc = 1; // text: terminator label; flags: _indented
 const _string = 2; // flags: close unit | _paired .. | depth
+const _data = 3; // after `__END__` or `__DATA__`
 
 const _indented = 1;
 
@@ -70,7 +71,7 @@ final class _PerlLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        (s.atEnd || s.current != chEquals) &&
+        (s.atEnd || s.current != chEquals && s.current != chUnderscore) &&
         s.scanUntil4(chDoubleQuote, chQuote, chBacktick, chLess) == s.length &&
         !_mayQuote(s)) {
       return StateId.root;
@@ -78,11 +79,15 @@ final class _PerlLexer extends Lexer {
     return lexLine(s, state);
   }
 
-  /// Whether the line has a word that could be a quote operator.
+  /// Whether the line has a word that could be a quote operator, or a `/` that
+  /// could open a regular expression.
   static bool _mayQuote(TokenScanner s) {
     final len = s.length;
     for (var i = s.pos; i < len; i++) {
       final c = s.unitAt(i);
+      if (c == chSlash) {
+        return true;
+      }
       // m, q, s, t, y
       if (c != 0x6D && c != 0x71 && c != 0x73 && c != 0x74 && c != 0x79) {
         continue;
@@ -109,9 +114,19 @@ final class _PerlLexer extends Lexer {
   @override
   StateId lexLine(TokenScanner s, StateId state) {
     var frame = s.states[state];
-    if (frame == null && s.pos == 0 && _startsPod(s)) {
-      s.emitRest(TokenKind.docComment);
-      return s.states.idOf(s.states.node(_pod));
+    if ((frame == null || frame.mode == _data) && s.pos == 0) {
+      if (_startsPod(s)) {
+        s.emitRest(TokenKind.docComment);
+        return s.states.idOf(s.states.node(_pod, parent: frame));
+      }
+      if (frame != null) {
+        s.emitRest(TokenKind.plain);
+        return state;
+      }
+      if (_startsData(s)) {
+        s.emitRest(TokenKind.comment);
+        return s.states.idOf(s.states.node(_data));
+      }
     }
     // A host such as Bash keeps its own line data in the slot.
     final host = s.scratch;
@@ -187,6 +202,9 @@ final class _PerlLexer extends Lexer {
         if (close >= 0) {
           s.emit(TokenKind.regex, s.scanFlags(charLower, close + 1));
           value = true;
+        } else if (_opensRegex(s)) {
+          s.emitLength(TokenKind.regex, 1);
+          return _quoteBody(s, chSlash | _modifiers | _regex | _interpolates);
         } else {
           s.emitLength(TokenKind.operator, 1);
         }
@@ -204,6 +222,12 @@ final class _PerlLexer extends Lexer {
         } else {
           s.emitLength(TokenKind.operator, 1);
         }
+      } else if (c == chStar &&
+          regexOk &&
+          _isPunctuationVariable(s.peek(1)) &&
+          s.peek(1) != chStar) {
+        s.emitLength(TokenKind.variable, 2); // the glob `*"`
+        value = true;
       } else if (isIdentStartUnit(c)) {
         final start = s.pos;
         final end = s.scanWord();
@@ -465,6 +489,12 @@ final class _PerlLexer extends Lexer {
     return true;
   }
 
+  static bool _startsData(TokenScanner s) {
+    final end = s.startsWith('__END__') ? 7 : 8;
+    return (end == 7 || s.startsWith('__DATA__')) &&
+        s.skipBlanks(end) == s.length;
+  }
+
   static bool _startsPod(TokenScanner s) {
     if (s.length < 2 || s.current != chEquals) {
       return false;
@@ -475,7 +505,6 @@ final class _PerlLexer extends Lexer {
 
   /// End of the variable whose sigil is at [TokenScanner.pos] in code.
   static int _scanVar(TokenScanner s) {
-    final len = s.length;
     final sigil = s.current;
     var i = s.pos + 1;
     if (sigil == chDollar && s.unitAt(i) == chHash) {
@@ -486,8 +515,14 @@ final class _PerlLexer extends Lexer {
     }
     final u = s.unitAt(i);
     if (u == chOpenBrace) {
-      final close = s.indexOfChar(chCloseBrace, i + 1);
-      return close >= 0 ? close + 1 : len;
+      // `${name}` and `${^NAME}`, but not the code of `@{"${pkg}::ISA"}`.
+      final from = s.skipBlanks(i + 1);
+      var end = s.scanIdentifier(s.unitAt(from) == chCaret ? from + 1 : from);
+      while (s.unitAt(end) == chColon && s.unitAt(end + 1) == chColon) {
+        end = s.scanIdentifier(end + 2);
+      }
+      final close = s.skipBlanks(end);
+      return end > from && s.unitAt(close) == chCloseBrace ? close + 1 : i;
     }
     if (isIdentStartUnit(u)) {
       return s.scanIdentifier(i + 1);
@@ -550,6 +585,24 @@ final class _PerlLexer extends Lexer {
     return s.unitAt(end) == chCloseBrace && close != chCloseBrace
         ? end + 1
         : s.pos + 1;
+  }
+
+  /// Whether the `/` at [TokenScanner.pos], which does not close on the line,
+  /// opens a regular expression of several lines rather than divides.
+  static bool _opensRegex(TokenScanner s) {
+    var i = s.pos - 1;
+    while (i >= 0 && isBlankUnit(s.unitAt(i))) {
+      i--;
+    }
+    if (i < 0) {
+      final next = s.peek(1);
+      return next >= 0 && !isBlankUnit(next) && next != chEquals;
+    }
+    return switch (s.unitAt(i)) {
+      chTilde || chOpenParen || chComma || chBang => true,
+      chEquals || chAmp || chBar => true,
+      _ => false,
+    };
   }
 
   static int _scanRegexClose(TokenScanner s, int from) {

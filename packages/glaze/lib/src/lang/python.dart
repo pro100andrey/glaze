@@ -333,7 +333,9 @@ final class _Line {
         }
         s.emitLength(TokenKind.string, 1);
       } else if (c == chBackslash) {
-        if (raw) {
+        if (format && (next == chOpenBrace || next == chCloseBrace)) {
+          s.emitLength(TokenKind.string, 1); // `\` escapes no brace
+        } else if (raw) {
           s.emit(TokenKind.string, s.characterEnd(s.pos + 1));
         } else {
           s.emit(TokenKind.escape, _escapeEnd());

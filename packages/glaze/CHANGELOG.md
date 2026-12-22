@@ -21,8 +21,12 @@
   its lines started where the fence does, so heredocs and `#include` work there.
 - SQL: MySQL `\'` and `#` comments, temporary tables of SQL Server, and
   PostgreSQL operators that start with `#`.
-- Perl: quote operators, punctuation variables, and heredocs. Ruby: operator
-  names, character literals, and heredocs inside interpolation.
+- Perl: quote operators, punctuation variables, heredocs, computed names such as
+  `@{"${pkg}::ISA"}`, regular expressions over several lines, and `__END__`.
+  Ruby: operator names, character literals, heredocs inside interpolation, and
+  heredoc labels that are no names.
+- CMake: an unclosed `$<` or `${` inside a quoted argument. Python: `\{` in an
+  f-string.
 - C family: raw strings of C#, digit separators, continued strings; protobuf `#`
   comments; JSON5 strings; SCSS and Less `//` comments; PHP attributes; Svelte
   and Astro comments.

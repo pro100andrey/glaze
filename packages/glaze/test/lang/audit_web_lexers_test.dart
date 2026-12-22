@@ -318,6 +318,18 @@ void main() {
     }
   });
 
+  test('a lone CSS apostrophe leaves the end of its declaration alone', () {
+    final (lines, state) = _lex(
+      cssLanguage,
+      "a::after { content: it's; color: red }\nb { c: d }",
+    );
+    expect(lines[0], contains('color:property'));
+    expect(lines[1], containsAllInOrder(['b:selector', 'c:property']));
+    expect(state, StateId.root);
+    final (typing, _) = _lex(cssLanguage, "a { content: 'abc def");
+    expect(typing.single.last, "'abc def:string");
+  });
+
   test('SCSS line comments leave the following lines alone', () {
     for (final comment in const [
       '// see src/*.scss for details',

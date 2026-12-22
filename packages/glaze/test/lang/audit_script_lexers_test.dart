@@ -206,6 +206,65 @@ void main() {
       expect(_kind('perl', 'qw(\n a b\n)', 1, 'a b'), TokenKind.string);
     });
 
+    test('a computed name does not leak its quotes', () {
+      for (final source in const [
+        r'my $ok = \@{"${pkg}::EXPORT_OK"};',
+        r'@{"${pkg}::MoY"}{@{"${pkg}::MoY"}} = (0 .. 9);',
+        r'$v = ${ "$args->{module}"."::VERSION" };',
+        r"return \%{'main::'};",
+        r'push @{$x->{"a}"}}, 1;',
+        r'my $n = $#{$x->{"a"}};',
+        '*LIST_SEPARATOR = *"	;',
+        "*X = *'	;",
+      ]) {
+        _expectCode('perl', source, word: r'my $zz');
+      }
+      for (final name in const [r'${name}', '@{ name }', r'${^MATCH}']) {
+        expect(
+          _lex('perl', 'f($name);').single,
+          contains((TokenKind.variable, name)),
+        );
+      }
+    });
+
+    test('a regular expression may span lines', () {
+      final match = _lex(
+        'perl',
+        r'$x =~ /^'
+            '\n  (\\d+) # it\'s\n  "\n/x;\nmy \$y = 1;',
+      );
+      expect(match[1].last.$1, TokenKind.regex);
+      expect(match[4].first, (TokenKind.keyword, 'my'));
+      final start = _lex('perl', 'my (\$a) =\n  /^(a)\n  "b"/x;\nmy \$y;');
+      expect(start[2].first.$1, TokenKind.regex);
+      expect(start[3].first, (TokenKind.keyword, 'my'));
+      for (final source in const [
+        r'my $a = $b / 2;',
+        r'my $a = shift / 2;',
+        'my \$a = \$b\n  / 2;',
+        r'my $a = f($b) / $c;',
+        r'$a /= 2;',
+      ]) {
+        _expectCode('perl', source, word: r'my $zz');
+      }
+    });
+
+    test('code ends at __END__ and __DATA__', () {
+      for (final mark in const ['__END__', '__DATA__']) {
+        final lines = _lex(
+          'perl',
+          "f();\n\$mark\nit's data\n=head1 NAME\nx\n=cut\nif q{\n".replaceAll(
+            r'$mark',
+            mark,
+          ),
+        );
+        expect(lines[1].single.$1, TokenKind.comment);
+        expect(lines[2].single.$1, TokenKind.plain);
+        expect(lines[4].single.$1, TokenKind.docComment);
+        expect(lines[6].single, (TokenKind.plain, 'if q{'));
+      }
+    });
+
     test('a leading :: names the main package', () {
       final line = _lex('perl', r'my @a = ($::x, @::y, $;, 1);').single;
       expect(line, contains((TokenKind.variable, r'$::x')));
@@ -411,6 +470,37 @@ void main() {
           reason: '${guest.name} "$prefix" $lines line $i',
         );
       }
+    }
+  });
+
+  test('markdown: a list goes on after lazy text and inside quotes', () {
+    for (final source in const [
+      '- item\nwrapped\n\n    ```\n    a *b*\n    ```',
+      '- item\n`code` too\n\n    ```\n    a *b*\n    ```',
+      '> - item\n>\n>     ```\n>     a *b*\n>     ```',
+      '> - item\n> wrapped\nlazy\n>\n>     ```\n>     a *b*\n>     ```',
+      '- item\n  > quote\n\n    ```\n    a *b*\n    ```',
+      '1. item\n   - inner\n\n     ```\n     a *b*\n     ```',
+    ]) {
+      final lines = _lex('markdown', source);
+      for (final line in lines.skip(lines.length - 3)) {
+        expect(line.last.$1, TokenKind.markupCode, reason: source);
+      }
+    }
+    for (final source in const [
+      '- item\n\ntext\n\n    ```\n    a *b*',
+      '- item\n# Title\n\n    ```\n    a *b*',
+      '- item\n\n***\n\n    ```\n    a *b*',
+      '> - item\n\n    ```\n    a *b*',
+      '> - item\n>\n> text\n>\n>     ```\n>     a *b*',
+      '- item\n> quote\n\n    ```\n    a *b*',
+      '- item\n\n> quote\n>\n>     ```\n>     a *b*',
+    ]) {
+      expect(
+        _lex('markdown', source).last.map((t) => t.$1),
+        isNot(contains(TokenKind.markupCode)),
+        reason: source,
+      );
     }
   });
 
@@ -642,6 +732,49 @@ void main() {
         );
       }
     });
+  });
+
+  test('cmake: an unclosed reference ends with its quoted argument', () {
+    for (final source in const [
+      r'if(a MATCHES "\\$<CONFIG")',
+      r'string(PREPEND x "$<HOST_LINK:SHELL:")',
+      r'string(JOIN "" x "$<$<BOOL:" y ">:z>")',
+      r'set(x "${")',
+    ]) {
+      final lines = _lex('cmake', '$source\nset(y 1)');
+      expect(lines.last.first, (TokenKind.keyword, 'set'), reason: source);
+    }
+    expect(
+      _lex('cmake', r'set(x "a $<IF:$<BOOL:1>,b,c> d")').single,
+      contains((TokenKind.variable, r'$<IF:$<BOOL:1>,b,c>')),
+    );
+  });
+
+  test('python: a backslash escapes no brace of an f-string', () {
+    for (final prefix in const ['f', 'rf']) {
+      _expectCode('python', '$prefix"\\{c}" if c in "^{" else 0');
+      expect(
+        _lex('python', '$prefix"\\{c}"').single,
+        contains((TokenKind.interpolation, '{')),
+      );
+    }
+  });
+
+  test('ruby: quoted heredoc labels, character literals, :/', () {
+    for (final source in const [
+      "module_eval(<<'.,.,', 'parser.y', 20)\n  it's\n.,.,",
+      'x = "#{<<-"a;"}\\n#{<<-"b;".chomp}"\n  a;\n  it\'s\n  b;',
+      'if ref[1] == ?#\n',
+      'in ?`',
+      'in ?/',
+      'def /(x); memberwise(:/, x) end',
+      'inject(:%)',
+      'x.reduce(:<<)',
+    ]) {
+      _expectCode('ruby', source);
+    }
+    _expectCode('ruby', 'a.empty? ?"x" : "y"');
+    expect(_kind('ruby', 'x = a ?b :/c/', 0, 'c'), TokenKind.regex);
   });
 
   test('ruby: operator names, prefix ! and character literals', () {

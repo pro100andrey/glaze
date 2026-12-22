@@ -258,22 +258,29 @@ final class _Line {
     }
   }
 
+  /// Emits the string at [TokenScanner.pos]. One that does not close on the
+  /// line leaves the end of its declaration alone, like [_nextStop].
   void _string() {
     final quote = s.current;
     final len = s.length;
+    var stop = len;
     var i = s.pos + 1;
     while (i < len) {
       final c = s.unitAt(i);
       if (c == chBackslash) {
         i = s.characterEnd(i + 1);
       } else if (c == quote) {
-        i++;
-        break;
+        s.emit(TokenKind.string, i + 1);
+        return;
       } else {
+        if (stop == len &&
+            (c == chOpenBrace || c == chSemicolon || c == chCloseBrace)) {
+          stop = i;
+        }
         i++;
       }
     }
-    s.emit(TokenKind.string, i > len ? len : i);
+    s.emit(TokenKind.string, stop);
   }
 
   LexStateNode? value(LexStateNode frame) {

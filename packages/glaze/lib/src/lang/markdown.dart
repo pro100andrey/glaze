@@ -26,7 +26,11 @@ const markdownLanguage = Language(
 const _htmlComment = 0;
 const _fence = 1;
 const _frontMatter = 2;
-const _list = 3;
+const _list = 3; // flags: _closed, and the block quotes around the list
+
+const _closed =
+    1; // no paragraph is open, so that unindented text ends the list
+const _listQuoteShift = 1;
 
 const _tilde = 0x10000;
 const _fenceLength = 0xFFFF;
@@ -84,6 +88,9 @@ final class _MarkdownLexer extends Lexer {
       // The block quote holding the fence ended, and the fence with it.
       frame = frame.parent;
     }
+    if (s.atEnd && frame != null && frame.mode == _list) {
+      frame = _afterBlank(frame, 0);
+    }
     if (frame == null && s.isFirstLine && _isFrontMatterMark(s, '---')) {
       s
         ..emitRest(TokenKind.punctuation)
@@ -108,6 +115,17 @@ final class _MarkdownLexer extends Lexer {
     return s.states.idOf(frame);
   }
 }
+
+/// Number of block quotes around [list].
+int _listQuotes(LexStateNode list) => list.flags >> _listQuoteShift;
+
+/// [list] once nothing on the next line can continue its text.
+LexStateNode? _close(LexStateNode? list) =>
+    list?.withFlags(list.flags | _closed);
+
+/// What a blank line inside [quotes] block quotes leaves of [list].
+LexStateNode? _afterBlank(LexStateNode? list, int quotes) =>
+    list == null || quotes < _listQuotes(list) ? null : _close(list);
 
 /// Number of block quotes around [fence].
 int _quotesOf(LexStateNode fence) =>
@@ -247,23 +265,38 @@ final class _Line {
   }
 
   LexStateNode? block(LexStateNode? list, {required bool skip}) {
+    // The list that text on this line belongs to, and the one that any other
+    // block does: unindented text may go on with a paragraph of the list.
     var context = list;
+    var outer = list;
     final lineStart = s.pos;
     s.emit(TokenKind.plain, s.skipBlanks());
     if (s.atEnd) {
-      return context;
+      return lineStart == 0 ? _afterBlank(list, 0) : _close(list);
     }
     var indented = _isIndented(lineStart);
-    if (s.pos == 0) {
-      // Unindented text ends the list; a marker below reopens it.
-      context = null;
-    }
     var quotes = 0;
     var contentStart = lineStart;
     var c = s.current;
+    // Whether the lists of the lines above still have to be matched.
+    var matching = list != null && lineStart == 0;
     while (true) {
+      if (matching) {
+        final depth = _listQuotes(list!);
+        final inside =
+            quotes > depth || quotes == depth && s.pos > contentStart;
+        if (!inside && (c != chGreater || quotes == depth)) {
+          outer = null;
+          if (list.flags & _closed != 0 || c == chGreater) {
+            context = null;
+          }
+        }
+        matching = c == chGreater && quotes < depth;
+      }
       if (c == chGreater) {
-        quotes++;
+        if (quotes < _maxQuoteDepth) {
+          quotes++;
+        }
         s.emitLength(TokenKind.punctuation, 1);
         final after = s.pos;
         contentStart = s.current == chSpace ? after + 1 : after;
@@ -273,15 +306,15 @@ final class _Line {
           _isBlankOrEnd(s.peek(1))) {
         if (_isRule(s.pos)) {
           s.emitRest(TokenKind.punctuation);
-          return context;
+          return _close(outer);
         }
-        context = s.states.node(_list);
+        context = outer = _openList(quotes);
         s
           ..emitLength(TokenKind.punctuation, 1)
           ..emit(TokenKind.plain, s.skipBlanks());
         _taskBox();
       } else if (isDigitUnit(c) && _orderedMarker()) {
-        context = s.states.node(_list);
+        context = outer = _openList(quotes);
         final end = s.scanFlags(charDigit);
         s
           ..emit(TokenKind.punctuation, end + 1)
@@ -291,16 +324,16 @@ final class _Line {
         break;
       }
       if (s.atEnd) {
-        return context;
+        return _afterBlank(outer, quotes);
       }
       c = s.current;
     }
     if (c == chBacktick || c == chTilde) {
       final fence = _openFence(
-        context,
+        _close(outer),
         quotes,
         indent: s.pos - contentStart,
-        isCode: indented && context == null,
+        isCode: indented && outer == null,
       );
       if (fence != null) {
         return fence;
@@ -310,26 +343,29 @@ final class _Line {
       final end = s.scanRunOf(chHash);
       if (end - s.pos <= 6 && (end == s.length || isBlankUnit(s.unitAt(end)))) {
         s.emitRest(TokenKind.markupHeading);
-        return context;
+        return _close(outer);
       }
     }
     if ((c == chEquals || c == chMinus) && _onlyOf(s.pos, c)) {
       s.emitRest(
         c == chEquals ? TokenKind.markupHeading : TokenKind.punctuation,
       );
-      return context;
+      return _close(outer);
     }
     if ((c == chStar || c == chUnderscore) && _isRule(s.pos)) {
       s.emitRest(TokenKind.punctuation);
-      return context;
+      return _close(outer);
     }
     if (c == chLess && s.startsWith('<!--')) {
       s.emitLength(TokenKind.comment, 4);
       final close = s.indexOf('-->');
       s.emit(TokenKind.comment, close < 0 ? s.length : close + 3);
       if (close < 0) {
-        return s.states.node(_htmlComment, parent: context);
+        return s.states.node(_htmlComment, parent: _close(outer));
       }
+    }
+    if (context != null && context.flags & _closed != 0) {
+      context = context.withFlags(context.flags & ~_closed);
     }
     if (skip) {
       s.advance(s.length - s.pos);
@@ -399,6 +435,9 @@ final class _Line {
       s.emitLength(TokenKind.punctuation, 3);
     }
   }
+
+  LexStateNode _openList(int quotes) =>
+      s.states.node(_list, flags: quotes << _listQuoteShift);
 
   /// Opens the fence at [TokenScanner.pos].
   ///
