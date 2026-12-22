@@ -41,6 +41,18 @@ Future<int> _bench(VerbContext c) async {
         return ExitCode.taskFailed;
       }
     }
+    final flutterBench = File(
+      '${c.root}/packages/glaze_flutter/benchmark/flutter_benchmark.dart',
+    );
+    if (flutterBench.existsSync()) {
+      final flutterCode = await c.run(
+        ['flutter', 'test', 'benchmark/flutter_benchmark.dart'],
+        workingDirectory: '${c.root}/packages/glaze_flutter',
+      );
+      if (flutterCode != 0) {
+        return ExitCode.taskFailed;
+      }
+    }
     return ExitCode.success;
   } finally {
     if (tmpDir.existsSync()) {

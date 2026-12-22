@@ -1,5 +1,5 @@
 /// Framed syntax-highlighted code block widget for Markdown fences, cards,
-/// and streaming responses.
+/// and incremental streaming responses.
 library;
 
 import 'dart:async';
@@ -9,14 +9,16 @@ import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
 
 import '../controller/glaze_stream_controller.dart';
+import '../internal/text_metrics_cache.dart';
+import '../rendering/glaze_gutter.dart';
 import '../span/language_spec.dart';
 import '../span/span_builder.dart';
 import '../theme/glaze_theme.dart';
 import '../theme/glaze_theme_data.dart';
-import 'glaze_gutter.dart';
 
 /// Framed code card with isolated horizontal scrolling, optional pinned line
-/// numbers, and an optional header with a dependency-free Copy action.
+/// numbers, incremental per-line caching for streams, and an optional header
+/// with a dependency-free Copy action.
 final class GlazeCodeBlock extends StatefulWidget {
   /// Creates a framed code block displaying [code] or streaming from
   /// [streamController].
@@ -90,6 +92,7 @@ final class GlazeCodeBlock extends StatefulWidget {
 
 class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   final _horizontal = ScrollController();
+  final _metrics = GlazeTextMetricsCache();
   GlazeSpanBuilder? _builder;
   GlazeGutterGlyphs? _glyphs;
   Timer? _copiedTimer;
@@ -98,14 +101,27 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   String? _cachedCode;
   Language? _cachedLanguage;
   Highlighted? _cachedSnapshot;
-  TextStyle? _cachedMeasureStyle;
-  TextScaler? _cachedMeasureScaler;
-  double _cachedLineHeight = 0;
+
+  // Incremental line-widget cache for live streaming chunks (O(1) per append).
+  final _streamCodeRows = <Widget>[];
+  final _streamGutterRows = <Widget>[];
+  final _streamStartDepths = <int>[];
+  final _streamEndDepths = <int>[];
+  var _streamDirtyFrom = 0;
+  GlazeThemeData? _streamTheme;
+  Language? _streamLanguage;
+  var _streamLineHeight = 0.0;
+  var _streamGutterWidth = 0.0;
+  var _streamShowLineNumbers = false;
+  var _streamBridgeSpaces = true;
+  bool? _streamRainbowBrackets;
+  ValueChanged<int>? _streamOnLineTap;
 
   @override
   void initState() {
     super.initState();
     widget.streamController?.addListener(_onStreamUpdate);
+    widget.streamController?.document.addEditListener(_handleStreamEdit);
   }
 
   @override
@@ -113,8 +129,27 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.streamController, widget.streamController)) {
       oldWidget.streamController?.removeListener(_onStreamUpdate);
+      oldWidget.streamController?.document.removeEditListener(
+        _handleStreamEdit,
+      );
+      _resetStreamCache();
       widget.streamController?.addListener(_onStreamUpdate);
+      widget.streamController?.document.addEditListener(_handleStreamEdit);
     }
+  }
+
+  void _handleStreamEdit(LineEdit edit) {
+    if (edit.start < _streamDirtyFrom) {
+      _streamDirtyFrom = edit.start;
+    }
+  }
+
+  void _resetStreamCache() {
+    _streamCodeRows.clear();
+    _streamGutterRows.clear();
+    _streamStartDepths.clear();
+    _streamEndDepths.clear();
+    _streamDirtyFrom = 0;
   }
 
   void _onStreamUpdate() {
@@ -127,32 +162,10 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   void dispose() {
     _copiedTimer?.cancel();
     widget.streamController?.removeListener(_onStreamUpdate);
+    widget.streamController?.document.removeEditListener(_handleStreamEdit);
     _horizontal.dispose();
     _glyphs?.dispose();
     super.dispose();
-  }
-
-  GlazeGutterGlyphs _glyphsFor(GlazeThemeData theme, TextScaler scaler) {
-    final g = theme.gutter;
-    final current = _glyphs;
-    if (current != null &&
-        current.matches(
-          g.textStyle,
-          g.activeTextStyle,
-          g.addedColor,
-          g.deletedColor,
-          scaler,
-        )) {
-      return current;
-    }
-    current?.dispose();
-    return _glyphs = GlazeGutterGlyphs(
-      textStyle: g.textStyle,
-      activeTextStyle: g.activeTextStyle,
-      addedColor: g.addedColor,
-      deletedColor: g.deletedColor,
-      scaler: scaler,
-    );
   }
 
   Future<void> _copy(String source) async {
@@ -167,30 +180,6 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         setState(() => _copied = false);
       }
     });
-  }
-
-  static String? _firstLineOf(String text) {
-    if (text.isEmpty) {
-      return null;
-    }
-    final nl = text.indexOf('\n');
-    return nl < 0 ? text : text.substring(0, nl);
-  }
-
-  double _measureLineHeight(TextStyle style, TextScaler scaler) {
-    if (_cachedMeasureStyle == style && _cachedMeasureScaler == scaler) {
-      return _cachedLineHeight;
-    }
-    final painter = TextPainter(
-      text: TextSpan(text: 'M', style: style),
-      textDirection: TextDirection.ltr,
-      textScaler: scaler,
-    )..layout();
-    final height = painter.height;
-    painter.dispose();
-    _cachedMeasureStyle = style;
-    _cachedMeasureScaler = scaler;
-    return _cachedLineHeight = height;
   }
 
   @override
@@ -216,7 +205,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         language: widget.language,
         path: widget.path,
         fence: widget.fence,
-        firstLine: _firstLineOf(widget.code),
+        source: widget.code,
         registry: widget.registry,
       );
       if (_cachedCode != widget.code || !identical(_cachedLanguage, language)) {
@@ -236,9 +225,11 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         ? totalLines
         : widget.maxLines!.clamp(0, totalLines);
 
-    final lineHeight = _measureLineHeight(theme.textStyle, scaler);
+    final lineHeight = _metrics.resolve(theme.textStyle, scaler).lineHeight;
     final gutter = theme.gutter;
-    final glyphs = widget.showLineNumbers ? _glyphsFor(theme, scaler) : null;
+    final glyphs = widget.showLineNumbers
+        ? (_glyphs = GlazeGutterGlyphs.reuseOrCreate(_glyphs, gutter, scaler))
+        : null;
     final gutterWidth = glyphs == null
         ? 0.0
         : glyphs.widthForDigits(
@@ -247,32 +238,54 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
             horizontalPadding: gutter.horizontalPadding,
           );
 
-    final codeRows = <Widget>[];
-    final gutterRows = <Widget>[];
-    var depth = 0;
-    for (var i = 0; i < displayLines; i++) {
-      final built = liveHighlighter != null
-          ? builder.buildHighlighterLineWithBrackets(
-              liveHighlighter,
-              i,
-              lineText: liveHighlighter.line(i),
-              baseStyle: theme.textStyle,
-              bridgeSpaces: widget.bridgeSpaces,
-              rainbowBrackets: widget.rainbowBrackets,
-              initialBracketDepth: depth,
-            )
-          : builder.buildHighlightedLineWithBrackets(
-              staticSnap!,
-              i,
-              lineText: staticSnap.lineText(i),
-              baseStyle: theme.textStyle,
-              bridgeSpaces: widget.bridgeSpaces,
-              rainbowBrackets: widget.rainbowBrackets,
-              initialBracketDepth: depth,
-            );
-      depth = built.endBracketDepth;
-      codeRows.add(
-        SizedBox(
+    final List<Widget> codeRows;
+    final List<Widget> gutterRows;
+
+    if (liveHighlighter != null) {
+      if (_streamTheme != theme ||
+          !identical(_streamLanguage, language) ||
+          _streamLineHeight != lineHeight ||
+          _streamGutterWidth != gutterWidth ||
+          _streamShowLineNumbers != widget.showLineNumbers ||
+          _streamBridgeSpaces != widget.bridgeSpaces ||
+          _streamRainbowBrackets != widget.rainbowBrackets ||
+          !identical(_streamOnLineTap, widget.onLineTap)) {
+        _resetStreamCache();
+        _streamTheme = theme;
+        _streamLanguage = language;
+        _streamLineHeight = lineHeight;
+        _streamGutterWidth = gutterWidth;
+        _streamShowLineNumbers = widget.showLineNumbers;
+        _streamBridgeSpaces = widget.bridgeSpaces;
+        _streamRainbowBrackets = widget.rainbowBrackets;
+        _streamOnLineTap = widget.onLineTap;
+      }
+      if (_streamCodeRows.length > displayLines) {
+        _streamCodeRows.length = displayLines;
+        _streamStartDepths.length = displayLines;
+        _streamEndDepths.length = displayLines;
+        if (_streamGutterRows.length > displayLines) {
+          _streamGutterRows.length = displayLines;
+        }
+      }
+      var depth = 0;
+      for (var i = 0; i < displayLines; i++) {
+        if (i < _streamDirtyFrom &&
+            i < _streamCodeRows.length &&
+            _streamStartDepths[i] == depth) {
+          depth = _streamEndDepths[i];
+          continue;
+        }
+        final built = builder.buildHighlighterLineWithBrackets(
+          liveHighlighter,
+          i,
+          lineText: liveHighlighter.line(i),
+          baseStyle: theme.textStyle,
+          bridgeSpaces: widget.bridgeSpaces,
+          rainbowBrackets: widget.rainbowBrackets,
+          initialBracketDepth: depth,
+        );
+        final codeRow = SizedBox(
           height: lineHeight,
           child: Text.rich(
             built.span,
@@ -280,22 +293,82 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
             softWrap: false,
             overflow: TextOverflow.visible,
           ),
-        ),
-      );
-      if (glyphs != null) {
-        final onTap = widget.onLineTap;
-        gutterRows.add(
-          GlazeGutter(
+        );
+        if (i < _streamCodeRows.length) {
+          _streamCodeRows[i] = codeRow;
+          _streamStartDepths[i] = depth;
+          _streamEndDepths[i] = built.endBracketDepth;
+        } else {
+          _streamCodeRows.add(codeRow);
+          _streamStartDepths.add(depth);
+          _streamEndDepths.add(built.endBracketDepth);
+        }
+        if (glyphs != null) {
+          final gutterRow = GlazeGutter(
             glyphs: glyphs,
             width: gutterWidth,
             height: lineHeight,
             lineNumber: i + 1,
+            lineIndex: i,
             backgroundColor: gutter.backgroundColor,
             dividerColor: gutter.dividerColor,
             horizontalPadding: gutter.horizontalPadding,
-            onLineTap: onTap == null ? null : () => onTap(i),
+            onLineIndexTap: widget.onLineTap,
+          );
+          if (i < _streamGutterRows.length) {
+            _streamGutterRows[i] = gutterRow;
+          } else {
+            _streamGutterRows.add(gutterRow);
+          }
+        }
+        depth = built.endBracketDepth;
+      }
+      _streamDirtyFrom = displayLines;
+      codeRows = List<Widget>.of(_streamCodeRows, growable: false);
+      gutterRows = glyphs == null
+          ? const []
+          : List<Widget>.of(_streamGutterRows, growable: false);
+    } else {
+      codeRows = <Widget>[];
+      gutterRows = <Widget>[];
+      var depth = 0;
+      for (var i = 0; i < displayLines; i++) {
+        final built = builder.buildHighlightedLineWithBrackets(
+          staticSnap!,
+          i,
+          lineText: staticSnap.lineText(i),
+          baseStyle: theme.textStyle,
+          bridgeSpaces: widget.bridgeSpaces,
+          rainbowBrackets: widget.rainbowBrackets,
+          initialBracketDepth: depth,
+        );
+        depth = built.endBracketDepth;
+        codeRows.add(
+          SizedBox(
+            height: lineHeight,
+            child: Text.rich(
+              built.span,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.visible,
+            ),
           ),
         );
+        if (glyphs != null) {
+          gutterRows.add(
+            GlazeGutter(
+              glyphs: glyphs,
+              width: gutterWidth,
+              height: lineHeight,
+              lineNumber: i + 1,
+              lineIndex: i,
+              backgroundColor: gutter.backgroundColor,
+              dividerColor: gutter.dividerColor,
+              horizontalPadding: gutter.horizontalPadding,
+              onLineIndexTap: widget.onLineTap,
+            ),
+          );
+        }
       }
     }
 

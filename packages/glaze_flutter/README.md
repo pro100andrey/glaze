@@ -22,10 +22,14 @@ of [`glaze`](../glaze/README.md).
    per-line `TextSpan` memoization, frame-budgeted `catchUp`, non-polluting IME
    composing underline), and zero-`RegExp` `GlazeSearchController`.
 4. **Widgets & render primitives** — `GlazeText`, `GlazeCodeBlock` (isolated
-   horizontal scroll, header with vector Copy icon, optional line numbers),
-   `GlazeCodeView` / `SliverGlazeCode` (virtualized 100,000+ line rendering),
-   `GlazeLine`, `GlazeGutter` / `GlazeGutterGlyphs`, `GlazeHorizontalShift`, and
-   `GlazeVirtualSelectable` / `GlazeSelectionController`.
+   horizontal scroll, incremental stream caching, header with vector Copy icon,
+   optional line numbers), `GlazeCodeView` / `SliverGlazeCode` (virtualized
+   100,000+ line rendering with `.highlighted`, `.highlighter`, `.stream`, and
+   `.utf8` named constructors plus `GlazeLineDecoration` diff fills/dual line
+   numbers/marks), `GlazeCodeViewController`, `GlazeLine`, `GlazeGutter` /
+   `GlazeGutterGlyphs`, `GlazeHorizontalShift`, and `GlazeVirtualSelectable` /
+   `GlazeSelectionController`. Low-level `RenderGlaze*` classes live in
+   `package:glaze_flutter/rendering.dart`.
 
 ## Quick Start
 

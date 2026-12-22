@@ -26,12 +26,19 @@ final class GlazeTheme extends InheritedTheme {
     if (inherited != null) {
       return inherited.data;
     }
-    final theme = Theme.of(context);
-    final extension = theme.extension<GlazeThemeData>();
-    if (extension != null) {
-      return extension;
+    if (context.findAncestorWidgetOfExactType<Theme>() != null) {
+      final theme = Theme.of(context);
+      final extension = theme.extension<GlazeThemeData>();
+      if (extension != null) {
+        return extension;
+      }
+      return theme.brightness == Brightness.light
+          ? GlazeThemes.light
+          : GlazeThemes.dark;
     }
-    return theme.brightness == Brightness.light
+    final brightness =
+        MediaQuery.maybePlatformBrightnessOf(context) ?? Brightness.dark;
+    return brightness == Brightness.light
         ? GlazeThemes.light
         : GlazeThemes.dark;
   }

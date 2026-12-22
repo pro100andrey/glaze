@@ -6,6 +6,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../theme/sub_themes.dart';
+
 /// Cached `0..9` digit and diff-mark (`+`, `−`) [TextPainter] glyphs shared
 /// across every visible [GlazeGutter] row.
 ///
@@ -35,6 +37,33 @@ final class GlazeGutterGlyphs {
          textStyle.copyWith(color: deletedColor),
          scaler,
        );
+
+  /// Reuses [current] when its styles and [scaler] match [gutter]; otherwise
+  /// disposes [current] and builds a new glyph atlas.
+  factory GlazeGutterGlyphs.reuseOrCreate(
+    GlazeGutterGlyphs? current,
+    GlazeGutterTheme gutter,
+    TextScaler scaler,
+  ) {
+    if (current != null &&
+        current.matches(
+          gutter.textStyle,
+          gutter.activeTextStyle,
+          gutter.addedColor,
+          gutter.deletedColor,
+          scaler,
+        )) {
+      return current;
+    }
+    current?.dispose();
+    return GlazeGutterGlyphs(
+      textStyle: gutter.textStyle,
+      activeTextStyle: gutter.activeTextStyle,
+      addedColor: gutter.addedColor,
+      deletedColor: gutter.deletedColor,
+      scaler: scaler,
+    );
+  }
 
   /// Normal line-number style.
   final TextStyle textStyle;
@@ -170,6 +199,7 @@ final class GlazeGutter extends LeafRenderObjectWidget {
     required this.height,
     this.lineNumber,
     this.secondaryLineNumber,
+    this.lineIndex,
     this.mark,
     this.backgroundColor,
     this.dividerColor,
@@ -177,6 +207,7 @@ final class GlazeGutter extends LeafRenderObjectWidget {
     this.horizontalPadding = 8,
     this.active = false,
     this.onLineTap,
+    this.onLineIndexTap,
     super.key,
   });
 
@@ -194,6 +225,10 @@ final class GlazeGutter extends LeafRenderObjectWidget {
 
   /// Optional secondary 1-based line number (for two-column diff gutters).
   final int? secondaryLineNumber;
+
+  /// Optional 0-based line index passed to [onLineIndexTap] without allocating
+  /// a per-row closure.
+  final int? lineIndex;
 
   /// Optional diff marker (`'+'` or `'−'`).
   final String? mark;
@@ -216,6 +251,21 @@ final class GlazeGutter extends LeafRenderObjectWidget {
   /// Invoked when the user taps the gutter row.
   final VoidCallback? onLineTap;
 
+  /// Zero-closure alternative to [onLineTap] invoked with [lineIndex].
+  final ValueChanged<int>? onLineIndexTap;
+
+  bool get _isClickable =>
+      onLineTap != null || (onLineIndexTap != null && lineIndex != null);
+
+  void _invokeTap() {
+    onLineTap?.call();
+    final idx = lineIndex;
+    final cb = onLineIndexTap;
+    if (cb != null && idx != null) {
+      cb(idx);
+    }
+  }
+
   @override
   RenderGlazeGutter createRenderObject(BuildContext context) =>
       RenderGlazeGutter()..update(this);
@@ -234,8 +284,25 @@ final class RenderGlazeGutter extends RenderBox
     implements MouseTrackerAnnotation {
   GlazeGutter? _widget;
   var _hovered = false;
-  late final _tap = TapGestureRecognizer(debugOwner: this)
-    ..onTap = () => _widget?.onLineTap?.call();
+  final _fillPaint = Paint();
+  final _dividerPaint = Paint()..strokeWidth = 1;
+  late final _tap = TapGestureRecognizer(debugOwner: this)..onTap = _handleTap;
+
+  void _handleEnter(PointerEnterEvent _) {
+    if (_of._isClickable && !_hovered) {
+      _hovered = true;
+      markNeedsPaint();
+    }
+  }
+
+  void _handleExit(PointerExitEvent _) {
+    if (_hovered) {
+      _hovered = false;
+      markNeedsPaint();
+    }
+  }
+
+  void _handleTap() => _widget?._invokeTap();
 
   /// Applies updated widget properties with minimal layout/paint invalidation.
   void update(GlazeGutter widget) {
@@ -256,13 +323,16 @@ final class RenderGlazeGutter extends RenderBox
         prev.active != widget.active) {
       markNeedsPaint();
     }
-    if (widget.onLineTap == null && _hovered) {
+    final clickable = widget._isClickable;
+    if (!clickable && _hovered) {
       _hovered = false;
       markNeedsPaint();
     }
     if (prev == null ||
-        (prev.onLineTap == null) != (widget.onLineTap == null) ||
-        (widget.onLineTap != null && prev.lineNumber != widget.lineNumber)) {
+        prev._isClickable != clickable ||
+        (clickable &&
+            (prev.lineNumber != widget.lineNumber ||
+                prev.lineIndex != widget.lineIndex))) {
       markNeedsSemanticsUpdate();
     }
   }
@@ -291,34 +361,24 @@ final class RenderGlazeGutter extends RenderBox
   double computeMaxIntrinsicHeight(double width) => _of.height;
 
   @override
-  bool hitTestSelf(Offset position) => _of.onLineTap != null;
+  bool hitTestSelf(Offset position) => _of._isClickable;
 
   @override
   void handleEvent(PointerEvent event, BoxHitTestEntry entry) {
-    if (event is PointerDownEvent && _of.onLineTap != null) {
+    if (event is PointerDownEvent && _of._isClickable) {
       _tap.addPointer(event);
     }
   }
 
   @override
   MouseCursor get cursor =>
-      _of.onLineTap != null ? SystemMouseCursors.click : MouseCursor.defer;
+      _of._isClickable ? SystemMouseCursors.click : MouseCursor.defer;
 
   @override
-  PointerEnterEventListener? get onEnter => (_) {
-    if (_of.onLineTap != null && !_hovered) {
-      _hovered = true;
-      markNeedsPaint();
-    }
-  };
+  PointerEnterEventListener? get onEnter => _handleEnter;
 
   @override
-  PointerExitEventListener? get onExit => (_) {
-    if (_hovered) {
-      _hovered = false;
-      markNeedsPaint();
-    }
-  };
+  PointerExitEventListener? get onExit => _handleExit;
 
   @override
   bool get validForMouseTracker => attached;
@@ -327,16 +387,18 @@ final class RenderGlazeGutter extends RenderBox
   void describeSemanticsConfiguration(SemanticsConfiguration config) {
     super.describeSemanticsConfiguration(config);
     final w = _widget;
-    if (w == null || w.onLineTap == null) {
+    if (w == null || !w._isClickable) {
       return;
     }
     config
       ..isSemanticBoundary = true
       ..isButton = true
       ..textDirection = TextDirection.ltr
-      ..onTap = () => _widget?.onLineTap?.call();
-    if (w.lineNumber case final number?) {
-      config.label = 'Line $number';
+      ..onTap = _handleTap;
+    final labelNumber =
+        w.lineNumber ?? (w.lineIndex == null ? null : w.lineIndex! + 1);
+    if (labelNumber != null) {
+      config.label = 'Line $labelNumber';
     }
   }
 
@@ -345,7 +407,8 @@ final class RenderGlazeGutter extends RenderBox
     final w = _of;
     final canvas = context.canvas;
     if (w.backgroundColor case final fill?) {
-      canvas.drawRect(offset & size, Paint()..color = fill);
+      _fillPaint.color = fill;
+      canvas.drawRect(offset & size, _fillPaint);
     }
     final middle = offset.dy + size.height / 2;
     final numAreaWidth = size.width - w.markWidth;
@@ -390,12 +453,11 @@ final class RenderGlazeGutter extends RenderBox
     }
 
     if (w.dividerColor case final divider?) {
+      _dividerPaint.color = divider;
       canvas.drawLine(
         Offset(offset.dx + size.width - 0.5, offset.dy),
         Offset(offset.dx + size.width - 0.5, offset.dy + size.height),
-        Paint()
-          ..color = divider
-          ..strokeWidth = 1,
+        _dividerPaint,
       );
     }
   }

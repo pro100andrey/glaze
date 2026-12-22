@@ -3,7 +3,8 @@ library;
 
 import 'package:flutter/widgets.dart';
 
-import 'glaze_virtual_selection.dart';
+import '../selection/glaze_selectable_line.dart';
+import '../selection/glaze_selection_controller.dart';
 
 /// Renders one syntax-highlighted code line with optional background fill and
 /// [GlazeSelectionController] integration.

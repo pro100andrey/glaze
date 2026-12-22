@@ -79,14 +79,6 @@ class _GlazeTextState extends State<GlazeText> {
   bool? _cachedBridge;
   bool? _cachedBrackets;
 
-  String? _firstLineOf(String text) {
-    if (text.isEmpty) {
-      return null;
-    }
-    final nl = text.indexOf('\n');
-    return nl < 0 ? text : text.substring(0, nl);
-  }
-
   @override
   Widget build(BuildContext context) {
     final effectiveTheme = widget.theme ?? GlazeTheme.of(context);
@@ -94,7 +86,7 @@ class _GlazeTextState extends State<GlazeText> {
       language: widget.language,
       path: widget.path,
       fence: widget.fence,
-      firstLine: _firstLineOf(widget.code),
+      source: widget.code,
       registry: widget.registry,
     );
     final effectiveStyle = widget.style ?? effectiveTheme.textStyle;

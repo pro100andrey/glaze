@@ -5,13 +5,15 @@ Pub workspace hosting two packages:
 - [`packages/glaze`](packages/glaze/README.md) — pure Dart, zero-runtime-dependency
   syntax highlighting engine (55 built-in languages, packed 32-bit token tape,
   hash-consed state DAG, lazy incremental `Highlighter`, flat `Highlighted`
-  snapshots, zero-closure `visitLineRuns<S>`).
+  snapshots, zero-closure `visitLineRuns<S>`). Lexer authoring helpers live in
+  `package:glaze/lexer.dart`.
 - [`packages/glaze_flutter`](packages/glaze_flutter/README.md) — Flutter
   companion package (`ThemeExtension` themes generated with
   `theme_extensions_builder`, coalescing `GlazeSpanBuilder`, adaptive
   isolate/streaming/editing/search controllers, `GlazeText`, `GlazeCodeBlock`,
-  virtualized `GlazeCodeView` / `SliverGlazeCode`, and composable render
-  primitives `GlazeGutter`, `GlazeHorizontalShift`, `GlazeVirtualSelectable`).
+  virtualized `GlazeCodeView` / `SliverGlazeCode` with named constructors and
+  `GlazeLineDecoration` diff support, and composable render primitives
+  exported from `package:glaze_flutter/rendering.dart`).
 
 ## Quick Examples
 

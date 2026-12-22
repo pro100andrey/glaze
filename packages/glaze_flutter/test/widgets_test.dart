@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:glaze_flutter/glaze_flutter.dart';
+import 'package:glaze_flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 List<String> _flutterLibDartFiles() {
@@ -411,6 +412,260 @@ void main() {
       } finally {
         semantics.dispose();
       }
+    },
+  );
+
+  testWidgets(
+    'GlazeTheme.of follows MediaQuery platformBrightness without MaterialApp',
+    (tester) async {
+      late GlazeThemeData darkResolved;
+      late GlazeThemeData lightResolved;
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(platformBrightness: Brightness.dark),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Builder(
+              builder: (context) {
+                darkResolved = GlazeTheme.of(context);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      expect(darkResolved, GlazeThemes.dark);
+
+      await tester.pumpWidget(
+        MediaQuery(
+          // Default platformBrightness is Brightness.light.
+          data: const MediaQueryData(),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Builder(
+              builder: (context) {
+                lightResolved = GlazeTheme.of(context);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      expect(lightResolved, GlazeThemes.light);
+    },
+  );
+
+  testWidgets(
+    'GlazeCodeView.highlighted supports diff decorations, dual line numbers, '
+    'and controller viewport queries',
+    (tester) async {
+      final buf = StringBuffer();
+      for (var i = 0; i < 200; i++) {
+        buf.writeln('final v$i = $i;');
+      }
+      final snap = dartLanguage.highlight(buf.toString());
+      final controller = GlazeCodeViewController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: SizedBox(
+            width: 400,
+            height: 200,
+            child: GlazeCodeView.highlighted(
+              snap,
+              controller: controller,
+              dualLineNumbers: true,
+              showDiffMarks: true,
+              lineDecorationOf: (line) => line == 1
+                  ? const GlazeLineDecoration(
+                      backgroundColor: Color(0x2200FF00),
+                      gutterBackgroundColor: Color(0x3300FF00),
+                      secondaryLineNumber: 1,
+                      lineNumber: 2,
+                      mark: '+',
+                    )
+                  : null,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(controller.lineCount, snap.lineCount);
+      expect(controller.firstVisibleLine, 0);
+      expect(controller.lastVisibleLine, greaterThan(0));
+
+      final anim = controller.animateToLine(
+        50,
+        duration: const Duration(milliseconds: 50),
+      );
+      await tester.pumpAndSettle();
+      await anim;
+      expect(controller.firstVisibleLine, greaterThan(20));
+
+      // Verify GlazeGutter receives diff metadata on line 1.
+      final gutter1 = tester.widget<GlazeGutter>(
+        find.byType(GlazeGutter).at(0),
+      );
+      expect(gutter1.markWidth, greaterThan(0));
+    },
+  );
+
+  testWidgets(
+    'GlazeEditingController memoizes root TextSpan across caret moves and '
+    'applies search/custom overlays',
+    (tester) async {
+      final search = GlazeSearchController();
+      final controller = GlazeEditingController(
+        text: 'final alpha = 1;\nfinal beta = 2;',
+        language: dartLanguage,
+        theme: GlazeThemes.oneDark,
+        searchController: search,
+        overlaysForLine: (line) => line == 1
+            ? const [
+                GlazeLineOverlay(
+                  start: 0,
+                  end: 5,
+                  style: TextStyle(decoration: TextDecoration.underline),
+                  priority: GlazeOverlayPriority.diagnostic,
+                ),
+              ]
+            : null,
+      );
+      search
+        ..attachHighlighter(controller.highlighter)
+        ..setQuery('alpha');
+      addTearDown(() {
+        search.dispose();
+        controller.dispose();
+      });
+
+      late BuildContext captured;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) {
+              captured = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+
+      final root1 = controller.buildTextSpan(
+        context: captured,
+        withComposing: true,
+        style: const TextStyle(fontSize: 13),
+      );
+      controller.selection = const TextSelection.collapsed(offset: 4);
+      final root2 = controller.buildTextSpan(
+        context: captured,
+        withComposing: true,
+        style: const TextStyle(fontSize: 13),
+      );
+      expect(identical(root1, root2), isTrue);
+
+      // Search overlay updated line 0 with active match background.
+      final line0 = controller.cachedLineSpan(0)!;
+      final hasSearchBg =
+          line0.children?.any(
+            (c) =>
+                c is TextSpan &&
+                c.style?.backgroundColor ==
+                    GlazeThemes
+                        .oneDark
+                        .overlays
+                        .activeSearchMatchStyle
+                        .backgroundColor,
+          ) ??
+          false;
+      expect(hasSearchBg, isTrue);
+
+      // Custom diagnostic overlay decorated line 1.
+      final line1 = controller.cachedLineSpan(1)!;
+      final hasUnderline =
+          line1.children?.any(
+            (c) =>
+                c is TextSpan &&
+                c.style?.decoration == TextDecoration.underline,
+          ) ??
+          false;
+      expect(hasUnderline, isTrue);
+
+      // Composing underline renders transiently without replacing cached line.
+      final cachedBefore = controller.cachedLineSpan(0);
+      controller.value = controller.value.copyWith(
+        composing: const TextRange(start: 0, end: 5),
+      );
+      final composingRoot = controller.buildTextSpan(
+        context: captured,
+        withComposing: true,
+        style: const TextStyle(fontSize: 13),
+      );
+      expect(identical(composingRoot, root1), isFalse);
+      expect(identical(controller.cachedLineSpan(0), cachedBefore), isTrue);
+    },
+  );
+
+  test(
+    'GlazeTokenStyles.toTable caches via Expando, GlazeSpanBuilder reuses '
+    'bracket TextStyle instances, and GlazeIsolate auto/async search work',
+    () async {
+      // TokenTable Expando identity.
+      final t1 = GlazeThemes.oneDark.tokens.toTable();
+      final t2 = GlazeThemes.oneDark.tokens.toTable();
+      expect(identical(t1, t2), isTrue);
+
+      // Rainbow bracket TextStyle reuse.
+      final builder = GlazeSpanBuilder(GlazeThemes.oneDark);
+      final snap = dartLanguage.highlight('final x = foo(bar(a[1]), {2: 3});');
+      final built = builder.buildHighlightedLineWithBrackets(snap, 0);
+      final styleIds = <int>{};
+      for (final child in built.span.children!) {
+        if (child is TextSpan &&
+            (child.text == '(' ||
+                child.text == ')' ||
+                child.text == '[' ||
+                child.text == ']' ||
+                child.text == '{' ||
+                child.text == '}')) {
+          styleIds.add(identityHashCode(child.style));
+        }
+      }
+      expect(styleIds.length, lessThanOrEqualTo(3));
+
+      // GlazeIsolate.highlightAuto & highlightUtf8Auto.
+      const shebangSrc = '#!/usr/bin/env python3\nprint(1)\n';
+      final autoSnap = await GlazeIsolate.highlightAuto(shebangSrc);
+      expect(autoSnap.runCount, greaterThan(0));
+      final autoBytes = Uint8List.fromList(utf8.encode(shebangSrc));
+      final autoUtf8Snap = await GlazeIsolate.highlightUtf8Auto(autoBytes);
+      expect(autoUtf8Snap.isAsciiBytesBacked, isTrue);
+      expect(autoUtf8Snap.runCount, autoSnap.runCount);
+
+      // Zero-String ASCII search & setQueryAsync isolate branch.
+      final buf = StringBuffer();
+      for (var i = 0; i < 200; i++) {
+        buf.writeln('final entry$i = $i; // target $i');
+      }
+      final searchBytes = Uint8List.fromList(utf8.encode(buf.toString()));
+      final searchSnap = dartLanguage.highlightUtf8(searchBytes);
+      final search = GlazeSearchController()..attachHighlighted(searchSnap);
+      addTearDown(search.dispose);
+
+      await search.setQueryAsync('entry150', isolateLineThreshold: 10);
+      expect(search.matches.length, 1);
+      expect(search.matches.single.line, 150);
+      expect(searchSnap.isAsciiBytesBacked, isTrue);
+      search.setQuery('ENTRY150', caseSensitive: true);
+      expect(search.matches, isEmpty);
+      expect(searchSnap.isAsciiBytesBacked, isTrue);
+      search.setQuery('ENTRY150', caseSensitive: false);
+      expect(search.matches.length, 1);
+      expect(searchSnap.isAsciiBytesBacked, isTrue);
     },
   );
 }

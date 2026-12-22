@@ -1,10 +1,13 @@
-/// Adaptive synchronous-or-isolate batch highlighting helpers.
+/// Adaptive synchronous-or-isolate batch highlighting and search helpers.
 library;
 
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:glaze/glaze.dart';
+
+import '../span/language_spec.dart';
+import 'glaze_search_controller.dart';
 
 /// Highlights inputs synchronously below a byte/code-unit threshold and
 /// offloads larger inputs to a background isolate via [Isolate.run].
@@ -28,6 +31,31 @@ abstract final class GlazeIsolate {
     return Isolate.run(() => language.highlight(source, registry: registry));
   }
 
+  /// Resolves the language from [language], [fence], [path], or lazy shebang
+  /// in [source] and highlights it via [highlight].
+  static Future<Highlighted> highlightAuto(
+    String source, {
+    Language? language,
+    String? path,
+    String? fence,
+    LanguageRegistry? registry,
+    int syncThreshold = defaultSyncThreshold,
+  }) {
+    final resolved = resolveGlazeLanguage(
+      language: language,
+      path: path,
+      fence: fence,
+      source: source,
+      registry: registry,
+    );
+    return highlight(
+      resolved,
+      source,
+      registry: registry,
+      syncThreshold: syncThreshold,
+    );
+  }
+
   /// Highlights UTF-8 [bytes] in [language] without decoding pure-ASCII input,
   /// running in [Isolate.run] when `bytes.length >= syncThreshold`.
   static Future<Highlighted> highlightUtf8(
@@ -40,5 +68,59 @@ abstract final class GlazeIsolate {
       return Future.value(language.highlightUtf8(bytes, registry: registry));
     }
     return Isolate.run(() => language.highlightUtf8(bytes, registry: registry));
+  }
+
+  /// Resolves the language from [language], [fence], [path], or lazy ASCII
+  /// shebang in [bytes] and highlights it via [highlightUtf8].
+  static Future<Highlighted> highlightUtf8Auto(
+    Uint8List bytes, {
+    Language? language,
+    String? path,
+    String? fence,
+    LanguageRegistry? registry,
+    int syncThreshold = defaultSyncThreshold,
+  }) {
+    final resolved = resolveGlazeLanguage(
+      language: language,
+      path: path,
+      fence: fence,
+      utf8Bytes: bytes,
+      registry: registry,
+    );
+    return highlightUtf8(
+      resolved,
+      bytes,
+      registry: registry,
+      syncThreshold: syncThreshold,
+    );
+  }
+
+  /// Searches [highlighted] for [query], offloading snapshots with at least
+  /// [syncLineThreshold] lines to `Isolate.run`.
+  static Future<GlazeSearchResult> searchHighlighted(
+    Highlighted highlighted,
+    String query, {
+    bool caseSensitive = false,
+    int maxMatches = GlazeSearchController.defaultMaxMatches,
+    int syncLineThreshold = 4096,
+  }) {
+    if (highlighted.lineCount < syncLineThreshold) {
+      return Future.value(
+        searchHighlightedSnapshot(
+          highlighted,
+          query,
+          caseSensitive: caseSensitive,
+          maxMatches: maxMatches,
+        ),
+      );
+    }
+    return Isolate.run(
+      () => searchHighlightedSnapshot(
+        highlighted,
+        query,
+        caseSensitive: caseSensitive,
+        maxMatches: maxMatches,
+      ),
+    );
   }
 }

@@ -1,0 +1,716 @@
+/// Reusable virtualized sliver for 100,000+ line code rendering with pinned
+/// gutters, diff decorations, rainbow bracket checkpoints, and search overlays.
+library;
+
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
+import 'package:glaze/glaze.dart';
+
+import '../controller/glaze_search_controller.dart';
+import '../controller/glaze_stream_controller.dart';
+import '../internal/bracket_checkpoints.dart';
+import '../internal/text_metrics_cache.dart';
+import '../rendering/glaze_gutter.dart';
+import '../rendering/glaze_horizontal_shift.dart';
+import '../selection/glaze_selection_controller.dart';
+import '../span/language_spec.dart';
+import '../span/line_overlay.dart';
+import '../span/span_builder.dart';
+import '../theme/glaze_theme.dart';
+import '../theme/glaze_theme_data.dart';
+import 'glaze_code_view_controller.dart';
+import 'glaze_line.dart';
+import 'glaze_line_decoration.dart';
+
+/// Reusable virtualized sliver rendering lines from at most one source:
+/// `code`, `utf8Bytes`, `highlighted`, `highlighter`, or `streamController`.
+final class SliverGlazeCode extends StatefulWidget {
+  /// Creates a virtualized code sliver.
+  const SliverGlazeCode({
+    this.code,
+    this.utf8Bytes,
+    this.highlighted,
+    this.highlighter,
+    this.streamController,
+    this.language,
+    this.path,
+    this.fence,
+    this.registry,
+    this.theme,
+    this.showLineNumbers = true,
+    this.dualLineNumbers = false,
+    this.showDiffMarks = false,
+    this.softWrap = false,
+    this.bridgeSpaces = true,
+    this.rainbowBrackets,
+    this.activeLine,
+    this.searchController,
+    this.selectionController,
+    this.horizontalOffset,
+    this.overlaysForLine,
+    this.lineDecorationOf,
+    this.onLineTap,
+    this.checkpointsPerFrame = 8,
+    this.metricsController,
+    super.key,
+  }) : assert(
+         (code != null ? 1 : 0) +
+                 (utf8Bytes != null ? 1 : 0) +
+                 (highlighted != null ? 1 : 0) +
+                 (highlighter != null ? 1 : 0) +
+                 (streamController != null ? 1 : 0) <=
+             1,
+         'Provide at most one code source.',
+       );
+
+  /// Creates a sliver backed by a precomputed [Highlighted] snapshot.
+  const SliverGlazeCode.highlighted(
+    Highlighted this.highlighted, {
+    this.theme,
+    this.showLineNumbers = true,
+    this.dualLineNumbers = false,
+    this.showDiffMarks = false,
+    this.softWrap = false,
+    this.bridgeSpaces = true,
+    this.rainbowBrackets,
+    this.activeLine,
+    this.searchController,
+    this.selectionController,
+    this.horizontalOffset,
+    this.overlaysForLine,
+    this.lineDecorationOf,
+    this.onLineTap,
+    this.checkpointsPerFrame = 8,
+    this.metricsController,
+    super.key,
+  }) : code = null,
+       utf8Bytes = null,
+       highlighter = null,
+       streamController = null,
+       language = null,
+       path = null,
+       fence = null,
+       registry = null;
+
+  /// Creates a sliver backed by a caller-owned [Highlighter].
+  const SliverGlazeCode.highlighter(
+    Highlighter this.highlighter, {
+    this.theme,
+    this.showLineNumbers = true,
+    this.dualLineNumbers = false,
+    this.showDiffMarks = false,
+    this.softWrap = false,
+    this.bridgeSpaces = true,
+    this.rainbowBrackets,
+    this.activeLine,
+    this.searchController,
+    this.selectionController,
+    this.horizontalOffset,
+    this.overlaysForLine,
+    this.lineDecorationOf,
+    this.onLineTap,
+    this.checkpointsPerFrame = 8,
+    this.metricsController,
+    super.key,
+  }) : code = null,
+       utf8Bytes = null,
+       highlighted = null,
+       streamController = null,
+       language = null,
+       path = null,
+       fence = null,
+       registry = null;
+
+  /// Creates a sliver backed by a live [GlazeStreamController].
+  const SliverGlazeCode.stream(
+    GlazeStreamController this.streamController, {
+    this.theme,
+    this.showLineNumbers = true,
+    this.dualLineNumbers = false,
+    this.showDiffMarks = false,
+    this.softWrap = false,
+    this.bridgeSpaces = true,
+    this.rainbowBrackets,
+    this.activeLine,
+    this.searchController,
+    this.selectionController,
+    this.horizontalOffset,
+    this.overlaysForLine,
+    this.lineDecorationOf,
+    this.onLineTap,
+    this.checkpointsPerFrame = 8,
+    this.metricsController,
+    super.key,
+  }) : code = null,
+       utf8Bytes = null,
+       highlighted = null,
+       highlighter = null,
+       language = null,
+       path = null,
+       fence = null,
+       registry = null;
+
+  /// Creates a sliver backed by UTF-8 [utf8Bytes] without copying ASCII text.
+  const SliverGlazeCode.utf8(
+    Uint8List this.utf8Bytes, {
+    this.language,
+    this.path,
+    this.fence,
+    this.registry,
+    this.theme,
+    this.showLineNumbers = true,
+    this.dualLineNumbers = false,
+    this.showDiffMarks = false,
+    this.softWrap = false,
+    this.bridgeSpaces = true,
+    this.rainbowBrackets,
+    this.activeLine,
+    this.searchController,
+    this.selectionController,
+    this.horizontalOffset,
+    this.overlaysForLine,
+    this.lineDecorationOf,
+    this.onLineTap,
+    this.checkpointsPerFrame = 8,
+    this.metricsController,
+    super.key,
+  }) : code = null,
+       highlighted = null,
+       highlighter = null,
+       streamController = null;
+
+  /// Plain string source.
+  final String? code;
+
+  /// Pure UTF-8 bytes source indexed without copying.
+  final Uint8List? utf8Bytes;
+
+  /// Precomputed flat 3-array snapshot (for example from `GlazeIsolate`).
+  final Highlighted? highlighted;
+
+  /// Caller-owned lazy incremental [Highlighter].
+  final Highlighter? highlighter;
+
+  /// Caller-owned live [GlazeStreamController].
+  final GlazeStreamController? streamController;
+
+  /// Explicit highlighting language.
+  final Language? language;
+
+  /// Optional file path used for language detection.
+  final String? path;
+
+  /// Optional Markdown fence info string used for language detection.
+  final String? fence;
+
+  /// Optional custom language registry.
+  final LanguageRegistry? registry;
+
+  /// Optional explicit theme overriding `GlazeTheme.of(context)`.
+  final GlazeThemeData? theme;
+
+  /// Whether to render the pinned [GlazeGutter] line-number column.
+  final bool showLineNumbers;
+
+  /// Whether to reserve two line-number columns in the gutter (for diffs).
+  final bool dualLineNumbers;
+
+  /// Whether to reserve space for `+`/`−` diff markers in the gutter.
+  final bool showDiffMarks;
+
+  /// When `false` (default), uses `SliverFixedExtentList` for O(1) jumping.
+  final bool softWrap;
+
+  /// Whether ASCII spaces between identical foreground-only tokens merge.
+  final bool bridgeSpaces;
+
+  /// Optional override enabling or disabling rainbow bracket coloring.
+  final bool? rainbowBrackets;
+
+  /// Optional 0-based active line highlighted with `overlays.activeLineColor`.
+  final int? activeLine;
+
+  /// Optional search controller providing match highlight overlays.
+  final GlazeSearchController? searchController;
+
+  /// Optional selection controller shared with an enclosing
+  /// `GlazeVirtualSelectable`.
+  final GlazeSelectionController? selectionController;
+
+  /// Optional horizontal shift offset shared with [GlazeHorizontalShift].
+  final ValueListenable<double>? horizontalOffset;
+
+  /// Optional extra per-line overlays merged with search overlays.
+  final List<GlazeLineOverlay>? Function(int line)? overlaysForLine;
+
+  /// Optional per-line decoration builder for diff fills, dual numbers, and
+  /// gutter marks.
+  final GlazeLineDecorationBuilder? lineDecorationOf;
+
+  /// Optional callback invoked when a line number in the gutter is tapped.
+  final ValueChanged<int>? onLineTap;
+
+  /// Checkpoints caught up per frame when running an internal [Highlighter].
+  final int checkpointsPerFrame;
+
+  /// Optional controller receiving resolved `(lineHeight, lineCount)` metrics.
+  final GlazeCodeViewController? metricsController;
+
+  @override
+  State<SliverGlazeCode> createState() => _SliverGlazeCodeState();
+}
+
+class _SliverGlazeCodeState extends State<SliverGlazeCode> {
+  static const _initialBracketCheckpoints = 8;
+  static const _bracketCheckpointsPerFrame = 16;
+
+  Highlighter? _ownedHighlighter;
+  GlazeSpanBuilder? _builder;
+  GlazeGutterGlyphs? _glyphs;
+  final _metrics = GlazeTextMetricsCache();
+  final _brackets = BracketCheckpoints();
+  var _catchUpScheduled = false;
+  var _bracketCatchUpScheduled = false;
+  var _disposed = false;
+  GlazeSearchMatch? _lastSearchMatch;
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildOwnedHighlighter();
+    widget.streamController?.addListener(_onExternalChange);
+    widget.streamController?.document.addEditListener(_handleStreamEdit);
+    widget.searchController?.addListener(_onSearchChanged);
+    _lastSearchMatch = widget.searchController?.activeMatch;
+  }
+
+  @override
+  void didUpdateWidget(SliverGlazeCode oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.streamController, widget.streamController)) {
+      oldWidget.streamController?.removeListener(_onExternalChange);
+      oldWidget.streamController?.document.removeEditListener(
+        _handleStreamEdit,
+      );
+      widget.streamController?.addListener(_onExternalChange);
+      widget.streamController?.document.addEditListener(_handleStreamEdit);
+    }
+    if (!identical(oldWidget.searchController, widget.searchController)) {
+      oldWidget.searchController?.removeListener(_onSearchChanged);
+      widget.searchController?.addListener(_onSearchChanged);
+      _lastSearchMatch = widget.searchController?.activeMatch;
+    }
+    final sourceChanged =
+        oldWidget.code != widget.code ||
+        !identical(oldWidget.utf8Bytes, widget.utf8Bytes) ||
+        !identical(oldWidget.highlighted, widget.highlighted) ||
+        !identical(oldWidget.highlighter, widget.highlighter) ||
+        !identical(oldWidget.streamController, widget.streamController) ||
+        !identical(oldWidget.language, widget.language) ||
+        oldWidget.path != widget.path ||
+        oldWidget.fence != widget.fence;
+    if (sourceChanged) {
+      _brackets.reset();
+      _rebuildOwnedHighlighter();
+    } else if (_activeHighlighter != null && !_activeHighlighter!.isCaughtUp) {
+      _scheduleCatchUp();
+    }
+  }
+
+  Highlighter? get _activeHighlighter =>
+      widget.highlighter ??
+      widget.streamController?.highlighter ??
+      _ownedHighlighter;
+
+  void _handleStreamEdit(LineEdit edit) {
+    _brackets.invalidateFrom(edit.start);
+  }
+
+  void _scheduleBracketCatchUp() {
+    if (_disposed ||
+        _bracketCatchUpScheduled ||
+        _brackets.isCompleteFor(_lineCount)) {
+      return;
+    }
+    _bracketCatchUpScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _bracketCatchUpScheduled = false;
+      if (_disposed || !mounted) {
+        return;
+      }
+      final builder = _builder;
+      if (builder == null) {
+        return;
+      }
+      final advanced = _brackets.advance(
+        builder,
+        _lineCount,
+        _bracketCheckpointsPerFrame,
+        widget.highlighted,
+        _activeHighlighter,
+      );
+      if (advanced) {
+        setState(() {});
+      }
+      if (!_brackets.isCompleteFor(_lineCount)) {
+        _scheduleBracketCatchUp();
+      }
+    });
+  }
+
+  void _rebuildOwnedHighlighter() {
+    _ownedHighlighter?.dispose();
+    _ownedHighlighter = null;
+    if (widget.highlighted != null ||
+        widget.highlighter != null ||
+        widget.streamController != null) {
+      if (widget.highlighted == null &&
+          !(_activeHighlighter?.isCaughtUp ?? true)) {
+        _scheduleCatchUp();
+      }
+      return;
+    }
+    final bytes = widget.utf8Bytes;
+    if (bytes != null) {
+      final lang = resolveGlazeLanguage(
+        language: widget.language,
+        path: widget.path,
+        fence: widget.fence,
+        utf8Bytes: bytes,
+        registry: widget.registry,
+      );
+      _ownedHighlighter = Highlighter.fromUtf8(
+        lang,
+        bytes,
+        registry: widget.registry,
+        onCorrected: _handleCorrected,
+      );
+      _scheduleCatchUp();
+      return;
+    }
+    final code = widget.code ?? '';
+    final lang = resolveGlazeLanguage(
+      language: widget.language,
+      path: widget.path,
+      fence: widget.fence,
+      source: code,
+      registry: widget.registry,
+    );
+    _ownedHighlighter = Highlighter(
+      lang,
+      SourceDocument.fromString(code),
+      registry: widget.registry,
+      onCorrected: _handleCorrected,
+    );
+    _scheduleCatchUp();
+  }
+
+  void _handleCorrected(int startLine, int _) {
+    if (_disposed || !mounted) {
+      return;
+    }
+    _brackets.invalidateFrom(startLine);
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed && mounted) {
+          setState(() {});
+        }
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _scheduleCatchUp() {
+    final active = _activeHighlighter;
+    if (_disposed || _catchUpScheduled || active == null || active.isCaughtUp) {
+      return;
+    }
+    _catchUpScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _catchUpScheduled = false;
+      if (_disposed || !mounted || !identical(active, _activeHighlighter)) {
+        return;
+      }
+      if (!active.catchUp(widget.checkpointsPerFrame)) {
+        _scheduleCatchUp();
+      }
+    });
+  }
+
+  void _onExternalChange() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _onSearchChanged() {
+    _lastSearchMatch = widget.searchController?.activeMatch;
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    widget.streamController?.removeListener(_onExternalChange);
+    widget.streamController?.document.removeEditListener(_handleStreamEdit);
+    widget.searchController?.removeListener(_onSearchChanged);
+    _ownedHighlighter?.dispose();
+    _glyphs?.dispose();
+    super.dispose();
+  }
+
+  int get _lineCount {
+    if (widget.highlighted case final snap?) {
+      return snap.lineCount;
+    }
+    if (widget.highlighter case final h?) {
+      return h.lineCount;
+    }
+    if (widget.streamController case final s?) {
+      return s.lineCount;
+    }
+    return _ownedHighlighter?.lineCount ?? 0;
+  }
+
+  String _lineText(int line) {
+    if (widget.highlighted case final snap?) {
+      return snap.lineText(line);
+    }
+    if (widget.highlighter case final h?) {
+      return h.line(line);
+    }
+    if (widget.streamController case final s?) {
+      return s.highlighter.line(line);
+    }
+    return _ownedHighlighter!.line(line);
+  }
+
+  int _lineLength(int line) {
+    if (widget.highlighted case final snap?) {
+      return snap.lineLength(line);
+    }
+    if (widget.highlighter case final h?) {
+      return h.lineLength(line);
+    }
+    if (widget.streamController case final s?) {
+      return s.highlighter.lineLength(line);
+    }
+    return _ownedHighlighter!.lineLength(line);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = widget.theme ?? GlazeTheme.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final builder = (_builder ??= GlazeSpanBuilder(theme))..updateTheme(theme);
+
+    final lineCount = _lineCount;
+    widget.selectionController?.updateSource(
+      lineCount: lineCount,
+      lineTextOf: _lineText,
+      lineLengthOf: _lineLength,
+    );
+
+    final lineHeight = _metrics.resolve(theme.textStyle, scaler).lineHeight;
+    widget.metricsController?.attachMetrics(lineHeight, lineCount);
+    final gutter = theme.gutter;
+    final glyphs = widget.showLineNumbers
+        ? (_glyphs = GlazeGutterGlyphs.reuseOrCreate(_glyphs, gutter, scaler))
+        : null;
+    final gutterWidth = glyphs == null
+        ? 0.0
+        : (glyphs.widthForDigits(
+                    lineCount,
+                    minWidth: gutter.minWidth,
+                    horizontalPadding: gutter.horizontalPadding,
+                  ) *
+                  (widget.dualLineNumbers ? 2 : 1)) +
+              (widget.showDiffMarks ? gutter.markWidth : 0);
+
+    final search = widget.searchController;
+    final snap = widget.highlighted;
+    final highlighter = _activeHighlighter;
+    final shift = widget.horizontalOffset;
+    final onTap = widget.onLineTap;
+    final decorationOf = widget.lineDecorationOf;
+    final bracketsEnabled =
+        (widget.rainbowBrackets ?? theme.rainbowBrackets != null) &&
+        theme.rainbowBrackets != null;
+    if (bracketsEnabled && lineCount > 0) {
+      if (_brackets.isFresh && lineCount > 64) {
+        _brackets.advance(
+          builder,
+          lineCount,
+          _initialBracketCheckpoints,
+          snap,
+          highlighter,
+        );
+      }
+      if (!_brackets.isCompleteFor(lineCount)) {
+        _scheduleBracketCatchUp();
+      }
+    }
+
+    Widget buildRow(BuildContext context, int index) {
+      final text = _lineText(index);
+      final searchOverlays = search?.overlaysForLine(index, theme.overlays);
+      final extraOverlays = widget.overlaysForLine?.call(index);
+      List<GlazeLineOverlay>? mergedOverlays;
+      if (searchOverlays != null &&
+          searchOverlays.isNotEmpty &&
+          extraOverlays != null &&
+          extraOverlays.isNotEmpty) {
+        mergedOverlays = [...searchOverlays, ...extraOverlays];
+      } else if (searchOverlays != null && searchOverlays.isNotEmpty) {
+        mergedOverlays = searchOverlays;
+      } else {
+        mergedOverlays = extraOverlays;
+      }
+
+      final TextSpan span;
+      if (bracketsEnabled) {
+        if (_brackets.covers(index)) {
+          final startDepth = _brackets.depthBefore(
+            builder,
+            index,
+            snap,
+            highlighter,
+          );
+          final built = snap != null
+              ? builder.buildHighlightedLineWithBrackets(
+                  snap,
+                  index,
+                  lineText: text,
+                  baseStyle: theme.textStyle,
+                  overlays: mergedOverlays,
+                  bridgeSpaces: widget.bridgeSpaces,
+                  rainbowBrackets: widget.rainbowBrackets,
+                  initialBracketDepth: startDepth,
+                )
+              : builder.buildHighlighterLineWithBrackets(
+                  highlighter!,
+                  index,
+                  lineText: text,
+                  baseStyle: theme.textStyle,
+                  overlays: mergedOverlays,
+                  bridgeSpaces: widget.bridgeSpaces,
+                  rainbowBrackets: widget.rainbowBrackets,
+                  initialBracketDepth: startDepth,
+                );
+          _brackets.recordCursor(index, built.endBracketDepth);
+          span = built.span;
+        } else {
+          span = snap != null
+              ? builder.buildHighlightedLine(
+                  snap,
+                  index,
+                  lineText: text,
+                  baseStyle: theme.textStyle,
+                  overlays: mergedOverlays,
+                  bridgeSpaces: widget.bridgeSpaces,
+                  rainbowBrackets: widget.rainbowBrackets,
+                  allowUnmatchedBrackets: false,
+                )
+              : builder.buildHighlighterLine(
+                  highlighter!,
+                  index,
+                  lineText: text,
+                  baseStyle: theme.textStyle,
+                  overlays: mergedOverlays,
+                  bridgeSpaces: widget.bridgeSpaces,
+                  rainbowBrackets: widget.rainbowBrackets,
+                  allowUnmatchedBrackets: false,
+                );
+        }
+      } else {
+        span = snap != null
+            ? builder.buildHighlightedLine(
+                snap,
+                index,
+                lineText: text,
+                baseStyle: theme.textStyle,
+                overlays: mergedOverlays,
+                bridgeSpaces: widget.bridgeSpaces,
+                rainbowBrackets: widget.rainbowBrackets,
+              )
+            : builder.buildHighlighterLine(
+                highlighter!,
+                index,
+                lineText: text,
+                baseStyle: theme.textStyle,
+                overlays: mergedOverlays,
+                bridgeSpaces: widget.bridgeSpaces,
+                rainbowBrackets: widget.rainbowBrackets,
+              );
+      }
+
+      final decoration = decorationOf?.call(index);
+      final isActive =
+          widget.activeLine == index || _lastSearchMatch?.line == index;
+      Widget codeWidget = GlazeLine(
+        span: span,
+        lineIndex: index,
+        lineLength: text.length,
+        softWrap: widget.softWrap,
+        overflow: widget.softWrap ? TextOverflow.clip : TextOverflow.visible,
+        selectionController: widget.selectionController,
+        selectionColor: theme.overlays.selectionColor,
+      );
+      if (shift != null && !widget.softWrap) {
+        codeWidget = GlazeHorizontalShift(offset: shift, child: codeWidget);
+      }
+
+      final row = Row(
+        crossAxisAlignment: widget.softWrap
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.center,
+        children: [
+          if (glyphs != null)
+            GlazeGutter(
+              glyphs: glyphs,
+              width: gutterWidth,
+              height: lineHeight,
+              lineNumber: decoration?.lineNumber ?? (index + 1),
+              secondaryLineNumber: decoration?.secondaryLineNumber,
+              lineIndex: index,
+              mark: decoration?.mark,
+              markWidth: widget.showDiffMarks ? gutter.markWidth : 0,
+              backgroundColor:
+                  decoration?.gutterBackgroundColor ?? gutter.backgroundColor,
+              dividerColor: gutter.dividerColor,
+              horizontalPadding: gutter.horizontalPadding,
+              active: isActive,
+              onLineIndexTap: onTap,
+            ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: codeWidget,
+            ),
+          ),
+        ],
+      );
+      final rowColor = isActive
+          ? theme.overlays.activeLineColor
+          : decoration?.backgroundColor;
+      return rowColor != null ? ColoredBox(color: rowColor, child: row) : row;
+    }
+
+    if (widget.softWrap) {
+      return SliverList.builder(itemCount: lineCount, itemBuilder: buildRow);
+    }
+    return SliverFixedExtentList.builder(
+      itemCount: lineCount,
+      itemExtent: lineHeight,
+      itemBuilder: buildRow,
+    );
+  }
+}

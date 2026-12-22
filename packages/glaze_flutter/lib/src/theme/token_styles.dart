@@ -284,7 +284,12 @@ class GlazeTokenStyles with _$GlazeTokenStyles {
     TokenKind.markupCode => markupCode,
   };
 
+  static final _tableCache = Expando<TokenTable<TextStyle?>>(
+    'GlazeTokenStyles.toTable',
+  );
+
   /// Materializes an O(1) array-indexed [TokenTable] covering every
-  /// [TokenKind].
-  TokenTable<TextStyle?> toTable() => TokenTable<TextStyle?>.generate(styleFor);
+  /// [TokenKind], cached per instance via an [Expando].
+  TokenTable<TextStyle?> toTable() =>
+      _tableCache[this] ??= TokenTable<TextStyle?>.generate(styleFor);
 }

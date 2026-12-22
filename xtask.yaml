@@ -27,6 +27,7 @@ tasks:
       - packages/glaze/example
       - packages/glaze_flutter/lib
       - packages/glaze_flutter/test
+      - packages/glaze_flutter/benchmark
       - packages/glaze_flutter/example
       - tool
 
@@ -49,6 +50,11 @@ tasks:
     needs: [get]
     in: packages/glaze_flutter
     run: [flutter, test, --reporter=expanded]
+
+  codegen:
+    desc: regenerate theme_extensions_builder outputs for glaze_flutter
+    in: packages/glaze_flutter
+    run: [dart, run, build_runner, build, --delete-conflicting-outputs]
 
   bench:
     desc: compile and run AOT throughput and VM Service allocation benchmarks

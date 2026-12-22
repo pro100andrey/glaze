@@ -26,7 +26,8 @@ final class GlazeStreamController extends ChangeNotifier {
          language: language,
          path: path,
          fence: fence,
-         firstLine: firstLine ?? _firstLineOf(initialText),
+         firstLine: firstLine,
+         source: firstLine == null ? initialText : null,
          registry: registry,
        ),
        _document = EditableSourceDocument(initialText),
@@ -140,11 +141,17 @@ final class GlazeStreamController extends ChangeNotifier {
     if (_disposed) {
       return;
     }
+    final hasShebang =
+        firstLine == null &&
+        _document.lineCount > 0 &&
+        _document.lineLength(0) >= 3 &&
+        _document.codeUnitAt(0, 0) == 0x23 &&
+        _document.codeUnitAt(0, 1) == 0x21;
     final next = resolveGlazeLanguage(
       language: language,
       path: path,
       fence: fence,
-      firstLine: firstLine ?? _firstLineOf(_document.line(0)),
+      firstLine: firstLine ?? (hasShebang ? _document.line(0) : null),
       registry: _registry,
     );
     if (identical(next, _language)) {
@@ -185,13 +192,5 @@ final class GlazeStreamController extends ChangeNotifier {
       }
     }
     return true;
-  }
-
-  static String? _firstLineOf(String text) {
-    if (text.isEmpty) {
-      return null;
-    }
-    final nl = text.indexOf('\n');
-    return nl < 0 ? text : text.substring(0, nl);
   }
 }
