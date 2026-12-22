@@ -1,5 +1,5 @@
 /// Comprehensive invariants, fuzzing, static audits, and cross-mode
-/// equivalence tests covering all 33 built-in languages.
+/// equivalence tests covering all 55 built-in languages.
 @TestOn('vm')
 library;
 
@@ -150,6 +150,29 @@ const _samples = <String, String>{
   'r':
       "#' Doc comment\nx <- r\"(raw\nline)\"\n"
       'y <- data.frame(a = 1L) |> head()\n',
+  'vue':
+      '<template><MyCard @click="go">{{ msg }}</MyCard></template>\n'
+      '<script lang="ts">const msg: string = "hi";</script>\n'
+      '<style>.card { color: red; }</style>\n',
+  'svelte':
+      '---\nconst title: string = "Hi";\n---\n'
+      '{#if ok}<p>{title}</p>{/if}\n'
+      '<script>let ok = true;</script>\n',
+  'meson':
+      "project('demo', 'c')\n"
+      "msg = f'hi @name@'\n"
+      "executable('app', 'main.c', install: true)\n",
+  'http':
+      '### Create user\n@host = https://example.com\n'
+      'POST {{host}}/users HTTP/1.1\n'
+      'Content-Type: application/json\n\n'
+      '{"name": "Ada"}\n',
+  'log':
+      '2026-12-22T01:02:03.456Z ERROR [auth] '
+      'url=https://example.com code=500 msg="denied"\n',
+  'gitignore':
+      '# Build output\nbuild/\n!keep.log\n**/*.dart\n[a-z]*.tmp\n'
+      '*.sh text eol=lf\n*.dart @org/team\n',
 };
 
 const _alphabet =
@@ -310,9 +333,9 @@ List<String> _libDartFiles() {
 }
 
 void main() {
-  test('registers all 49 built-in languages', () {
-    expect(languages.length, 49);
-    expect(LanguageRegistry.standard.all.length, 50);
+  test('registers all 55 built-in languages', () {
+    expect(languages.length, 55);
+    expect(LanguageRegistry.standard.all.length, 56);
     expect(
       {for (final l in languages) l.name},
       _samples.keys.toSet(),

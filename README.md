@@ -11,7 +11,7 @@ Extreme-performance, zero-allocation pure Dart syntax highlighting.
 
 ## Architecture
 
-One set of 33 stateless lexers powers both isolate-transferable batch snapshots
+One set of 55 stateless lexers powers both isolate-transferable batch snapshots
 and lazy incremental viewport highlighting:
 
 - **Packed 32-bit token tape (`LineTokens`)**: stores `(end << 8) | kind.index`
@@ -116,14 +116,19 @@ const zigLanguage = Language(
 Register it with `LanguageRegistry.standard.fork()..register(zigLanguage)` for
 automatic detection and Markdown fenced block highlighting.
 
-## Built-in Languages (33 + `plain`)
+## Built-in Languages (55 + `plain`)
 
 - **Systems & Core**: `c`, `cpp`, `csharp`, `java`, `kotlin`, `groovy`,
-  `swift`, `dart`, `javascript`, `typescript`, `rust`, `go`, `gomod`, `python`
-- **Data, Shell & Scripting**: `json`, `yaml`, `toml`, `ini`, `dotenv`, `sql`,
-  `bash`, `ruby`, `lua`, `assembly`, `ld`, `diff`
-- **Web, Markup & Build**: `css`, `html`, `php`, `cmake`, `dockerfile`,
-  `makefile`, `markdown`
+  `swift`, `dart`, `javascript`, `typescript`, `rust`, `go`, `gomod`, `python`,
+  `zig`, `objc`, `scala`, `glsl`, `wgsl`
+- **Functional & Scripting**: `ruby`, `lua`, `bash`, `elixir`, `haskell`,
+  `ocaml` (with F# & Reason), `powershell`, `perl`, `r`
+- **Data, API & Infrastructure**: `json`, `yaml`, `toml`, `ini`, `dotenv`,
+  `sql`, `protobuf`, `graphql`, `hcl`, `nix`, `just`
+- **Low-level & Diff**: `assembly`, `ld`, `diff`
+- **Web, Markup, Build & Diagnostics**: `css`, `html`, `php`, `vue`, `svelte`
+  (with Astro), `cmake`, `dockerfile`, `makefile`, `meson`, `markdown`, `http`,
+  `log`, `gitignore` (with `.gitattributes` & `CODEOWNERS`)
 - **Fallback**: `plain`
 
 ## Benchmarks
@@ -167,7 +172,7 @@ round-trips:
 ## Verification
 
 - `dart run tool/xtask.dart check` — validates `xtask.yaml`, checks formatting,
-  runs `dart analyze --fatal-infos`, and runs all 113 tests (including the
-  `_fe_analyzer_shared` Dart SDK oracle and 33-language invariant fuzz tests).
+  runs `dart analyze --fatal-infos`, and runs all 167 tests (including the
+  `_fe_analyzer_shared` Dart SDK oracle and 55-language invariant fuzz tests).
 - `dart run tool/xtask.dart bench` — compiles and runs the AOT throughput
   benchmark and the VM Service steady-state allocation profiler.

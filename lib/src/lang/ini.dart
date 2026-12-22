@@ -1,5 +1,4 @@
-/// INI, properties, xcconfig, ignore-list, and `.env` language definitions
-/// and lexer.
+/// INI, properties, xcconfig, and `.env` language definitions and lexer.
 library;
 
 import '../kernel/char_table.dart';
@@ -9,30 +8,14 @@ import '../kernel/state_table.dart';
 import '../kernel/token.dart';
 import '../kernel/word_table.dart';
 
-/// INI, `.cfg`, Java properties, `.xcconfig`, `.editorconfig`, and ignore
-/// lists: comments (`#`, `;`, `//`), `[section]` headings, `#include`, keys
-/// with optional `export` or `[cond]`, quoted values, variables, numbers, and
-/// boolean words.
+/// INI, `.cfg`, Java properties, `.xcconfig`, and `.editorconfig`: comments
+/// (`#`, `;`, `//`), `[section]` headings, `#include`, keys with optional
+/// `export` or `[cond]`, quoted values, variables, numbers, and boolean words.
 const iniLanguage = Language(
   name: 'ini',
   aliases: ['cfg', 'properties', 'xcconfig', 'editorconfig'],
-  extensions: [
-    'ini',
-    'cfg',
-    'properties',
-    'xcconfig',
-    'editorconfig',
-    'gitignore',
-    'gitattributes',
-  ],
-  fileNames: [
-    '.editorconfig',
-    '.gitignore',
-    '.gitattributes',
-    '.gitmodules',
-    '.dockerignore',
-    '.npmignore',
-  ],
+  extensions: ['ini', 'cfg', 'properties', 'xcconfig', 'editorconfig'],
+  fileNames: ['.editorconfig', '.gitmodules'],
   lexer: _IniLexer(multiline: false),
 );
 

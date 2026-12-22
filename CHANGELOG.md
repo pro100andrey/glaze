@@ -23,15 +23,19 @@
   checkpoint `catchUp`, and speculative jump correction.
 - Exported `CFamilyLexer`, `Interpolation`, and `word*` role bitmasks from
   `package:glaze/glaze.dart` for declarative external C-like languages.
-- Added 33 built-in languages (`c`, `cpp`, `csharp`, `java`, `kotlin`,
+- Added 55 built-in languages (`c`, `cpp`, `csharp`, `java`, `kotlin`,
   `groovy`, `swift`, `dart`, `javascript`, `typescript`, `rust`, `go`, `gomod`,
   `python`, `json`, `yaml`, `toml`, `ini`, `dotenv`, `sql`, `bash`, `ruby`,
   `lua`, `assembly`, `ld`, `diff`, `css`, `html`, `php`, `cmake`, `dockerfile`,
-  `makefile`, `markdown`) plus `plain`, with zero `RegExp` in `lib/`, strictly
-  portable `< 32`-bit shifts, and same-line fast paths across Dart, C-family,
-  JS/TS/JSX, JSON, and Markdown.
-- Added `_fe_analyzer_shared` Dart SDK scanner oracle tests, 33-language
-  truncation/PRNG fuzz/static-audit invariant tests (113 tests total), AOT
+  `makefile`, `markdown`, `zig`, `objc`, `scala`, `glsl`, `wgsl`, `protobuf`,
+  `graphql`, `hcl`, `nix`, `just`, `elixir`, `haskell`, `ocaml`, `powershell`,
+  `perl`, `r`, `vue`, `svelte`, `meson`, `http`, `log`, `gitignore`) plus
+  `plain` (including F#/Reason, Astro, `.gitattributes`, and `CODEOWNERS`
+  support; ignore-list filenames moved from `ini` to `gitignore`), with zero
+  `RegExp` in `lib/`, strictly portable `< 32`-bit shifts, and same-line fast
+  paths across Dart, C-family, JS/TS/JSX, JSON, and Markdown.
+- Added `_fe_analyzer_shared` Dart SDK scanner oracle tests, 55-language
+  truncation/PRNG fuzz/static-audit invariant tests (167 tests total), AOT
   throughput benchmark (`>= 2,000 lines/ms` across all 8 rows, up to
   `20,000 lines/ms` live edit and `10,345 lines/ms` ASCII UTF-8 `skipLine`),
   and calibrated VM Service 9-class zero-allocation profiler (including

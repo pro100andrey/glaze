@@ -13,21 +13,25 @@ import 'lang/dart.dart';
 import 'lang/diff.dart';
 import 'lang/dockerfile.dart';
 import 'lang/elixir.dart';
+import 'lang/gitignore.dart';
 import 'lang/go.dart';
 import 'lang/gomod.dart';
 import 'lang/graphql.dart';
 import 'lang/haskell.dart';
 import 'lang/hcl.dart';
 import 'lang/html.dart';
+import 'lang/http.dart';
 import 'lang/ini.dart';
 import 'lang/javascript.dart';
 import 'lang/json.dart';
 import 'lang/justfile.dart';
 import 'lang/jvm.dart';
 import 'lang/linker_script.dart';
+import 'lang/log.dart';
 import 'lang/lua.dart';
 import 'lang/makefile.dart';
 import 'lang/markdown.dart';
+import 'lang/meson.dart';
 import 'lang/nix.dart';
 import 'lang/objc.dart';
 import 'lang/ocaml.dart';
@@ -40,6 +44,7 @@ import 'lang/r.dart';
 import 'lang/ruby.dart';
 import 'lang/rust.dart';
 import 'lang/scala.dart';
+import 'lang/sfc.dart';
 import 'lang/shaders.dart';
 import 'lang/sql.dart';
 import 'lang/swift.dart';
@@ -57,21 +62,25 @@ export 'lang/dart.dart';
 export 'lang/diff.dart';
 export 'lang/dockerfile.dart';
 export 'lang/elixir.dart';
+export 'lang/gitignore.dart';
 export 'lang/go.dart';
 export 'lang/gomod.dart';
 export 'lang/graphql.dart';
 export 'lang/haskell.dart';
 export 'lang/hcl.dart';
 export 'lang/html.dart';
+export 'lang/http.dart';
 export 'lang/ini.dart';
 export 'lang/javascript.dart';
 export 'lang/json.dart';
 export 'lang/justfile.dart';
 export 'lang/jvm.dart';
 export 'lang/linker_script.dart';
+export 'lang/log.dart';
 export 'lang/lua.dart';
 export 'lang/makefile.dart';
 export 'lang/markdown.dart';
+export 'lang/meson.dart';
 export 'lang/nix.dart';
 export 'lang/objc.dart';
 export 'lang/ocaml.dart';
@@ -84,6 +93,7 @@ export 'lang/r.dart';
 export 'lang/ruby.dart';
 export 'lang/rust.dart';
 export 'lang/scala.dart';
+export 'lang/sfc.dart';
 export 'lang/shaders.dart';
 export 'lang/sql.dart';
 export 'lang/swift.dart';
@@ -91,7 +101,7 @@ export 'lang/toml.dart';
 export 'lang/yaml.dart';
 export 'lang/zig.dart';
 
-/// All 49 built-in languages installed in [LanguageRegistry.standard].
+/// All 55 built-in languages installed in [LanguageRegistry.standard].
 const List<Language> languages = [
   cLanguage,
   cppLanguage,
@@ -142,4 +152,10 @@ const List<Language> languages = [
   powershellLanguage,
   perlLanguage,
   rLanguage,
+  vueLanguage,
+  svelteLanguage,
+  mesonLanguage,
+  httpLanguage,
+  logLanguage,
+  gitignoreLanguage,
 ];
