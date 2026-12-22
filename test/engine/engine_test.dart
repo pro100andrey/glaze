@@ -151,7 +151,8 @@ void main() {
         walked++;
       });
       expect(walked, 100);
-      expect(inc.isCaughtUp, isFalse);
+      // Sequential reads from line 0 learn every crossed checkpoint.
+      expect(inc.isCaughtUp, isTrue);
       expect(inc.catchUp(10), isTrue);
       expect(inc.isCaughtUp, isTrue);
       expect(inc.retainedBytes, greaterThan(0));
@@ -247,5 +248,105 @@ void main() {
       expect(doc.linesMade, 0);
       expect(h.linesSliced, 0);
     });
+
+    test('lineTokenCount and forEachLineRun match LineTokens', () {
+      const sample = 'alpha /* c */\nbeta\n\ngamma';
+      final h = Highlighter.fromString(_testLanguage, sample);
+      for (var i = 0; i < h.lineCount; i++) {
+        final view = h.lineTokens(i);
+        expect(h.lineTokenCount(i), view.count);
+        final runs = <TokenRun>[];
+        h.forEachLineRun(
+          i,
+          (start, end, kind) => runs.add((start: start, end: end, kind: kind)),
+        );
+        final expected = <TokenRun>[];
+        view.forEachRun(
+          h.lineLength(i),
+          (start, end, kind) =>
+              expected.add((start: start, end: end, kind: kind)),
+        );
+        expect(runs, expected);
+
+        final withPlain = <TokenRun>[];
+        h.forEachLineRun(
+          i,
+          (start, end, kind) =>
+              withPlain.add((start: start, end: end, kind: kind)),
+          includePlain: true,
+        );
+        final expectedPlain = <TokenRun>[];
+        view.forEachRun(
+          h.lineLength(i),
+          (start, end, kind) =>
+              expectedPlain.add((start: start, end: end, kind: kind)),
+          includePlain: true,
+        );
+        expect(withPlain, expectedPlain);
+      }
+    });
+
+    test('converges state across interleaved edits and jumps', () {
+      final lines = List.generate(120, (i) => 'tok$i');
+      final doc = EditableSourceDocument(lines.join('\n'));
+      final h = Highlighter(_testLanguage, doc)..catchUp(100);
+      for (var i = 0; i < 60; i++) {
+        h.lineTokenCount(i);
+      }
+
+      // Single-line edit toggling a comment open and then closing it.
+      doc
+        ..replaceRange(0, 1, '/')
+        ..replaceRange(1, 2, '*');
+      final expectedOpen = _testLanguage.highlight(doc.text);
+      for (var i = 0; i < 60; i++) {
+        expect(
+          h.tokens(i),
+          expectedOpen.lineTokens(i).toTokens(doc.line(i)),
+        );
+      }
+
+      // Jump edit inside cached range and edit another line before reading.
+      doc.replaceRange(doc.lineStart(5), doc.lineStart(5) + 2, '*/');
+      doc.replaceRange(doc.lineStart(12), doc.lineStart(12) + 1, 'x');
+      final expectedClosed = _testLanguage.highlight(doc.text);
+      for (var i = 0; i < 60; i++) {
+        expect(
+          h.tokens(i),
+          expectedClosed.lineTokens(i).toTokens(doc.line(i)),
+        );
+      }
+
+      // Multi-line edit shifts lines below edit point.
+      doc.replaceRange(doc.lineStart(2), doc.lineStart(2), 'added\n');
+      final expectedShift = _testLanguage.highlight(doc.text);
+      for (var i = 0; i < 40; i++) {
+        expect(
+          h.tokens(i),
+          expectedShift.lineTokens(i).toTokens(doc.line(i)),
+        );
+      }
+      h.dispose();
+    });
+
+    test('supports external CFamilyLexer subclass via public API', () {
+      const zigLang = Language(name: 'zigdemo', lexer: _ZigDemoLexer());
+      final snap = zigLang.highlight('const x = 1; // hi\n');
+      final runs = snap.runsOf(0);
+      expect(runs.first.kind, TokenKind.keyword);
+      expect(runs.last.kind, TokenKind.comment);
+    });
   });
+}
+
+final _zigDemoWords = WordTable.combine([
+  (const ['const', 'var', 'fn', 'return'], wordKeyword),
+  (const ['u32', 'i32', 'bool'], wordType),
+]);
+
+final class _ZigDemoLexer extends CFamilyLexer {
+  const _ZigDemoLexer() : super(charLiterals: true);
+
+  @override
+  WordTable get words => _zigDemoWords;
 }

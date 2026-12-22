@@ -52,6 +52,8 @@ final class Highlighter {
     _slotGen = Int32List(slots);
     _slotOffset = Int32List(slots);
     _slotCount = Int32List(slots);
+    _slotStartState = Int32List(slots);
+    _slotEndState = Int32List(slots);
     _slotRef = Uint8List(slots);
     _setHand = Uint8List(sets);
     _attach();
@@ -144,6 +146,8 @@ final class Highlighter {
   late final Int32List _slotGen;
   late final Int32List _slotOffset;
   late final Int32List _slotCount;
+  late final Int32List _slotStartState;
+  late final Int32List _slotEndState;
   late final Uint8List _slotRef;
   late final Uint8List _setHand;
   Map<int, Uint32List>? _oversize;
@@ -151,6 +155,9 @@ final class Highlighter {
   // Incremental cursor for sequential reads.
   var _cursor = -1;
   StateId _cursorState = StateId.root;
+  var _cursorVerified = false;
+  int _unverifiedFrom = _noLine;
+  var _dirtyMax = 0;
 
   // Lazily allocated map of checkpoint index -> guessed StateId.
   Map<int, int>? _guesses;
@@ -186,6 +193,8 @@ final class Highlighter {
         _slotGen.lengthInBytes +
         _slotOffset.lengthInBytes +
         _slotCount.lengthInBytes +
+        _slotStartState.lengthInBytes +
+        _slotEndState.lengthInBytes +
         _slotRef.lengthInBytes +
         _setHand.lengthInBytes +
         _scanner.bufferBytes +
@@ -213,60 +222,147 @@ final class Highlighter {
   /// slab and is not invalidated by an edit or speculative correction.
   LineTokens lineTokens(int index) {
     RangeError.checkValidIndex(index, this, 'index', lineCount);
-    final cached = _lookupSlot(index);
-    if (cached != null) {
-      return cached;
+    return _tokensAtSlot(_ensureSlot(index));
+  }
+
+  /// Returns the number of explicit packed token words on line [index] without
+  /// allocating a [LineTokens] wrapper.
+  int lineTokenCount(int index) {
+    RangeError.checkValidIndex(index, this, 'index', lineCount);
+    return _slotCount[_ensureSlot(index)];
+  }
+
+  /// Visits each token run on line [index] in ascending order without
+  /// allocating a [LineTokens] wrapper.
+  ///
+  /// When [includePlain] is `false` (the default), [TokenKind.plain] runs are
+  /// skipped.
+  void forEachLineRun(
+    int index,
+    void Function(int start, int end, TokenKind kind) fn, {
+    bool includePlain = false,
+  }) {
+    RangeError.checkValidIndex(index, this, 'index', lineCount);
+    final slot = _ensureSlot(index);
+    final gen = _slotGen[slot];
+    final count = _slotCount[slot];
+    final lineLen = includePlain ? _lines.lineLength(index) : 0;
+    if (gen == _emptyGen || count == 0) {
+      if (includePlain && lineLen > 0) {
+        fn(0, lineLen, TokenKind.plain);
+      }
+      return;
+    }
+    final Uint32List arena;
+    final int offset;
+    if (gen == _oversizeGen) {
+      arena = _oversize![index]!;
+      offset = 0;
+    } else if (gen == _generation) {
+      arena = _activeSlab;
+      offset = _slotOffset[slot];
+    } else {
+      arena = _warmSlab;
+      offset = _slotOffset[slot];
+    }
+    var start = 0;
+    for (var i = 0; i < count; i++) {
+      final word = arena[offset + i];
+      final end = word >>> 8;
+      final kindIndex = word & 0xFF;
+      if (kindIndex != 0 || includePlain) {
+        fn(start, end, TokenKind.values[kindIndex]);
+      }
+      start = end;
+    }
+    if (includePlain && start < lineLen) {
+      fn(start, lineLen, TokenKind.plain);
+    }
+  }
+
+  int _ensureSlot(int index) {
+    if (index < _unverifiedFrom) {
+      final cached = _lookupSlotIndex(index);
+      if (cached >= 0) {
+        return cached;
+      }
     }
     final checkpoint = _store.indexOf(index);
     var at = _store.lineOf(checkpoint);
     var next = checkpoint;
     StateId state;
-    if (_cursor >= at && _cursor <= index) {
+    bool verifiedOrigin;
+    if (_cursor >= at && _cursor <= index && _cursor <= _unverifiedFrom) {
       if (_cursor > at) {
         next = checkpoint + 1;
       }
       at = _cursor;
       state = _cursorState;
+      verifiedOrigin = _cursorVerified;
     } else if (checkpoint < _known) {
       state = StateId(_store[checkpoint]);
+      verifiedOrigin = true;
     } else if (checkpoint - _known >= speculateAfter) {
       final guesses = _guesses ??= <int, int>{};
       state = StateId(guesses[checkpoint] ?? 0);
       guesses[checkpoint] = state.id;
+      verifiedOrigin = false;
     } else {
       _know(checkpoint);
       state = StateId(_store[checkpoint]);
+      verifiedOrigin = true;
     }
     var nextLine = next < _store.length ? _store.lineOf(next) : _noLine;
     final lexer = language.lexer;
     final s = _scanner;
-    LineTokens? target;
+    var targetSlot = -1;
     for (; at <= index; at++) {
       if (at == nextLine) {
         if (next >= _known) {
-          _guess(next, state);
+          if (verifiedOrigin && next == _known) {
+            _learn(state);
+          } else {
+            _guess(next, state);
+          }
         }
         next++;
         nextLine = next < _store.length ? _store.lineOf(next) : _noLine;
       }
+      final existing = _lookupSlotIndex(at);
+      if (existing >= 0 && _slotStartState[existing] == state.id) {
+        state = StateId(_slotEndState[existing]);
+        if (verifiedOrigin && at == _unverifiedFrom) {
+          if (at >= _dirtyMax) {
+            _unverifiedFrom = _noLine;
+            _dirtyMax = 0;
+          } else {
+            _unverifiedFrom = at + 1;
+          }
+        }
+        if (at == index) {
+          targetSlot = existing;
+        }
+        continue;
+      }
+      final inState = state.id;
       _lines.feedScanner(s, at, first: at == 0);
       state = lexer.lexLine(s, state);
-      final existing = _lookupSlot(at);
-      if (existing != null) {
-        if (at == index) {
-          target = existing;
-        }
-      } else {
-        final stored = _storeSlot(at, s);
-        if (at == index) {
-          target = stored;
-        }
+      final stored = _storeSlotIndex(at, s, inState, state.id);
+      if (_unverifiedFrom < _noLine && at + 1 > _dirtyMax) {
+        _dirtyMax = at + 1;
+      }
+      if (verifiedOrigin && at == _unverifiedFrom) {
+        _unverifiedFrom = at + 1;
+      }
+      if (at == index) {
+        targetSlot = stored;
       }
     }
     s.trim();
     _cursor = index + 1;
     _cursorState = state;
-    return target ?? _lookupSlot(index)!;
+    _cursorVerified = verifiedOrigin;
+    return targetSlot >= 0 ? targetSlot : _lookupSlotIndex(index);
   }
 
   /// Materializes the tokens of line [index] as [Token] instances.
@@ -398,7 +494,7 @@ final class Highlighter {
   @pragma('vm:prefer-inline')
   bool _isLiveSlabGen(int gen) => gen == _generation || gen == _warmGen;
 
-  LineTokens? _lookupSlot(int line) {
+  int _lookupSlotIndex(int line) {
     final base = _setOf(line) * _ways;
     for (var w = 0; w < _ways; w++) {
       final slot = base + w;
@@ -408,21 +504,21 @@ final class Highlighter {
       final gen = _slotGen[slot];
       if (gen == _emptyGen) {
         _slotRef[slot] = 1;
-        return LineTokens.empty;
+        return slot;
       }
       if (gen == _oversizeGen) {
         final arr = _oversize?[line];
         if (arr == null) {
           _slotLine[slot] = -1;
           _slotGen[slot] = 0;
-          return null;
+          return -1;
         }
         _slotRef[slot] = 1;
-        return LineTokens(arr, 0, arr.length);
+        return slot;
       }
       if (gen == _generation) {
         _slotRef[slot] = 1;
-        return LineTokens(_activeSlab, _slotOffset[slot], _slotCount[slot]);
+        return slot;
       }
       if (gen == _warmGen && _warmGen > 0) {
         final oldOffset = _slotOffset[slot];
@@ -442,28 +538,49 @@ final class Highlighter {
           _activeTop = newOffset + count;
           _slotGen[slot] = _generation;
           _slotOffset[slot] = newOffset;
-          return LineTokens(active, newOffset, count);
         }
-        return LineTokens(_warmSlab, oldOffset, count);
+        return slot;
       }
       // Stale generation from a prior slab rotation.
       _slotLine[slot] = -1;
       _slotGen[slot] = 0;
       _slotRef[slot] = 0;
     }
-    return null;
+    return -1;
   }
 
-  LineTokens _storeSlot(int line, TokenScanner scanner) {
+  LineTokens _tokensAtSlot(int slot) {
+    final gen = _slotGen[slot];
+    if (gen == _emptyGen) {
+      return LineTokens.empty;
+    }
+    if (gen == _oversizeGen) {
+      final arr = _oversize![_slotLine[slot]]!;
+      return LineTokens(arr, 0, arr.length);
+    }
+    if (gen == _generation) {
+      return LineTokens(_activeSlab, _slotOffset[slot], _slotCount[slot]);
+    }
+    return LineTokens(_warmSlab, _slotOffset[slot], _slotCount[slot]);
+  }
+
+  int _storeSlotIndex(
+    int line,
+    TokenScanner scanner,
+    int startState,
+    int endState,
+  ) {
     final count = scanner.packedCount;
     final slot = _claimSlot(line);
     _slotLine[slot] = line;
+    _slotStartState[slot] = startState;
+    _slotEndState[slot] = endState;
     _slotRef[slot] = 1;
     if (count == 0) {
       _slotGen[slot] = _emptyGen;
       _slotOffset[slot] = 0;
       _slotCount[slot] = 0;
-      return LineTokens.empty;
+      return slot;
     }
     if (count > _maxSlabLine) {
       final copy = Uint32List(count);
@@ -472,7 +589,7 @@ final class Highlighter {
       _slotGen[slot] = _oversizeGen;
       _slotOffset[slot] = 0;
       _slotCount[slot] = count;
-      return LineTokens(copy, 0, count);
+      return slot;
     }
     if (_activeTop + count > _slabWords) {
       _flipSlab();
@@ -483,7 +600,7 @@ final class Highlighter {
     _slotGen[slot] = _generation;
     _slotOffset[slot] = offset;
     _slotCount[slot] = count;
-    return LineTokens(_activeSlab, offset, count);
+    return slot;
   }
 
   int _claimSlot(int line) {
@@ -542,9 +659,34 @@ final class Highlighter {
     _setHand.fillRange(0, _setHand.length, 0);
     _oversize?.clear();
     _activeTop = 0;
+    _unverifiedFrom = _noLine;
+    _dirtyMax = 0;
+    _cursorVerified = false;
+  }
+
+  void _evictLine(int line) {
+    final base = _setOf(line) * _ways;
+    for (var w = 0; w < _ways; w++) {
+      final slot = base + w;
+      if (_slotLine[slot] == line) {
+        if (_slotGen[slot] == _oversizeGen) {
+          _oversize?.remove(line);
+        }
+        _slotLine[slot] = -1;
+        _slotGen[slot] = 0;
+        _slotRef[slot] = 0;
+        return;
+      }
+    }
   }
 
   void _invalidateRange(int from, int to) {
+    if (to - from <= 32) {
+      for (var line = from; line < to; line++) {
+        _evictLine(line);
+      }
+      return;
+    }
     final oversize = _oversize;
     for (var i = 0; i < _slotLine.length; i++) {
       final line = _slotLine[i];
@@ -667,6 +809,9 @@ final class Highlighter {
     _known = 1;
     _barrier = 0;
     _cursor = -1;
+    _cursorVerified = false;
+    _unverifiedFrom = _noLine;
+    _dirtyMax = 0;
     _guesses?.clear();
     _clearCache();
     if (lines is EditableSourceDocument) {
@@ -698,10 +843,27 @@ final class Highlighter {
     }
     _barrier = barrier > _store.length ? _store.length : barrier;
     final start = edit.start;
-    if (_cursor > start) {
+    if (_cursor >= start) {
       _cursor = -1;
     }
-    _invalidateRange(start, _noLine);
+    final removed = edit.end - start;
+    if (edit.inserted == removed) {
+      _invalidateRange(start, edit.end);
+      if (start < _unverifiedFrom) {
+        _unverifiedFrom = start;
+      }
+      if (edit.end > _dirtyMax) {
+        _dirtyMax = edit.end;
+      }
+    } else {
+      _invalidateRange(start, _noLine);
+      if (_unverifiedFrom >= start) {
+        _unverifiedFrom = _noLine;
+        _dirtyMax = 0;
+      } else if (_dirtyMax > start) {
+        _dirtyMax = start;
+      }
+    }
     _guesses?.removeWhere((k, _) => k >= kept.head);
   }
 }

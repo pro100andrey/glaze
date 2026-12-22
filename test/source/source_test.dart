@@ -29,6 +29,27 @@ void main() {
       cache.clear();
       expect(cache.get(1), isNull);
     });
+
+    test('invalidateEdit preserves untouched lines across edits', () {
+      final cache = ClockLineCache(16)
+        ..put(0, 'l0')
+        ..put(1, 'l1')
+        ..put(2, 'l2')
+        ..put(3, 'l3')
+        ..put(4, 'l4')
+        ..invalidateEdit(2, 3, 1);
+      expect(cache.get(0), 'l0');
+      expect(cache.get(1), 'l1');
+      expect(cache.get(2), isNull);
+      expect(cache.get(3), 'l3');
+      expect(cache.get(4), 'l4');
+
+      cache.invalidateEdit(3, 4, 2);
+      expect(cache.get(0), 'l0');
+      expect(cache.get(1), 'l1');
+      expect(cache.get(3), isNull);
+      expect(cache.get(4), isNull);
+    });
   });
 
   group('SourceDocument', () {

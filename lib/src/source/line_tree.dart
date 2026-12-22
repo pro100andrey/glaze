@@ -46,6 +46,10 @@ final class LineTree {
   var _line = 0;
   var _char = 0;
   var _leaf = 0;
+  _Leaf? _hotLeaf;
+  var _hotLine = 0;
+  var _hotChar = 0;
+  var _hotLeafIndex = 0;
 
   _Node _build(Int32List lengths) {
     final count = lengths.length;
@@ -106,6 +110,19 @@ final class LineTree {
     return at;
   }
 
+  /// Inclusive start offset of [line], recording its raw length in
+  /// [lineLengthOf].
+  int lineStartAndLength(int line) {
+    final leaf = _byLine(line);
+    var at = _char;
+    final offset = line - _line;
+    for (var i = 0; i < offset; i++) {
+      at += leaf.lengths[i] + 1;
+    }
+    lineLengthOf = leaf.lengths[offset];
+    return at;
+  }
+
   /// Returns the line containing [offset] and updates [lineStarted] and
   /// [lineLengthOf].
   int lineAt(int offset) {
@@ -145,6 +162,13 @@ final class LineTree {
   var lineLengthOf = 0;
 
   _Leaf _byLine(int line) {
+    final hot = _hotLeaf;
+    if (hot != null && line >= _hotLine && line < _hotLine + hot.lines) {
+      _line = _hotLine;
+      _char = _hotChar;
+      _leaf = _hotLeafIndex;
+      return hot;
+    }
     var node = _root;
     var base = 0;
     var char = 0;
@@ -167,7 +191,12 @@ final class LineTree {
     _line = base;
     _char = char;
     _leaf = leaves;
-    return node as _Leaf;
+    final result = node as _Leaf;
+    _hotLeaf = result;
+    _hotLine = base;
+    _hotChar = char;
+    _hotLeafIndex = leaves;
+    return result;
   }
 
   _Leaf _byIndex(int index) {
@@ -297,6 +326,7 @@ final class LineTree {
       at += size;
     }
     _root = _top(_replaceRun(_root, ia, ib, made));
+    _hotLeaf = null;
     return LeafSplice(ia, run.length, n);
   }
 

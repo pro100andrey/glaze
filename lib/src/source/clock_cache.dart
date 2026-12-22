@@ -114,6 +114,50 @@ final class ClockLineCache {
     }
   }
 
+  /// Removes [key] from the cache if present.
+  void remove(int key) {
+    final base = _setOf(key) * _ways;
+    for (var w = 0; w < _ways; w++) {
+      final slot = base + w;
+      if (_keys[slot] == key) {
+        _keys[slot] = -1;
+        _values[slot] = null;
+        _refBits[slot] = 0;
+        return;
+      }
+    }
+  }
+
+  /// Surgically invalidates entries affected by replacing lines `[start, end)`
+  /// with [added] lines, keeping untouched lines cached.
+  void invalidateEdit(int start, int end, int added) {
+    final removed = end - start;
+    if (added == removed) {
+      if (removed <= 32) {
+        for (var line = start; line < end; line++) {
+          remove(line);
+        }
+        return;
+      }
+      for (var i = 0; i < _keys.length; i++) {
+        final k = _keys[i];
+        if (k >= start && k < end) {
+          _keys[i] = -1;
+          _values[i] = null;
+          _refBits[i] = 0;
+        }
+      }
+      return;
+    }
+    for (var i = 0; i < _keys.length; i++) {
+      if (_keys[i] >= start) {
+        _keys[i] = -1;
+        _values[i] = null;
+        _refBits[i] = 0;
+      }
+    }
+  }
+
   /// Drops all cached entries without reallocating backing buffers.
   void clear() {
     _keys.fillRange(0, _keys.length, -1);

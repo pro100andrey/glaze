@@ -24,6 +24,7 @@ final class PieceTable {
   var _addedLength = 0;
   final _pieces = <_Piece>[];
   Int32List? _offsets;
+  var _hint = 0;
 
   /// Total length of the document in UTF-16 code units.
   int length;
@@ -48,8 +49,19 @@ final class PieceTable {
 
   int _pieceAt(int offset) {
     final starts = _starts;
+    final count = _pieces.length;
+    final hint = _hint;
+    if (hint < count) {
+      if (starts[hint] <= offset && offset < starts[hint + 1]) {
+        return hint;
+      }
+      final next = hint + 1;
+      if (next < count && starts[next] <= offset && offset < starts[next + 1]) {
+        return _hint = next;
+      }
+    }
     var low = 0;
-    var high = _pieces.length - 1;
+    var high = count - 1;
     while (low < high) {
       final mid = (low + high + 1) >>> 1;
       if (starts[mid] <= offset) {
@@ -58,7 +70,7 @@ final class PieceTable {
         high = mid - 1;
       }
     }
-    return low;
+    return _hint = low;
   }
 
   String _part(_Piece p, int from, int to) => p.added
@@ -106,6 +118,42 @@ final class PieceTable {
     return true;
   }
 
+  /// Binds line `[start, rawEnd)` (trimming a trailing `\r`) directly into
+  /// [scanner] without allocating a string when inside one original piece.
+  ///
+  /// Returns `true` if a [String] had to be materialized.
+  bool feedScannerLine(
+    TokenScanner scanner,
+    int start,
+    int rawEnd, {
+    bool first = false,
+  }) {
+    RangeError.checkValidRange(start, rawEnd, length);
+    if (start == rawEnd) {
+      scanner.resetRange('', 0, 0, first: first);
+      return false;
+    }
+    final i = _pieceAt(start);
+    final starts = _starts;
+    final p = _pieces[i];
+    final pieceStart = starts[i];
+    if (!p.added && rawEnd <= pieceStart + p.length) {
+      final startAt = p.start + (start - pieceStart);
+      var endAt = p.start + (rawEnd - pieceStart);
+      if (endAt > startAt && _original.codeUnitAt(endAt - 1) == 0x0D) {
+        endAt--;
+      }
+      scanner.resetRange(_original, startAt, endAt, first: first);
+      return false;
+    }
+    var end = rawEnd;
+    if (end > start && codeUnitAt(end - 1) == 0x0D) {
+      end--;
+    }
+    scanner.reset(substring(start, end), first: first);
+    return true;
+  }
+
   /// Returns the substring `[start, end)`.
   String substring(int start, int end) {
     RangeError.checkValidRange(start, end, length);
@@ -138,6 +186,7 @@ final class PieceTable {
       final b = _cut(end);
       _pieces.removeRange(a, b);
       _offsets = null;
+      _hint = 0;
       length -= end - start;
     }
     if (text.isNotEmpty) {
@@ -165,6 +214,7 @@ final class PieceTable {
     _pieces[i] = _Piece(p.buffer, p.start, at);
     _pieces.insert(i + 1, _Piece(p.buffer, p.start + at, p.length - at));
     _offsets = null;
+    _hint = 0;
     return i + 1;
   }
 
@@ -187,11 +237,13 @@ final class PieceTable {
       if (before.added && before.start + before.length == start) {
         _pieces[index - 1] = _Piece(1, before.start, before.length + n);
         _offsets = null;
+        _hint = 0;
         return;
       }
     }
     _pieces.insert(index, _Piece(1, start, n));
     _offsets = null;
+    _hint = 0;
   }
 
   void _merge() {
@@ -207,6 +259,7 @@ final class PieceTable {
     }
     _pieces.length = at + 1;
     _offsets = null;
+    _hint = 0;
   }
 
   void _flatten() {
@@ -218,6 +271,7 @@ final class PieceTable {
       _pieces.add(_Piece(0, 0, text.length));
     }
     _offsets = null;
+    _hint = 0;
   }
 }
 

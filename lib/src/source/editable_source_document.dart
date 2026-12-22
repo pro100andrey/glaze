@@ -103,12 +103,9 @@ final class EditableSourceDocument implements LineSource {
       scanner.reset(kept, first: first);
       return;
     }
-    final start = _tree.lineStart(index);
-    var end = start + _tree.lineLength(index);
-    if (end > start && _table.codeUnitAt(end - 1) == 0x0D) {
-      end--;
-    }
-    if (_table.feedScanner(scanner, start, end, first: first)) {
+    final start = _tree.lineStartAndLength(index);
+    final rawEnd = start + _tree.lineLengthOf;
+    if (_table.feedScannerLine(scanner, start, rawEnd, first: first)) {
       _made++;
     }
   }
@@ -132,8 +129,8 @@ final class EditableSourceDocument implements LineSource {
   }
 
   String _make(int index) {
-    final start = _tree.lineStart(index);
-    var end = start + _tree.lineLength(index);
+    final start = _tree.lineStartAndLength(index);
+    var end = start + _tree.lineLengthOf;
     if (end > start && _table.codeUnitAt(end - 1) == 0x0D) {
       end--;
     }
@@ -144,9 +141,9 @@ final class EditableSourceDocument implements LineSource {
   @override
   int lineLength(int index) {
     RangeError.checkValidIndex(index, this, 'index', lineCount);
-    final raw = _tree.lineLength(index);
-    if (raw > 0 &&
-        _table.codeUnitAt(_tree.lineStart(index) + raw - 1) == 0x0D) {
+    final start = _tree.lineStartAndLength(index);
+    final raw = _tree.lineLengthOf;
+    if (raw > 0 && _table.codeUnitAt(start + raw - 1) == 0x0D) {
       return raw - 1;
     }
     return raw;
@@ -163,32 +160,45 @@ final class EditableSourceDocument implements LineSource {
     final tail = end == start
         ? firstStart + _tree.lineLengthOf - end
         : _tree.lineStarted + _tree.lineLengthOf - end;
-    var breaks = 0;
-    for (var i = 0; i < text.length; i++) {
-      if (text.codeUnitAt(i) == 0x0A) {
-        breaks++;
+    final firstNl = text.indexOf('\n');
+    final int breaks;
+    final Int32List lengths;
+    if (firstNl < 0) {
+      breaks = 0;
+      lengths = Int32List(1)..[0] = head + text.length + tail;
+    } else {
+      var count = 1;
+      for (var i = firstNl + 1; i < text.length; i++) {
+        if (text.codeUnitAt(i) == 0x0A) {
+          count++;
+        }
       }
-    }
-    final lengths = Int32List(breaks + 1);
-    var line = 0;
-    var from = 0;
-    for (var i = 0; i < text.length; i++) {
-      if (text.codeUnitAt(i) == 0x0A) {
-        lengths[line++] = i - from;
-        from = i + 1;
+      breaks = count;
+      lengths = Int32List(breaks + 1);
+      var line = 0;
+      var from = 0;
+      for (var i = firstNl; i < text.length; i++) {
+        if (text.codeUnitAt(i) == 0x0A) {
+          lengths[line++] = i - from;
+          from = i + 1;
+        }
       }
+      lengths[line] = text.length - from;
+      lengths[0] += head;
+      lengths[breaks] += tail;
     }
-    lengths[line] = text.length - from;
-    lengths[0] += head;
-    lengths[breaks] += tail;
     final splice = _tree.replace(first, last + 1, lengths);
     _nodes = _tree.nodesTouched;
     _table.replace(start, end, text);
     _version++;
-    _cache.clear();
+    _cache.invalidateEdit(first, last + 1, breaks + 1);
     final edit = LineEdit(first, last + 1, breaks + 1, leaf: splice);
-    for (final listener in List.of(_listeners)) {
-      listener(edit);
+    if (_listeners.length == 1) {
+      _listeners[0](edit);
+    } else if (_listeners.length > 1) {
+      for (final listener in List.of(_listeners)) {
+        listener(edit);
+      }
     }
   }
 
