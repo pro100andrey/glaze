@@ -113,6 +113,9 @@ final class _PerlLexer extends Lexer {
       s.emitRest(TokenKind.docComment);
       return s.states.idOf(s.states.node(_pod));
     }
+    // A host such as Bash keeps its own line data in the slot.
+    final host = s.scratch;
+    s.scratch = null;
     while (!s.atEnd) {
       frame = switch (frame?.mode) {
         _pod => _podLine(s, frame!),
@@ -132,8 +135,8 @@ final class _PerlLexer extends Lexer {
           parent: frame,
         );
       }
-      opened.labels.clear();
     }
+    s.scratch = host;
     return s.states.idOf(frame);
   }
 
@@ -457,9 +460,7 @@ final class _PerlLexer extends Lexer {
     s.emit(TokenKind.string, end);
     final kept = s.scratch;
     final opened = kept is _Heredocs ? kept : _Heredocs();
-    if (kept == null) {
-      s.scratch = opened;
-    }
+    s.scratch = opened;
     opened.labels.add((label, flags));
     return true;
   }

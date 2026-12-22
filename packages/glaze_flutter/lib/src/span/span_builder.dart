@@ -2,6 +2,8 @@
 /// rainbow bracket coloring, horizontal clipping, and priority overlay merging.
 library;
 
+import 'dart:typed_data';
+
 import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
 
@@ -9,6 +11,15 @@ import '../theme/bracket_palette.dart';
 import '../theme/glaze_theme_data.dart';
 import '../theme/token_styles.dart';
 import 'line_overlay.dart';
+
+/// Marks `( ) [ ] { }` for `indexOfAny`.
+final Uint8List _bracketTable = () {
+  final table = Uint8List(128);
+  for (final unit in const [0x28, 0x29, 0x5B, 0x5D, 0x7B, 0x7D]) {
+    table[unit] = 1;
+  }
+  return table;
+}();
 
 /// Builds [TextSpan] trees from `glaze` token streams with minimal allocations.
 ///
@@ -36,6 +47,7 @@ final class GlazeSpanBuilder {
   var _plainUnmatchedStyle = const TextStyle();
   var _punctUnmatchedStyle = const TextStyle();
   final _collector = _RunCollector();
+  var _bracketRun = 0;
   final _segStarts = <int>[];
   final _segEnds = <int>[];
   final _segStyles = <TextStyle?>[];
@@ -292,26 +304,19 @@ final class GlazeSpanBuilder {
     int initialDepth, {
     String? lineText,
   }) {
-    if (lineText != null) {
-      if (lineText.isEmpty || !_containsBracket(lineText, 0, lineText.length)) {
-        return initialDepth;
-      }
-      _collector.reset();
-      highlighted.visitLineRuns(line, _collector, _collectRun);
-      return _advanceCollectedBracketDepth(lineText, initialDepth);
-    }
-    final len = highlighted.lineLength(line);
-    if (len == 0 || !_containsBracketHighlighted(highlighted, line, len)) {
+    var at = highlighted.indexOfAny(line, _bracketTable);
+    if (at < 0) {
       return initialDepth;
     }
     _collector.reset();
+    _bracketRun = 0;
     highlighted.visitLineRuns(line, _collector, _collectRun);
-    return _advanceCollectedBracketDepthHighlighted(
-      highlighted,
-      line,
-      len,
-      initialDepth,
-    );
+    var depth = initialDepth;
+    while (at >= 0) {
+      depth = _depthAfterBracket(highlighted.codeUnitAt(line, at), at, depth);
+      at = highlighted.indexOfAny(line, _bracketTable, at + 1);
+    }
+    return depth;
   }
 
   /// Advances rainbow bracket nesting depth across [line] in [highlighter]
@@ -323,130 +328,42 @@ final class GlazeSpanBuilder {
     int initialDepth, {
     String? lineText,
   }) {
-    if (lineText != null) {
-      if (lineText.isEmpty || !_containsBracket(lineText, 0, lineText.length)) {
-        return initialDepth;
-      }
-      _collector.reset();
-      highlighter.visitLineRuns(line, _collector, _collectRun);
-      return _advanceCollectedBracketDepth(lineText, initialDepth);
-    }
-    final len = highlighter.lineLength(line);
-    if (len == 0 || !_containsBracketHighlighter(highlighter, line, len)) {
+    var at = highlighter.indexOfAny(line, _bracketTable);
+    if (at < 0) {
       return initialDepth;
     }
     _collector.reset();
+    _bracketRun = 0;
     highlighter.visitLineRuns(line, _collector, _collectRun);
-    return _advanceCollectedBracketDepthHighlighter(
-      highlighter,
-      line,
-      len,
-      initialDepth,
-    );
-  }
-
-  int _advanceCollectedBracketDepthHighlighted(
-    Highlighted highlighted,
-    int line,
-    int len,
-    int initialDepth,
-  ) {
-    final runCount = _collector.count;
-    var cursor = 0;
     var depth = initialDepth;
-    for (var i = 0; i < runCount; i++) {
-      final s = _collector.starts[i];
-      final e = _collector.ends[i];
-      final kindIndex = _collector.kinds[i];
-      if (s > cursor) {
-        depth = _scanBracketDepthHighlighted(
-          highlighted,
-          line,
-          cursor,
-          s,
-          depth,
-        );
-      }
-      if (kindIndex == TokenKind.plain.index ||
-          kindIndex == TokenKind.punctuation.index) {
-        depth = _scanBracketDepthHighlighted(highlighted, line, s, e, depth);
-      }
-      cursor = e;
-    }
-    if (cursor < len) {
-      depth = _scanBracketDepthHighlighted(
-        highlighted,
-        line,
-        cursor,
-        len,
-        depth,
-      );
+    while (at >= 0) {
+      depth = _depthAfterBracket(highlighter.codeUnitAt(line, at), at, depth);
+      at = highlighter.indexOfAny(line, _bracketTable, at + 1);
     }
     return depth;
   }
 
-  int _advanceCollectedBracketDepthHighlighter(
-    Highlighter highlighter,
-    int line,
-    int len,
-    int initialDepth,
-  ) {
-    final runCount = _collector.count;
-    var cursor = 0;
-    var depth = initialDepth;
-    for (var i = 0; i < runCount; i++) {
-      final s = _collector.starts[i];
-      final e = _collector.ends[i];
-      final kindIndex = _collector.kinds[i];
-      if (s > cursor) {
-        depth = _scanBracketDepthHighlighter(
-          highlighter,
-          line,
-          cursor,
-          s,
-          depth,
-        );
-      }
-      if (kindIndex == TokenKind.plain.index ||
-          kindIndex == TokenKind.punctuation.index) {
-        depth = _scanBracketDepthHighlighter(highlighter, line, s, e, depth);
-      }
-      cursor = e;
+  /// Depth after the bracket at [at], given the runs collected for its line.
+  ///
+  /// Brackets inside strings, comments, and other token kinds do not count.
+  /// Offsets must be asked for in ascending order: [_bracketRun] only moves
+  /// forward.
+  int _depthAfterBracket(int unit, int at, int depth) {
+    final runs = _collector;
+    while (_bracketRun < runs.count && runs.ends[_bracketRun] <= at) {
+      _bracketRun++;
     }
-    if (cursor < len) {
-      depth = _scanBracketDepthHighlighter(
-        highlighter,
-        line,
-        cursor,
-        len,
-        depth,
-      );
-    }
-    return depth;
-  }
-
-  int _advanceCollectedBracketDepth(String text, int initialDepth) {
-    final len = text.length;
-    final runCount = _collector.count;
-    var cursor = 0;
-    var depth = initialDepth;
-    for (var i = 0; i < runCount; i++) {
-      final s = _collector.starts[i];
-      final e = _collector.ends[i];
-      final kindIndex = _collector.kinds[i];
-      if (s > cursor) {
-        depth = _scanBracketDepthRange(text, cursor, s, depth);
+    if (_bracketRun < runs.count && runs.starts[_bracketRun] <= at) {
+      final kind = runs.kinds[_bracketRun];
+      if (kind != TokenKind.plain.index &&
+          kind != TokenKind.punctuation.index) {
+        return depth;
       }
-      if (kindIndex == TokenKind.plain.index ||
-          kindIndex == TokenKind.punctuation.index) {
-        depth = _scanBracketDepthRange(text, s, e, depth);
-      }
-      cursor = e;
     }
-    if (cursor < len) {
-      depth = _scanBracketDepthRange(text, cursor, len, depth);
+    if (unit == 0x28 || unit == 0x5B || unit == 0x7B) {
+      return depth + 1;
     }
-    return depth;
+    return depth > 0 ? depth - 1 : 0;
   }
 
   /// Builds a single [TextSpan] covering every line in [highlighted].
@@ -977,106 +894,6 @@ final class GlazeSpanBuilder {
       }
     }
     return false;
-  }
-
-  static bool _containsBracketHighlighted(
-    Highlighted highlighted,
-    int line,
-    int len,
-  ) {
-    for (var i = 0; i < len; i++) {
-      final u = highlighted.codeUnitAt(line, i);
-      if (u == 0x28 ||
-          u == 0x29 ||
-          u == 0x5B ||
-          u == 0x5D ||
-          u == 0x7B ||
-          u == 0x7D) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  static bool _containsBracketHighlighter(
-    Highlighter highlighter,
-    int line,
-    int len,
-  ) {
-    for (var i = 0; i < len; i++) {
-      final u = highlighter.codeUnitAt(line, i);
-      if (u == 0x28 ||
-          u == 0x29 ||
-          u == 0x5B ||
-          u == 0x5D ||
-          u == 0x7B ||
-          u == 0x7D) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  static int _scanBracketDepthRange(
-    String text,
-    int start,
-    int end,
-    int depth,
-  ) {
-    var d = depth;
-    for (var i = start; i < end; i++) {
-      final u = text.codeUnitAt(i);
-      if (u == 0x28 || u == 0x5B || u == 0x7B) {
-        d++;
-      } else if (u == 0x29 || u == 0x5D || u == 0x7D) {
-        if (d > 0) {
-          d--;
-        }
-      }
-    }
-    return d;
-  }
-
-  static int _scanBracketDepthHighlighted(
-    Highlighted highlighted,
-    int line,
-    int start,
-    int end,
-    int depth,
-  ) {
-    var d = depth;
-    for (var i = start; i < end; i++) {
-      final u = highlighted.codeUnitAt(line, i);
-      if (u == 0x28 || u == 0x5B || u == 0x7B) {
-        d++;
-      } else if (u == 0x29 || u == 0x5D || u == 0x7D) {
-        if (d > 0) {
-          d--;
-        }
-      }
-    }
-    return d;
-  }
-
-  static int _scanBracketDepthHighlighter(
-    Highlighter highlighter,
-    int line,
-    int start,
-    int end,
-    int depth,
-  ) {
-    var d = depth;
-    for (var i = start; i < end; i++) {
-      final u = highlighter.codeUnitAt(line, i);
-      if (u == 0x28 || u == 0x5B || u == 0x7B) {
-        d++;
-      } else if (u == 0x29 || u == 0x5D || u == 0x7D) {
-        if (d > 0) {
-          d--;
-        }
-      }
-    }
-    return d;
   }
 }
 

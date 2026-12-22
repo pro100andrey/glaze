@@ -385,12 +385,23 @@ final class _Line {
     if (mark == chBacktick && s.indexOfChar(chBacktick, end) >= 0) {
       return null;
     }
-    final nameStart = s.skipBlanks(end);
+    var nameStart = s.skipBlanks(end);
+    // `{r setup, echo=FALSE}` of R Markdown, `{.python}` of Pandoc.
+    final braced = s.unitAt(nameStart) == chOpenBrace;
+    if (braced) {
+      nameStart = s.skipBlanks(nameStart + 1);
+      if (s.unitAt(nameStart) == chDot || s.unitAt(nameStart) == chEquals) {
+        nameStart++;
+      }
+    }
     final len = s.length;
     var nameEnd = nameStart;
     while (nameEnd < len) {
       final u = s.unitAt(nameEnd);
-      if (isBlankUnit(u) || u == chOpenBrace || u == chComma) {
+      if (isBlankUnit(u) ||
+          u == chOpenBrace ||
+          u == chComma ||
+          braced && u == chCloseBrace) {
         break;
       }
       nameEnd++;

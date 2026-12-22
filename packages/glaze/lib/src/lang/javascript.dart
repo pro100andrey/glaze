@@ -438,7 +438,8 @@ final class _Line {
       if (s.hasWord(_tsTypes, from, end) ||
           end - from == 1 &&
               isUpperUnit(s.unitAt(from)) &&
-              (after == chGreater || after == chComma)) {
+              (after == chGreater || after == chComma) &&
+              !_hasClosingTag(from, end, end)) {
         return false;
       }
       return !_isTypeSyntax(from, end, dotted);
@@ -487,16 +488,46 @@ final class _Line {
         operand == chBacktick ||
         operand == chOpenBrace && s.unitAt(i + 1) == chCloseBrace ||
         isDigitUnit(operand) ||
-        _isNameStart(operand) && !_startsProse(i);
+        _isNameStart(operand) && !_startsProse(from - 1, i);
     return follows && !_hasClosingTag(from, end, i);
   }
 
-  /// Whether two words in a row start at [from], as in JSX text but not after
-  /// a cast operand.
-  bool _startsProse(int from) {
+  /// Whether the word at [from] after the tag at [tag] starts JSX text rather
+  /// than a cast operand.
+  bool _startsProse(int tag, int from) {
+    final len = s.length;
     final end = s.scanDollarIdentifier(from);
     final next = s.skipBlanks(end);
-    if (next == end || next >= s.length || !_isNameStart(s.unitAt(next))) {
+    if (next >= len) {
+      // `(<Text>hello` and `<Text>Hello`, but not `= <Foo>bar` or `<Foo>BAR`.
+      return s.unitAt(tag - 1) == chOpenParen || _isCapitalized(from, end);
+    }
+    final unit = s.unitAt(next);
+    if (next == end) {
+      if (unit == chQuote || unit == chDoubleQuote || unit == chOpenBrace) {
+        return true;
+      }
+      if (s.skipBlanks(next + 1) < len) {
+        // `Name: {value}`, `Hello, world`.
+        return _isCapitalized(from, end) &&
+            (unit == chColon || unit == chComma && _isPlainText(next + 1));
+      }
+      return unit == chColon ||
+          unit == chDot ||
+          unit == chQuestion ||
+          unit == chBang && _isCapitalized(from, end);
+    }
+    if (unit == chQuote ||
+        unit == chDoubleQuote ||
+        unit == chOpenBrace ||
+        unit == chOpenParen ||
+        isDigitUnit(unit)) {
+      return true;
+    }
+    if (unit == chLess) {
+      return s.unitAt(next + 1) == chSlash || _isNameStart(s.unitAt(next + 1));
+    }
+    if (!_isNameStart(unit)) {
       return false;
     }
     final word = s.scanDollarIdentifier(next);
@@ -504,6 +535,28 @@ final class _Line {
         !s.isWord(next, word, 'satisfies') &&
         !s.isWord(next, word, 'in') &&
         !s.isWord(next, word, 'instanceof');
+  }
+
+  /// Whether `[from, to)` is written like the first word of a sentence.
+  bool _isCapitalized(int from, int to) =>
+      isUpperUnit(s.unitAt(from)) &&
+      (to == from + 1 || !isUpperUnit(s.unitAt(from + 1)));
+
+  /// Whether the line has only words and sentence punctuation from [from] on.
+  bool _isPlainText(int from) {
+    final len = s.length;
+    for (var i = from; i < len; i++) {
+      final unit = s.unitAt(i);
+      if (!isIdentPartUnit(unit) &&
+          !isBlankUnit(unit) &&
+          unit != chDot &&
+          unit != chBang &&
+          unit != chQuestion &&
+          unit != chQuote) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// Whether `</name` for the name in `[from, end)` occurs after [at].

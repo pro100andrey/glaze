@@ -112,6 +112,30 @@ final class SourceDocument implements LineSource {
     return end;
   }
 
+  /// Offset on line [index] of the first code unit at or after [from] whose
+  /// entry in [table] is not zero, or `-1`.
+  ///
+  /// Units past the end of [table] never match, so a 128-entry table looks for
+  /// ASCII characters. Reads the backing store in one loop, which is much
+  /// faster than calling [codeUnitAt] for every unit.
+  int indexOfAny(int index, Uint8List table, [int from = 0]) {
+    RangeError.checkValidIndex(index, this, 'index', lineCount);
+    final start = _starts[index];
+    final end = _end(index);
+    RangeError.checkValueInInterval(from, 0, end - start, 'from');
+    final text = _text;
+    final int at;
+    if (text != null) {
+      at = indexInString(text, table, start + from, end);
+    } else if (_ascii || _bytesLineIsAscii(_bytes!, start, end)) {
+      at = indexInBytes(_bytes!, table, start + from, end);
+    } else {
+      final decoded = readLine(index);
+      return indexInString(decoded, table, from, decoded.length);
+    }
+    return at < 0 ? -1 : at - start;
+  }
+
   /// Whether line [index] contains only ASCII code units (`< 0x80`).
   @override
   bool isAsciiLine(int index) {

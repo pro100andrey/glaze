@@ -388,10 +388,8 @@ final class _Line {
     if (next == chGreater || next == chMinus) {
       return false;
     }
-    if (isIdentStartUnit(next) || next == chHash) {
-      if (_namesTable()) {
-        return false;
-      }
+    if ((isIdentStartUnit(next) || next == chHash) && _namesTable()) {
+      return false;
     }
     if (!value) {
       return true;
@@ -411,30 +409,76 @@ final class _Line {
       final p = foldAscii(s.unitAt(i - 1));
       return !((p == 0x62 || p == 0x78) && isBlankUnit(s.unitAt(i - 2)));
     }
-    final after = s.unitAt(s.skipBlanks(i));
-    return !(after == chSemicolon || after == chComma || after == chCloseParen);
+    i = s.skipBlanks(i);
+    final after = s.unitAt(i);
+    if (after == chSemicolon || after == chComma || after == chCloseParen) {
+      return false;
+    }
+    // `a # b FROM t`, but not `a # total from last year`.
+    final word = s.scanIdentifier(i);
+    return !(s.isWord(i, word, 'FROM') ||
+        s.isWord(i, word, 'AS') ||
+        s.isWord(i, word, 'WHERE') ||
+        s.isWord(i, word, 'AND') ||
+        s.isWord(i, word, 'OR'));
   }
 
-  /// Whether the word before [TokenScanner.pos] introduces a table name.
+  /// Whether the `#name` or `##name` at [TokenScanner.pos] is a temporary table
+  /// of SQL Server.
   bool _namesTable() {
+    var from = s.pos + 1;
+    if (s.unitAt(from) == chHash) {
+      from++;
+    }
+    if (!isIdentStartUnit(s.unitAt(from))) {
+      return false;
+    }
+    final to = s.scanIdentifier(from);
+    if (s.unitAt(to) == chDot && _startsColumn(s.unitAt(to + 1))) {
+      return true;
+    }
     var end = s.pos;
     while (end > 0 && isBlankUnit(s.unitAt(end - 1))) {
       end--;
     }
-    var from = end;
+    if (s.unitAt(end - 1) == chComma) {
+      // `FROM a, #b`, but not `id INT, #the key`.
+      final next = s.skipBlanks(to);
+      final after = s.unitAt(next);
+      return next >= s.length ||
+          after == chComma ||
+          after == chSemicolon ||
+          after == chCloseParen ||
+          s.scanIdentifier(next) == next + 5 && s.hasLowerAt('where', next);
+    }
+    from = end;
     while (from > 0 && isAlphaUnit(s.unitAt(from - 1))) {
       from--;
     }
     return switch (end - from) {
+      2 => s.hasLowerAt('on', from),
       4 =>
         s.hasLowerAt('from', from) ||
             s.hasLowerAt('into', from) ||
             s.hasLowerAt('join', from),
-      5 => s.hasLowerAt('table', from),
-      6 => s.hasLowerAt('update', from) || s.hasLowerAt('exists', from),
+      5 =>
+        s.hasLowerAt('table', from) ||
+            s.hasLowerAt('using', from) ||
+            s.hasLowerAt('merge', from),
+      6 =>
+        s.hasLowerAt('update', from) ||
+            s.hasLowerAt('exists', from) ||
+            s.hasLowerAt('delete', from) ||
+            s.hasLowerAt('insert', from),
       _ => false,
     };
   }
+
+  static bool _startsColumn(int unit) =>
+      isIdentStartUnit(unit) ||
+      unit == chStar ||
+      unit == chOpenBracket ||
+      unit == chDoubleQuote;
 
   /// Whether the line, read from inside a string at [from], ends inside a
   /// string when `\` does or does not escape.

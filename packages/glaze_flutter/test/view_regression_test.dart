@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -175,30 +176,34 @@ void main() {
     expect(colorOf(tester, '()', '('), GlazeBracketPalette.dark.colors.first);
   });
 
-  testWidgets('bracket depth follows an edited caller highlighter', (
-    tester,
-  ) async {
-    final controller = GlazeCodeViewController();
-    addTearDown(controller.dispose);
-    final highlighter = Highlighter.fromString(Language.plain, bracketCode);
-    Widget view(int line) => app(
-      GlazeCodeView.highlighter(
-        highlighter,
-        theme: rainbow,
-        controller: controller,
-        activeLine: line,
-      ),
-    );
-    await tester.pumpWidget(view(-1));
-    await tester.pumpAndSettle();
-    controller.scrollToLine(201);
-    await tester.pumpAndSettle();
-    highlighter.update(bracketCode.replaceFirst('(((', ''));
-    await tester.pumpWidget(view(0));
-    await tester.pumpAndSettle();
+  for (final caughtUp in [false, true]) {
+    testWidgets('bracket depth follows an edited caller highlighter, '
+        'caught up: $caughtUp', (tester) async {
+      final controller = GlazeCodeViewController();
+      addTearDown(controller.dispose);
+      final highlighter = Highlighter.fromString(Language.plain, bracketCode);
+      Widget view(int line) => app(
+        GlazeCodeView.highlighter(
+          highlighter,
+          theme: rainbow,
+          controller: controller,
+          activeLine: line,
+        ),
+      );
+      await tester.pumpWidget(view(-1));
+      await tester.pumpAndSettle();
+      controller.scrollToLine(201);
+      await tester.pumpAndSettle();
+      highlighter.update(bracketCode.replaceFirst('(((', ''));
+      if (caughtUp) {
+        highlighter.catchUp(1 << 30);
+      }
+      await tester.pumpWidget(view(0));
+      await tester.pumpAndSettle();
 
-    expect(colorOf(tester, '()', '('), GlazeBracketPalette.dark.colors.first);
-  });
+      expect(colorOf(tester, '()', '('), GlazeBracketPalette.dark.colors.first);
+    });
+  }
 
   final wrapped = List.generate(
     100,
@@ -263,6 +268,48 @@ void main() {
     await done;
     expect(controller.firstVisibleLine, lessThanOrEqualTo(3));
     expect(controller.lastVisibleLine, greaterThanOrEqualTo(3));
+  });
+
+  testWidgets('a wrapped seek yields to the user', (tester) async {
+    final controller = GlazeCodeViewController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      app(
+        GlazeCodeView.highlighted(
+          Language.plain.highlight(wrapped),
+          softWrap: true,
+          controller: controller,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final scroll = controller.verticalController;
+
+    // A touch that stops the animation keeps the view where it is.
+    var done = false;
+    unawaited(controller.animateToLine(80).then((_) => done = true));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(GlazeCodeView)),
+    );
+    await tester.pump();
+    final held = scroll.offset;
+    expect(held, greaterThan(0));
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(done, isTrue);
+    expect(scroll.offset, held);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(scroll.offset, held);
+
+    // So does a scroll between the corrections after a jump.
+    controller.scrollToLine(60);
+    scroll.jumpTo(10);
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 10);
   });
 
   testWidgets('a match is revealed on mount and again on next', (tester) async {

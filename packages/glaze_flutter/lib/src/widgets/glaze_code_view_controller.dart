@@ -23,6 +23,7 @@ final class GlazeCodeViewController {
        _ownsVertical = verticalController == null,
        _ownsHorizontal = horizontalController == null {
     this.horizontalController.addListener(_syncHorizontal);
+    this.verticalController.addListener(_yieldSeek);
   }
 
   /// Vertical scroll controller bound to the code viewport.
@@ -97,6 +98,16 @@ final class GlazeCodeViewController {
   static const _epsilon = 0.5;
   static const _maxSeekSteps = 32;
   var _seekTicket = 0;
+  var _seeking = false;
+  var _jumping = false;
+
+  /// Gives up the running [_seek] when anything else scrolls the view.
+  void _yieldSeek() {
+    if (_seeking && !_jumping) {
+      _seeking = false;
+      _seekTicket++;
+    }
+  }
 
   /// Supplies the measured rows of a soft-wrapped viewport, sorted by line, or
   /// `null` when every line is [lineExtent] tall (package-internal).
@@ -117,9 +128,11 @@ final class GlazeCodeViewController {
   /// estimate frame by frame until the row can be placed exactly.
   void _seek(int line, double alignment, int ticket, int step) {
     final provider = _rows;
-    if (ticket != _seekTicket ||
-        provider == null ||
-        !verticalController.hasClients) {
+    if (ticket != _seekTicket) {
+      return;
+    }
+    _seeking = false;
+    if (provider == null || !verticalController.hasClients) {
       return;
     }
     final rows = provider();
@@ -143,11 +156,14 @@ final class GlazeCodeViewController {
       pos.maxScrollExtent,
     );
     if ((to - pos.pixels).abs() >= _epsilon) {
+      _jumping = true;
       verticalController.jumpTo(to);
+      _jumping = false;
     } else if (target != null) {
       return;
     }
     if (step < _maxSeekSteps) {
+      _seeking = true;
       WidgetsBinding.instance
         ..addPostFrameCallback((_) => _seek(line, alignment, ticket, step + 1))
         ..ensureVisualUpdate();
@@ -208,13 +224,20 @@ final class GlazeCodeViewController {
           anchor.offset +
           (target - anchor.line) * _lineExtent -
           pos.viewportDimension * alignment;
+      final to = estimate.clamp(pos.minScrollExtent, pos.maxScrollExtent);
+      _seeking = false;
       return verticalController
-          .animateTo(
-            estimate.clamp(pos.minScrollExtent, pos.maxScrollExtent),
-            duration: duration,
-            curve: curve,
-          )
-          .then((_) => _seek(target, alignment, ticket, 0));
+          .animateTo(to, duration: duration, curve: curve)
+          .then((_) {
+            // The future also completes when the user takes over on the way.
+            if (verticalController.hasClients) {
+              final now = verticalController.position;
+              final end = to.clamp(now.minScrollExtent, now.maxScrollExtent);
+              if ((now.pixels - end).abs() < _epsilon) {
+                _seek(target, alignment, ticket, 0);
+              }
+            }
+          });
     }
     return verticalController.animateTo(
       _targetOffsetForLine(line, alignment),
@@ -256,6 +279,7 @@ final class GlazeCodeViewController {
   /// Releases internally owned scroll controllers and offset notifier.
   void dispose() {
     horizontalController.removeListener(_syncHorizontal);
+    verticalController.removeListener(_yieldSeek);
     _horizontalOffset.dispose();
     if (_ownsVertical) {
       verticalController.dispose();

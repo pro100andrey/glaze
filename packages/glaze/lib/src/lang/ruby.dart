@@ -119,6 +119,14 @@ final class _RubyLexer extends Lexer {
     if (frame?.mode == _data) {
       return frame;
     }
+    // Code inside `#{}` leaves its heredocs to the line around it: their bodies
+    // start on the next line whatever is still open. Any other host keeps its
+    // own line data in the slot.
+    final host = s.scratch;
+    final nested = host is _Heredocs;
+    if (!nested) {
+      s.scratch = null;
+    }
     while (!s.atEnd) {
       frame = switch (frame?.mode) {
         _comment => _blockComment(s, frame!),
@@ -128,7 +136,11 @@ final class _RubyLexer extends Lexer {
         _ => _code(s, frame),
       };
     }
+    if (nested) {
+      return frame;
+    }
     final opened = s.scratch;
+    s.scratch = host;
     if (opened is _Heredocs) {
       for (var i = opened.labels.length - 1; i >= 0; i--) {
         final (label, flags) = opened.labels[i];
@@ -458,9 +470,7 @@ final class _RubyLexer extends Lexer {
     s.emit(TokenKind.string, i);
     final kept = s.scratch;
     final opened = kept is _Heredocs ? kept : _Heredocs();
-    if (kept == null) {
-      s.scratch = opened;
-    }
+    s.scratch = opened;
     opened.labels.add((label, flags));
     return true;
   }

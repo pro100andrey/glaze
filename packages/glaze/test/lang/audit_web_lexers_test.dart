@@ -80,6 +80,13 @@ void main() {
         'const t = <const>["x"];',
         'const s = <State>{};',
         'const n = <Foo>bar as Baz;',
+        'const n = <Foo>bar',
+        'const n = <Foo>BAR',
+        'const n = <Foo>bar!',
+        'const n = f(<Foo>bar, <Baz>Qux, z);',
+        'const n = [\n  <Foo>bar,\n  <Foo>Bar.baz,\n];',
+        'const n = <Foo>bar < 2;',
+        'const n = a ? <Foo>b : c;',
       ]) {
         _expectRecovers(typescriptLanguage, source);
       }
@@ -93,11 +100,23 @@ void main() {
         'const a = <T>hello</T>;',
         'const a = (\n  <Title>Welcome home\n  </Title>\n);',
         'const a = (\n  <Button>\n    Save\n  </Button>\n);',
+        'const a = (<Text>Hello\n</Text>);',
+        'const a = (<Text>hello\n</Text>);',
+        'const a = <Label>Name:\n</Label>;',
+        'const a = <Label>Name: {name}\n</Label>;',
+        'const a = <Text>Hello, world\n</Text>;',
+        'const a = <Text>Hello!\n</Text>;',
+        "const a = <Text>Don't\n</Text>;",
+        'const a = <Text>Hello {name}\n</Text>;',
+        'const a = <Text>Version 2\n</Text>;',
+        'const a = <Text>see <b>this</b>\n</Text>;',
       ]) {
         final (lines, state) = _lex(typescriptLanguage, '$source\n$_after');
         expect(state, StateId.root, reason: source);
         expect(
-          lines.expand((l) => l).any((t) => t.startsWith('</')),
+          lines
+              .expand((l) => l)
+              .any((t) => t.startsWith('</') && t.endsWith(':punctuation')),
           isTrue,
           reason: source,
         );

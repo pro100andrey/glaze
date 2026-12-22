@@ -205,6 +205,45 @@ void main() {
     expect(_kind('log', "msg='a b'", 0, 'a b'), TokenKind.string);
   });
 
+  for (final (name, open) in const [
+    ('perl', 'print <<EOF;'),
+    ('ruby', 'puts <<EOF'),
+  ]) {
+    test('$name: a heredoc opened inside a Bash heredoc has a body', () {
+      final source =
+          "cat <<'${name.toUpperCase()}'\n$open\n"
+          "it's 1 text\nEOF\n"
+          '${name.toUpperCase()}\nzz=1';
+      final lines = _lex('bash', source);
+      expect(lines[2], [(TokenKind.string, "it's 1 text")]);
+      expect(lines[3], [(TokenKind.string, 'EOF')]);
+      expect(lines.last.first.$2, startsWith('zz'));
+    });
+  }
+
+  test('ruby: a heredoc opened in open interpolation has one body', () {
+    final lines = _lex('ruby', 'a = "#{f(<<A,\ntext 1\nA\n  2)}"\nzz = 1');
+    expect(lines[1], [(TokenKind.string, 'text 1')]);
+    expect(lines[3].map((t) => t.$1), contains(TokenKind.number));
+    expect(lines.last.map((t) => t.$1), contains(TokenKind.number));
+  });
+
+  test('markdown: braced fence names select the language', () {
+    for (final info in const [
+      '{r}',
+      '{r setup, echo=FALSE}',
+      ' {r, echo=FALSE}',
+      '{.r .numberLines}',
+      '{ .r }',
+    ]) {
+      final lines = _lex('markdown', '```$info\nx <- 1 # one\n```\ntext');
+      expect(lines[1].last, (TokenKind.comment, '# one'), reason: info);
+      expect(lines[2].single.$1, TokenKind.markupCode, reason: info);
+    }
+    final plain = _lex('markdown', '```{}\nx <- 1 # one\n```');
+    expect(plain[1].single.$1, TokenKind.markupCode);
+  });
+
   test('r: R Markdown is not lexed as R', () {
     expect(_lang('r').extensions, isNot(contains('rmd')));
   });
@@ -246,6 +285,37 @@ void main() {
           (TokenKind.keyword, 'SELECT'),
           reason: source,
         );
+      }
+    });
+
+    test('SQL Server temporary tables and PostgreSQL xor are not comments', () {
+      for (final source in const [
+        'SELECT #t.id FROM #t',
+        'SELECT a FROM b JOIN #a ON #a.id = #b.id',
+        'SELECT a FROM b, #c',
+        'SELECT a FROM #b, #c WHERE a = 1',
+        'CREATE INDEX ix ON #t(id)',
+        'INSERT #t VALUES (1)',
+        'DELETE #t WHERE a = 1',
+        'SELECT ##g.* FROM ##g',
+        'SELECT a # b FROM t',
+        'SELECT 17 # 5 AS x',
+      ]) {
+        expect(
+          _lex('sql', source).single.map((t) => t.$1),
+          isNot(contains(TokenKind.comment)),
+          reason: source,
+        );
+      }
+      for (final source in const [
+        '#drop table t',
+        'SELECT 1 # total from last year',
+        'id INT, #the key',
+        'id INT, # the key',
+        'SELECT #first column',
+      ]) {
+        final last = _lex('sql', source).single.last;
+        expect(last.$1, TokenKind.comment, reason: source);
       }
     });
 

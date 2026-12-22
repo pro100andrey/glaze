@@ -69,6 +69,24 @@ final class Highlighted {
     return _end(line) - _lineStarts[line];
   }
 
+  /// Offset on line [line] of the first code unit at or after [from] whose
+  /// entry in [table] is not zero, or `-1`.
+  ///
+  /// Units past the end of [table] never match, so a 128-entry table looks for
+  /// ASCII characters. Reads the backing store in one loop, which is much
+  /// faster than calling [codeUnitAt] for every unit.
+  int indexOfAny(int line, Uint8List table, [int from = 0]) {
+    RangeError.checkValidIndex(line, this, 'line', lineCount);
+    final start = _lineStarts[line];
+    final end = _end(line);
+    RangeError.checkValueInInterval(from, 0, end - start, 'from');
+    final text = _text;
+    final at = text != null
+        ? indexInString(text, table, start + from, end)
+        : indexInBytes(_bytes!, table, start + from, end);
+    return at < 0 ? -1 : at - start;
+  }
+
   /// Returns the UTF-16 code unit at [offset] on [line] without materializing
   /// a [String] (preserving [isAsciiBytesBacked]).
   int codeUnitAt(int line, int offset) {

@@ -184,6 +184,28 @@ final class Highlighter {
   /// Returns the UTF-16 code unit at [offset] on line [index].
   int codeUnitAt(int index, int offset) => _lines.codeUnitAt(index, offset);
 
+  /// Offset on line [index] of the first code unit at or after [from] whose
+  /// entry in [table] is not zero, or `-1`.
+  ///
+  /// Units past the end of [table] never match, so a 128-entry table looks for
+  /// ASCII characters. Reads the backing store in one loop, which is much
+  /// faster than calling [codeUnitAt] for every unit.
+  int indexOfAny(int index, Uint8List table, [int from = 0]) {
+    final lines = _lines;
+    if (lines is SourceDocument) {
+      return lines.indexOfAny(index, table, from);
+    }
+    final length = lines.lineLength(index);
+    RangeError.checkValueInInterval(from, 0, length, 'from');
+    for (var i = from; i < length; i++) {
+      final unit = lines.codeUnitAt(index, i);
+      if (unit < table.length && table[unit] != 0) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
   /// Whether every code unit on line [index] is pure ASCII (`< 0x80`).
   bool isAsciiLine(int index) => _lines.isAsciiLine(index);
 

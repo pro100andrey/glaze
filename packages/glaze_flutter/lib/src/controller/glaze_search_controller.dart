@@ -3,6 +3,7 @@
 library;
 
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
@@ -68,6 +69,7 @@ GlazeSearchResult searchHighlightedSnapshot(
   lineLength: highlighted.lineLength,
   isAsciiLine: highlighted.isAsciiLine,
   codeUnitAt: highlighted.codeUnitAt,
+  indexOfAny: highlighted.indexOfAny,
   lineText: highlighted.lineText,
   query: query,
   caseSensitive: caseSensitive,
@@ -340,6 +342,7 @@ final class GlazeSearchController extends ChangeNotifier {
       lineLength: _lineLength,
       isAsciiLine: _isAsciiLine,
       codeUnitAt: _codeUnitAt,
+      indexOfAny: _indexOfAny,
       lineText: _lineText,
       query: q,
       caseSensitive: _caseSensitive,
@@ -430,6 +433,29 @@ final class GlazeSearchController extends ChangeNotifier {
     return _source!.codeUnitAt(line, column);
   }
 
+  int _indexOfAny(int line, Uint8List table, int from) {
+    final highlighter = _highlighter;
+    if (highlighter != null) {
+      return highlighter.indexOfAny(line, table, from);
+    }
+    final highlighted = _highlighted;
+    if (highlighted != null) {
+      return highlighted.indexOfAny(line, table, from);
+    }
+    final source = _source!;
+    if (source is SourceDocument) {
+      return source.indexOfAny(line, table, from);
+    }
+    final length = source.lineLength(line);
+    for (var i = from; i < length; i++) {
+      final unit = source.codeUnitAt(line, i);
+      if (unit < table.length && table[unit] != 0) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
   String _lineText(int line) {
     final highlighter = _highlighter;
     if (highlighter != null) {
@@ -455,6 +481,7 @@ GlazeSearchResult _searchLines({
   required int Function(int line) lineLength,
   required bool Function(int line) isAsciiLine,
   required int Function(int line, int column) codeUnitAt,
+  required int Function(int line, Uint8List table, int from) indexOfAny,
   required String Function(int line) lineText,
   required String query,
   required bool caseSensitive,
@@ -469,6 +496,15 @@ GlazeSearchResult _searchLines({
   final asciiNeedle = !caseSensitive && _isPureAscii(needle);
   final found = <GlazeSearchMatch>[];
   var truncated = false;
+  // Units an ASCII match can start with.
+  final firstUnits = Uint8List(128);
+  if (queryIsAscii) {
+    final first = needle.codeUnitAt(0);
+    firstUnits[first] = 1;
+    if (!caseSensitive && first >= 0x61 && first <= 0x7A) {
+      firstUnits[first & ~0x20] = 1;
+    }
+  }
 
   outer:
   for (var line = 0; line < lineCount; line++) {
@@ -478,61 +514,30 @@ GlazeSearchResult _searchLines({
         continue;
       }
       final limit = lineLen - needleLen;
-      if (caseSensitive) {
-        final q0 = query.codeUnitAt(0);
-        for (var i = 0; i <= limit; i++) {
-          if (codeUnitAt(line, i) != q0) {
-            continue;
-          }
-          var matched = true;
-          for (var j = 1; j < needleLen; j++) {
-            if (codeUnitAt(line, i + j) != query.codeUnitAt(j)) {
-              matched = false;
-              break;
-            }
-          }
-          if (matched) {
-            if (found.length >= maxMatches) {
-              truncated = true;
-              break outer;
-            }
-            found.add(
-              GlazeSearchMatch(line: line, start: i, end: i + needleLen),
-            );
-            i += needleLen - 1;
-          }
-        }
-      } else {
-        final q0Lower = needle.codeUnitAt(0);
-        final q0Upper = (q0Lower >= 0x61 && q0Lower <= 0x7A)
-            ? (q0Lower & ~0x20)
-            : q0Lower;
-        for (var i = 0; i <= limit; i++) {
-          final c0 = codeUnitAt(line, i);
-          if (c0 != q0Lower && c0 != q0Upper) {
-            continue;
-          }
-          var matched = true;
-          for (var j = 1; j < needleLen; j++) {
-            final hc = codeUnitAt(line, i + j);
-            final qc = needle.codeUnitAt(j);
-            if (hc == qc || (hc >= 0x41 && hc <= 0x5A && (hc | 0x20) == qc)) {
-              continue;
-            }
+      var i = indexOfAny(line, firstUnits, 0);
+      while (i >= 0 && i <= limit) {
+        var matched = true;
+        for (var j = 1; j < needleLen; j++) {
+          final unit = codeUnitAt(line, i + j);
+          final wanted = needle.codeUnitAt(j);
+          if (unit != wanted &&
+              (caseSensitive ||
+                  unit < 0x41 ||
+                  unit > 0x5A ||
+                  (unit | 0x20) != wanted)) {
             matched = false;
             break;
           }
-          if (matched) {
-            if (found.length >= maxMatches) {
-              truncated = true;
-              break outer;
-            }
-            found.add(
-              GlazeSearchMatch(line: line, start: i, end: i + needleLen),
-            );
-            i += needleLen - 1;
-          }
         }
+        if (matched) {
+          if (found.length >= maxMatches) {
+            truncated = true;
+            break outer;
+          }
+          found.add(GlazeSearchMatch(line: line, start: i, end: i + needleLen));
+        }
+        final next = i + (matched ? needleLen : 1);
+        i = next > limit ? -1 : indexOfAny(line, firstUnits, next);
       }
       continue;
     }

@@ -139,3 +139,43 @@ final class _Utf8Index {
         : (Int32List(used)..setRange(0, used, _starts));
   }
 }
+
+/// Offset in `[from, to)` of the first unit of [text] whose entry in [table] is
+/// not zero, or `-1`.
+///
+/// Units past the end of [table] never match.
+int indexInString(String text, Uint8List table, int from, int to) {
+  RangeError.checkValidRange(from, to, text.length);
+  return _indexInString(text, table, from, to);
+}
+
+@pragma('vm:unsafe:no-bounds-checks')
+int _indexInString(String text, Uint8List table, int from, int to) {
+  final units = table.length;
+  for (var i = from; i < to; i++) {
+    final unit = text.codeUnitAt(i);
+    if (unit < units && table[unit] != 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/// Offset in `[from, to)` of the first of [bytes] whose entry in [table] is not
+/// zero, or `-1`.
+int indexInBytes(Uint8List bytes, Uint8List table, int from, int to) {
+  RangeError.checkValidRange(from, to, bytes.length);
+  return _indexInBytes(bytes, table, from, to);
+}
+
+@pragma('vm:unsafe:no-bounds-checks')
+int _indexInBytes(Uint8List bytes, Uint8List table, int from, int to) {
+  final units = table.length;
+  for (var i = from; i < to; i++) {
+    final unit = bytes[i];
+    if (unit < units && table[unit] != 0) {
+      return i;
+    }
+  }
+  return -1;
+}

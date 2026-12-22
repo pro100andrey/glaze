@@ -280,7 +280,7 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
   var _disposed = false;
   GlazeSearchMatch? _lastSearchMatch;
   Highlighter? _bracketSource;
-  var _bracketLineCount = 0;
+  var _bracketVersion = 0;
 
   @override
   void initState() {
@@ -325,9 +325,9 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
       _brackets.reset();
       _rebuildOwnedHighlighter();
     } else if (widget.highlighter case final h?) {
-      // A caller may have edited the highlighter before rebuilding. It tells
-      // nothing but that it has lines left to re-verify or a new line count.
-      if (!h.isCaughtUp || h.lineCount != _bracketLineCount) {
+      // A caller may have edited the highlighter before rebuilding, and depths
+      // counted from guessed lines are not worth keeping either.
+      if (h.version != _bracketVersion || !h.isCaughtUp) {
         _brackets.reset();
       } else {
         _brackets.resetCursor();
@@ -615,9 +615,9 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
         _brackets.reset();
         _bracketSource = highlighter;
       }
+      _bracketVersion = highlighter.version;
       _scheduleCatchUp();
     }
-    _bracketLineCount = lineCount;
     widget.metricsController?.attachRows(
       widget.softWrap ? _visibleRows : null,
     );

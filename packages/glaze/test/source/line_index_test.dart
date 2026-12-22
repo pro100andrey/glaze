@@ -1,9 +1,11 @@
 /// Tests for the line-start indexers.
 library;
 
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:glaze/glaze.dart';
 import 'package:glaze/src/source/line_index.dart';
 import 'package:test/test.dart';
 
@@ -51,6 +53,58 @@ void main() {
     expect(starts, hasLength(5002));
     expect((starts[1], starts[5000], starts[5001]), (1, 5000, 5001));
     expect(isAscii, isTrue);
+  });
+
+  test('indexOfAny agrees with codeUnitAt for every backing store', () {
+    final table = Uint8List(128)
+      ..[0x28] = 1
+      ..[0x0D] = 1;
+    const text = 'a(b(\r\n\n(é(\u{1F680}(\nplain\r\n\r(';
+    final ascii = text.replaceAll(RegExp(r'[^\x00-\x7F]'), '?');
+    for (final source in [text, ascii]) {
+      final bytes = utf8.encode(source);
+      final highlighted = [
+        cssLanguage.highlight(source),
+        cssLanguage.highlightUtf8(bytes),
+      ];
+      final documents = <LineSource>[
+        SourceDocument.fromString(source),
+        SourceDocument.fromUtf8(bytes),
+        EditableSourceDocument(source),
+      ];
+      for (var line = 0; line < documents.first.lineCount; line++) {
+        final length = documents.first.lineLength(line);
+        for (var from = 0; from <= length; from++) {
+          var want = -1;
+          for (var i = from; i < length && want < 0; i++) {
+            final unit = documents.first.codeUnitAt(line, i);
+            want = unit < 128 && table[unit] != 0 ? i : -1;
+          }
+          for (final h in highlighted) {
+            expect(h.indexOfAny(line, table, from), want);
+          }
+          for (final document in documents) {
+            final h = Highlighter(cssLanguage, document);
+            expect(h.indexOfAny(line, table, from), want);
+          }
+        }
+        for (final from in [-1, length + 1]) {
+          expect(
+            () => highlighted.first.indexOfAny(line, table, from),
+            throwsRangeError,
+          );
+          for (final document in documents) {
+            expect(
+              () => Highlighter(
+                cssLanguage,
+                document,
+              ).indexOfAny(line, table, from),
+              throwsRangeError,
+            );
+          }
+        }
+      }
+    }
   });
 
   test('indexStringLines finds the same lines', () {

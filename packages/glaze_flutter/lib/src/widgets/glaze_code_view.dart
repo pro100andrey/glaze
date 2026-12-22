@@ -278,6 +278,7 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
   final _extent = CodeExtent();
   Object? _extentSource;
   var _extentLineCount = 0;
+  var _extentVersion = 0;
 
   GlazeCodeViewController get _viewController =>
       widget.controller ?? (_ownedController ??= GlazeCodeViewController());
@@ -343,8 +344,7 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
     if (sourceChanged) {
       _rebuildOwnedHighlighter();
     }
-    // A caller's highlighter carries no edit counter, so it is measured again.
-    if (sourceChanged || widget.highlighter != null) {
+    if (sourceChanged) {
       _extentSource = null;
     }
   }
@@ -482,11 +482,17 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
     final snap = widget.highlighted;
     final highlighter = snap == null ? _effectiveHighlighter : null;
     final source = snap ?? widget.streamController?.document ?? highlighter;
-    if (identical(source, _extentSource) && lineCount == _extentLineCount) {
+    // Stream edits are followed one by one; a caller's highlighter only counts
+    // them.
+    final version = widget.highlighter?.version ?? 0;
+    if (identical(source, _extentSource) &&
+        lineCount == _extentLineCount &&
+        version == _extentVersion) {
       return;
     }
     _extentSource = source;
     _extentLineCount = lineCount;
+    _extentVersion = version;
     _extent.rescan(
       lineCount,
       lengthOf: snap?.lineLength ?? highlighter!.lineLength,
