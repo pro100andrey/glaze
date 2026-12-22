@@ -121,7 +121,7 @@ final class GlazeSearchController extends ChangeNotifier {
   void clear() => setQuery('');
 
   /// Re-scans the attached source (for example after edits or streaming).
-  void refresh() => _reindex();
+  void refresh() => _reindex(preserveActive: true);
 
   /// Moves [activeIndex] forward, wrapping around to `0`.
   GlazeSearchMatch? next() {
@@ -197,7 +197,8 @@ final class GlazeSearchController extends ChangeNotifier {
     return out;
   }
 
-  void _reindex() {
+  void _reindex({bool preserveActive = false}) {
+    final prevMatch = preserveActive ? activeMatch : null;
     final q = _query;
     final lineCount = _lineCount;
     if (q.isEmpty || lineCount == 0) {
@@ -209,17 +210,19 @@ final class GlazeSearchController extends ChangeNotifier {
     }
     final needle = _caseSensitive ? q : q.toLowerCase();
     final needleLen = needle.length;
+    final asciiQuery = !_caseSensitive && _isPureAscii(q);
+    final asciiNeedle = !_caseSensitive && _isPureAscii(needle);
     final found = <GlazeSearchMatch>[];
     var truncated = false;
 
     outer:
     for (var line = 0; line < lineCount; line++) {
       final text = _lineText(line);
-      if (text.length < needleLen) {
-        continue;
-      }
       var from = 0;
       if (_caseSensitive) {
+        if (text.length < needleLen) {
+          continue;
+        }
         while (true) {
           final hit = text.indexOf(needle, from);
           if (hit < 0) {
@@ -234,10 +237,13 @@ final class GlazeSearchController extends ChangeNotifier {
           );
           from = hit + needleLen;
         }
-      } else {
+      } else if (asciiQuery && _isPureAscii(text)) {
+        if (text.length < needleLen) {
+          continue;
+        }
         final limit = text.length - needleLen;
         for (var i = 0; i <= limit; i++) {
-          if (_matchesFoldedAt(text, i, needle)) {
+          if (_matchesAsciiFoldedAt(text, i, needle)) {
             if (found.length >= maxMatches) {
               truncated = true;
               break outer;
@@ -248,12 +254,74 @@ final class GlazeSearchController extends ChangeNotifier {
             i += needleLen - 1;
           }
         }
+      } else {
+        if (!asciiNeedle && _isPureAscii(text)) {
+          continue;
+        }
+        final folded = text.toLowerCase();
+        if (folded.length < needleLen) {
+          continue;
+        }
+        if (folded.length == text.length) {
+          while (true) {
+            final hit = folded.indexOf(needle, from);
+            if (hit < 0) {
+              break;
+            }
+            if (_isSurrogateSplit(text, hit) ||
+                _isSurrogateSplit(text, hit + needleLen)) {
+              from = hit + 1;
+              continue;
+            }
+            if (found.length >= maxMatches) {
+              truncated = true;
+              break outer;
+            }
+            found.add(
+              GlazeSearchMatch(line: line, start: hit, end: hit + needleLen),
+            );
+            from = hit + needleLen;
+          }
+        } else {
+          var pos = 0;
+          while (pos < text.length) {
+            final end = _matchUnicodeExpandingAt(text, pos, needle);
+            if (end >= 0) {
+              if (found.length >= maxMatches) {
+                truncated = true;
+                break outer;
+              }
+              found.add(GlazeSearchMatch(line: line, start: pos, end: end));
+              pos = end;
+            } else {
+              pos += _codePointWidth(text, pos);
+            }
+          }
+        }
       }
     }
 
     _matches = found;
     _truncated = truncated;
-    _activeIndex = found.isEmpty ? -1 : 0;
+    if (found.isEmpty) {
+      _activeIndex = -1;
+    } else if (prevMatch != null) {
+      var low = 0;
+      var high = found.length;
+      while (low < high) {
+        final mid = (low + high) >>> 1;
+        final m = found[mid];
+        if (m.line < prevMatch.line ||
+            (m.line == prevMatch.line && m.start < prevMatch.start)) {
+          low = mid + 1;
+        } else {
+          high = mid;
+        }
+      }
+      _activeIndex = low < found.length ? low : found.length - 1;
+    } else {
+      _activeIndex = 0;
+    }
     notifyListeners();
   }
 
@@ -285,22 +353,87 @@ final class GlazeSearchController extends ChangeNotifier {
     return _source!.readLine(line);
   }
 
-  static bool _matchesFoldedAt(String haystack, int offset, String lowerQuery) {
-    for (var j = 0; j < lowerQuery.length; j++) {
+  static bool _isPureAscii(String text) {
+    for (var i = 0; i < text.length; i++) {
+      if (text.codeUnitAt(i) >= 0x80) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _isSurrogateSplit(String text, int index) =>
+      index > 0 &&
+      index < text.length &&
+      (text.codeUnitAt(index - 1) & 0xFC00) == 0xD800 &&
+      (text.codeUnitAt(index) & 0xFC00) == 0xDC00;
+
+  static int _codePointWidth(String text, int index) {
+    if (index + 1 < text.length &&
+        (text.codeUnitAt(index) & 0xFC00) == 0xD800 &&
+        (text.codeUnitAt(index + 1) & 0xFC00) == 0xDC00) {
+      return 2;
+    }
+    return 1;
+  }
+
+  static bool _matchesAsciiFoldedAt(
+    String haystack,
+    int offset,
+    String lowerAsciiQuery,
+  ) {
+    for (var j = 0; j < lowerAsciiQuery.length; j++) {
       final hc = haystack.codeUnitAt(offset + j);
-      final qc = lowerQuery.codeUnitAt(j);
+      final qc = lowerAsciiQuery.codeUnitAt(j);
       if (hc == qc) {
         continue;
       }
-      if (hc >= 0x41 && hc <= 0x5A && (hc + 32) == qc) {
-        continue;
-      }
-      if (hc >= 0x80 &&
-          String.fromCharCode(hc).toLowerCase() == String.fromCharCode(qc)) {
+      if (hc >= 0x41 && hc <= 0x5A && (hc | 0x20) == qc) {
         continue;
       }
       return false;
     }
     return true;
+  }
+
+  static int _matchUnicodeExpandingAt(
+    String text,
+    int start,
+    String lowerQuery,
+  ) {
+    final textLen = text.length;
+    final qLen = lowerQuery.length;
+    var ti = start;
+    var qi = 0;
+    while (qi < qLen) {
+      if (ti >= textLen) {
+        return -1;
+      }
+      final width = _codePointWidth(text, ti);
+      final c0 = text.codeUnitAt(ti);
+      final qc = lowerQuery.codeUnitAt(qi);
+      if (width == 1 && c0 < 0x80) {
+        final folded = (c0 >= 0x41 && c0 <= 0x5A) ? (c0 | 0x20) : c0;
+        if (folded != qc) {
+          return -1;
+        }
+        ti++;
+        qi++;
+        continue;
+      }
+      final folded = text.substring(ti, ti + width).toLowerCase();
+      final fLen = folded.length;
+      if (qi + fLen > qLen) {
+        return -1;
+      }
+      for (var k = 0; k < fLen; k++) {
+        if (folded.codeUnitAt(k) != lowerQuery.codeUnitAt(qi + k)) {
+          return -1;
+        }
+      }
+      ti += width;
+      qi += fLen;
+    }
+    return ti;
   }
 }

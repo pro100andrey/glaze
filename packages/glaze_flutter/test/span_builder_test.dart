@@ -139,4 +139,103 @@ void main() {
     expect(fromSnap.toPlainText(), fromTokens.toPlainText());
     expect(fromHighlighter.toPlainText(), fromTokens.toPlainText());
   });
+
+  test('tracks multi-line rainbow bracket depth across lines and helpers', () {
+    const theme = GlazeThemes.oneDark;
+    final builder = GlazeSpanBuilder(theme);
+    const code = 'void main() {\n  print(1);\n}\n}';
+    final snap = dartLanguage.highlight(code);
+    final highlighter = Highlighter.fromString(dartLanguage, code);
+    addTearDown(highlighter.dispose);
+
+    final depthAfterLine0Snap = builder.advanceHighlightedBracketDepth(
+      snap,
+      0,
+      0,
+    );
+    final depthAfterLine0Hl = builder.advanceHighlighterBracketDepth(
+      highlighter,
+      0,
+      0,
+    );
+    expect(depthAfterLine0Snap, 1);
+    expect(depthAfterLine0Hl, 1);
+
+    final depthAfterLine1Snap = builder.advanceHighlightedBracketDepth(
+      snap,
+      1,
+      depthAfterLine0Snap,
+    );
+    final depthAfterLine1Hl = builder.advanceHighlighterBracketDepth(
+      highlighter,
+      1,
+      depthAfterLine0Hl,
+    );
+    expect(depthAfterLine1Snap, 1);
+    expect(depthAfterLine1Hl, 1);
+
+    final line2Snap = builder.buildHighlightedLineWithBrackets(
+      snap,
+      2,
+      initialBracketDepth: depthAfterLine1Snap,
+    );
+    final line2Hl = builder.buildHighlighterLineWithBrackets(
+      highlighter,
+      2,
+      initialBracketDepth: depthAfterLine1Hl,
+    );
+    expect(line2Snap.endBracketDepth, 0);
+    expect(line2Hl.endBracketDepth, 0);
+    expect(line2Snap.span.style?.color, GlazeBracketPalette.dark.colorAt(0));
+    expect(line2Hl.span.style?.color, GlazeBracketPalette.dark.colorAt(0));
+
+    final unmatched = builder.buildHighlightedLineWithBrackets(
+      snap,
+      3,
+      initialBracketDepth: line2Snap.endBracketDepth,
+    );
+    expect(
+      unmatched.span.style?.color,
+      GlazeBracketPalette.dark.unmatchedColor,
+    );
+
+    final speculative = builder.buildHighlightedLineWithBrackets(
+      snap,
+      3,
+      initialBracketDepth: line2Snap.endBracketDepth,
+      allowUnmatchedBrackets: false,
+    );
+    expect(speculative.span.style?.color, GlazeBracketPalette.dark.colorAt(0));
+  });
+
+  test('equal-priority overlays merge stably in list order', () {
+    final builder = GlazeSpanBuilder(GlazeThemes.githubDark);
+    final span = builder.buildLine(
+      'abcd',
+      LineTokens.empty,
+      overlays: const [
+        GlazeLineOverlay(
+          start: 0,
+          end: 4,
+          style: TextStyle(
+            backgroundColor: Color(0xFF111111),
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        GlazeLineOverlay(
+          start: 1,
+          end: 3,
+          style: TextStyle(backgroundColor: Color(0xFF222222)),
+        ),
+      ],
+    );
+    final children = span.children!.cast<TextSpan>().toList();
+    expect(children[0].text, 'a');
+    expect(children[0].style?.backgroundColor, const Color(0xFF111111));
+    expect(children[1].text, 'bc');
+    expect(children[1].style?.backgroundColor, const Color(0xFF222222));
+    expect(children[1].style?.fontWeight, FontWeight.w700);
+    expect(children[2].text, 'd');
+    expect(children[2].style?.backgroundColor, const Color(0xFF111111));
+  });
 }

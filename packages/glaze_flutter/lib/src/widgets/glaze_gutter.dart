@@ -260,6 +260,11 @@ final class RenderGlazeGutter extends RenderBox
       _hovered = false;
       markNeedsPaint();
     }
+    if (prev == null ||
+        (prev.onLineTap == null) != (widget.onLineTap == null) ||
+        (widget.onLineTap != null && prev.lineNumber != widget.lineNumber)) {
+      markNeedsSemanticsUpdate();
+    }
   }
 
   GlazeGutter get _of => _widget!;
@@ -317,6 +322,23 @@ final class RenderGlazeGutter extends RenderBox
 
   @override
   bool get validForMouseTracker => attached;
+
+  @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    final w = _widget;
+    if (w == null || w.onLineTap == null) {
+      return;
+    }
+    config
+      ..isSemanticBoundary = true
+      ..isButton = true
+      ..textDirection = TextDirection.ltr
+      ..onTap = () => _widget?.onLineTap?.call();
+    if (w.lineNumber case final number?) {
+      config.label = 'Line $number';
+    }
+  }
 
   @override
   void paint(PaintingContext context, Offset offset) {

@@ -5,6 +5,7 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -60,29 +61,94 @@ TextRange _wordAround(String text, int offset) {
 /// virtualized code view.
 final class GlazeSelectionController extends ChangeNotifier {
   /// Creates a selection controller backed by `lineCount` and `lineTextOf`.
+  ///
+  /// Supply `lineLengthOf` to compute `contentLength` and
+  /// `selectedContentRange` without allocating per-line [String] objects.
   GlazeSelectionController({
     required this._lineCount,
     required this._lineTextOf,
+    this._lineLengthOf,
   });
 
   int _lineCount;
   String Function(int line) _lineTextOf;
+  int Function(int line)? _lineLengthOf;
+  int? _cachedContentLength;
+  (GlazeTextPosition, GlazeTextPosition)? _cachedRangeKey;
+  SelectedContentRange? _cachedSelectedRange;
   GlazeTextPosition? _start;
   GlazeTextPosition? _end;
   (GlazeTextPosition, GlazeTextPosition)? _seed;
   final _mounted = <RenderGlazeSelectableLine>{};
+  var _notifyScheduled = false;
   var _disposed = false;
 
   /// Number of lines in the attached document.
   int get lineCount => _lineCount;
 
+  int _lengthOfLine(int line) {
+    final lenFn = _lineLengthOf;
+    return lenFn != null ? lenFn(line) : _lineTextOf(line).length;
+  }
+
+  /// Total UTF-16 length of all lines plus line separators, cached per source
+  /// update and zero-allocation when `lineLengthOf` is provided.
+  int get contentLength {
+    final cached = _cachedContentLength;
+    if (cached != null) {
+      return cached;
+    }
+    var total = 0;
+    for (var i = 0; i < _lineCount; i++) {
+      total += _lengthOfLine(i) + 1;
+    }
+    return _cachedContentLength = total;
+  }
+
+  /// Selected character range in document UTF-16 offsets, computed in a single
+  /// pass without allocating line strings when `lineLengthOf` is provided.
+  SelectedContentRange? get selectedContentRange {
+    final ordered = selectionRange;
+    if (ordered == null) {
+      return null;
+    }
+    if (_cachedRangeKey == ordered && _cachedSelectedRange != null) {
+      return _cachedSelectedRange;
+    }
+    final (low, high) = ordered;
+    var sum = 0;
+    final limitLow = math.min(low.line, _lineCount);
+    for (var i = 0; i < limitLow; i++) {
+      sum += _lengthOfLine(i) + 1;
+    }
+    final startOffset = sum + low.column;
+    final limitHigh = math.min(high.line, _lineCount);
+    for (var i = limitLow; i < limitHigh; i++) {
+      sum += _lengthOfLine(i) + 1;
+    }
+    final endOffset = sum + high.column;
+    _cachedRangeKey = ordered;
+    return _cachedSelectedRange = SelectedContentRange(
+      startOffset: startOffset,
+      endOffset: endOffset,
+    );
+  }
+
   /// Updates the attached document source and clears any out-of-range edges.
+  ///
+  /// Notifications triggered while Flutter is in a build/layout frame are
+  /// deferred until a post-frame callback.
   void updateSource({
     required int lineCount,
     required String Function(int line) lineTextOf,
+    int Function(int line)? lineLengthOf,
   }) {
     _lineCount = lineCount;
     _lineTextOf = lineTextOf;
+    _lineLengthOf = lineLengthOf;
+    _cachedContentLength = null;
+    _cachedRangeKey = null;
+    _cachedSelectedRange = null;
     if (_start != null && _end != null) {
       if (lineCount == 0 ||
           _start!.line >= lineCount ||
@@ -90,7 +156,7 @@ final class GlazeSelectionController extends ChangeNotifier {
         _start = null;
         _end = null;
         _seed = null;
-        _notifySelection();
+        _scheduleNotifySelection();
       }
     }
   }
@@ -157,7 +223,7 @@ final class GlazeSelectionController extends ChangeNotifier {
       return;
     }
     final lastLine = _lineCount - 1;
-    final lastLen = _lineTextOf(lastLine).length;
+    final lastLen = _lengthOfLine(lastLine);
     _seed = null;
     _set((line: 0, column: 0), (line: lastLine, column: lastLen));
   }
@@ -236,20 +302,33 @@ final class GlazeSelectionController extends ChangeNotifier {
     if (_lineCount == 0) {
       return p;
     }
-    final text = _lineTextOf(p.line.clamp(0, _lineCount - 1));
+    final clampedLine = p.line.clamp(0, _lineCount - 1);
     switch (by) {
       case TextGranularity.document:
         final last = _lineCount - 1;
         return forward
-            ? (line: last, column: _lineTextOf(last).length)
+            ? (line: last, column: _lengthOfLine(last))
             : (line: 0, column: 0);
       case TextGranularity.line || TextGranularity.paragraph:
-        return (line: p.line, column: forward ? text.length : 0);
-      case TextGranularity.word when forward && p.column < text.length:
-        return (line: p.line, column: _wordAround(text, p.column).end);
-      case TextGranularity.word when !forward && p.column > 0:
-        return (line: p.line, column: _wordAround(text, p.column - 1).start);
-      case TextGranularity.word || TextGranularity.character:
+        return (line: p.line, column: forward ? _lengthOfLine(clampedLine) : 0);
+      case TextGranularity.word when forward:
+        final text = _lineTextOf(clampedLine);
+        if (p.column < text.length) {
+          return (line: p.line, column: _wordAround(text, p.column).end);
+        }
+        final nextLine = p.line + 1;
+        return nextLine >= _lineCount ? p : (line: nextLine, column: 0);
+      case TextGranularity.word:
+        if (p.column > 0) {
+          final text = _lineTextOf(clampedLine);
+          return (line: p.line, column: _wordAround(text, p.column - 1).start);
+        }
+        final prevLine = p.line - 1;
+        return prevLine < 0
+            ? p
+            : (line: prevLine, column: _lengthOfLine(prevLine));
+      case TextGranularity.character:
+        final text = _lineTextOf(clampedLine);
         if (forward && p.column < text.length) {
           return (line: p.line, column: _stepCodePoint(text, p.column, 1));
         }
@@ -262,7 +341,7 @@ final class GlazeSelectionController extends ChangeNotifier {
         }
         return (
           line: nextLine,
-          column: forward ? 0 : _lineTextOf(nextLine).length,
+          column: forward ? 0 : _lengthOfLine(nextLine),
         );
     }
   }
@@ -275,7 +354,7 @@ final class GlazeSelectionController extends ChangeNotifier {
         if (nextLine < 0 || nextLine >= _lineCount) {
           return edge;
         }
-        final len = _lineTextOf(nextLine).length;
+        final len = _lengthOfLine(nextLine);
         return (line: nextLine, column: math.min(edge.column, len));
       },
     );
@@ -297,7 +376,28 @@ final class GlazeSelectionController extends ChangeNotifier {
     }
     _start = start;
     _end = end;
+    _cachedRangeKey = null;
+    _cachedSelectedRange = null;
     _notifySelection();
+  }
+
+  void _scheduleNotifySelection() {
+    if (_disposed || _notifyScheduled) {
+      return;
+    }
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      _notifyScheduled = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _notifyScheduled = false;
+        if (!_disposed) {
+          _notifySelection();
+        }
+      });
+    } else {
+      _notifySelection();
+    }
   }
 
   void _notifySelection() {
@@ -490,13 +590,7 @@ final class RenderGlazeVirtualSelectable extends RenderProxyBox
   void pushHandleLayers(LayerLink? startHandle, LayerLink? endHandle) {}
 
   @override
-  int get contentLength {
-    var total = 0;
-    for (var i = 0; i < _controller.lineCount; i++) {
-      total += _controller._lineTextOf(i).length + 1;
-    }
-    return total;
-  }
+  int get contentLength => _controller.contentLength;
 
   @override
   SelectedContent? getSelectedContent() => _controller.hasSelection
@@ -504,24 +598,7 @@ final class RenderGlazeVirtualSelectable extends RenderProxyBox
       : null;
 
   @override
-  SelectedContentRange? getSelection() {
-    final ordered = _controller.selectionRange;
-    if (ordered == null) {
-      return null;
-    }
-    int offsetOf(GlazeTextPosition p) {
-      var sum = p.column;
-      for (var i = 0; i < p.line && i < _controller.lineCount; i++) {
-        sum += _controller._lineTextOf(i).length + 1;
-      }
-      return sum;
-    }
-
-    return SelectedContentRange(
-      startOffset: offsetOf(ordered.$1),
-      endOffset: offsetOf(ordered.$2),
-    );
-  }
+  SelectedContentRange? getSelection() => _controller.selectedContentRange;
 
   @override
   SelectionGeometry get value {

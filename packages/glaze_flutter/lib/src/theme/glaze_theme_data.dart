@@ -181,4 +181,21 @@ class GlazeThemeData extends ThemeExtension<GlazeThemeData>
 
   /// Optional palette enabling depth-based rainbow bracket coloring.
   final GlazeBracketPalette? rainbowBrackets;
+
+  /// Returns a copy of this theme with [rainbowBrackets] replaced by
+  /// [palette], allowing `null` to disable rainbow bracket coloring.
+  GlazeThemeData withRainbowBrackets(GlazeBracketPalette? palette) =>
+      GlazeThemeData(
+        brightness: brightness,
+        textStyle: textStyle,
+        backgroundColor: backgroundColor,
+        tokens: tokens,
+        gutter: gutter,
+        overlays: overlays,
+        block: block,
+        rainbowBrackets: palette,
+      );
+
+  /// Returns a copy of this theme with rainbow bracket coloring disabled.
+  GlazeThemeData withoutRainbowBrackets() => withRainbowBrackets(null);
 }

@@ -34,6 +34,9 @@ final class GlazeSpanBuilder {
   final _segKinds = <int>[];
   final _bounds = <int>[];
   final _activeOverlays = <GlazeLineOverlay>[];
+  final _outStarts = <int>[];
+  final _outEnds = <int>[];
+  final _outStyles = <TextStyle?>[];
 
   /// Updates [theme] and refreshes the cached [TokenTable] only when token
   /// styles changed.
@@ -69,6 +72,7 @@ final class GlazeSpanBuilder {
     bool bridgeSpaces = true,
     bool? rainbowBrackets,
     int initialBracketDepth = 0,
+    bool allowUnmatchedBrackets = true,
   }) => buildLineWithBrackets(
     text,
     tokens,
@@ -79,6 +83,7 @@ final class GlazeSpanBuilder {
     bridgeSpaces: bridgeSpaces,
     rainbowBrackets: rainbowBrackets,
     initialBracketDepth: initialBracketDepth,
+    allowUnmatchedBrackets: allowUnmatchedBrackets,
   ).span;
 
   /// Builds a [TextSpan] for [text] and [tokens] while returning the updated
@@ -93,6 +98,7 @@ final class GlazeSpanBuilder {
     bool bridgeSpaces = true,
     bool? rainbowBrackets,
     int initialBracketDepth = 0,
+    bool allowUnmatchedBrackets = true,
   }) {
     final len = text.length;
     final from = startCol < 0 ? 0 : (startCol > len ? len : startCol);
@@ -123,6 +129,7 @@ final class GlazeSpanBuilder {
       bridgeSpaces: bridgeSpaces,
       rainbowBrackets: rainbowBrackets,
       initialBracketDepth: initialBracketDepth,
+      allowUnmatchedBrackets: allowUnmatchedBrackets,
     );
   }
 
@@ -139,6 +146,35 @@ final class GlazeSpanBuilder {
     bool bridgeSpaces = true,
     bool? rainbowBrackets,
     int initialBracketDepth = 0,
+    bool allowUnmatchedBrackets = true,
+  }) => buildHighlighterLineWithBrackets(
+    highlighter,
+    line,
+    lineText: lineText,
+    baseStyle: baseStyle,
+    startCol: startCol,
+    endCol: endCol,
+    overlays: overlays,
+    bridgeSpaces: bridgeSpaces,
+    rainbowBrackets: rainbowBrackets,
+    initialBracketDepth: initialBracketDepth,
+    allowUnmatchedBrackets: allowUnmatchedBrackets,
+  ).span;
+
+  /// Builds a [TextSpan] for [line] in [highlighter] while returning the
+  /// updated rainbow bracket nesting depth after the line.
+  ({TextSpan span, int endBracketDepth}) buildHighlighterLineWithBrackets(
+    Highlighter highlighter,
+    int line, {
+    String? lineText,
+    TextStyle? baseStyle,
+    int startCol = 0,
+    int? endCol,
+    List<GlazeLineOverlay>? overlays,
+    bool bridgeSpaces = true,
+    bool? rainbowBrackets,
+    int initialBracketDepth = 0,
+    bool allowUnmatchedBrackets = true,
   }) {
     final text = lineText ?? highlighter.line(line);
     final len = text.length;
@@ -148,7 +184,10 @@ final class GlazeSpanBuilder {
         : (endCol < from ? from : (endCol > len ? len : endCol));
     final effectiveBase = baseStyle ?? theme.textStyle;
     if (limit <= from) {
-      return TextSpan(text: '', style: effectiveBase);
+      return (
+        span: TextSpan(text: '', style: effectiveBase),
+        endBracketDepth: initialBracketDepth,
+      );
     }
     _collector.reset();
     highlighter.visitLineRuns(
@@ -167,7 +206,8 @@ final class GlazeSpanBuilder {
       bridgeSpaces: bridgeSpaces,
       rainbowBrackets: rainbowBrackets,
       initialBracketDepth: initialBracketDepth,
-    ).span;
+      allowUnmatchedBrackets: allowUnmatchedBrackets,
+    );
   }
 
   /// Builds a [TextSpan] for [line] in [highlighted] without allocating a
@@ -183,6 +223,35 @@ final class GlazeSpanBuilder {
     bool bridgeSpaces = true,
     bool? rainbowBrackets,
     int initialBracketDepth = 0,
+    bool allowUnmatchedBrackets = true,
+  }) => buildHighlightedLineWithBrackets(
+    highlighted,
+    line,
+    lineText: lineText,
+    baseStyle: baseStyle,
+    startCol: startCol,
+    endCol: endCol,
+    overlays: overlays,
+    bridgeSpaces: bridgeSpaces,
+    rainbowBrackets: rainbowBrackets,
+    initialBracketDepth: initialBracketDepth,
+    allowUnmatchedBrackets: allowUnmatchedBrackets,
+  ).span;
+
+  /// Builds a [TextSpan] for [line] in [highlighted] while returning the
+  /// updated rainbow bracket nesting depth after the line.
+  ({TextSpan span, int endBracketDepth}) buildHighlightedLineWithBrackets(
+    Highlighted highlighted,
+    int line, {
+    String? lineText,
+    TextStyle? baseStyle,
+    int startCol = 0,
+    int? endCol,
+    List<GlazeLineOverlay>? overlays,
+    bool bridgeSpaces = true,
+    bool? rainbowBrackets,
+    int initialBracketDepth = 0,
+    bool allowUnmatchedBrackets = true,
   }) {
     final text = lineText ?? highlighted.lineText(line);
     final len = text.length;
@@ -192,7 +261,10 @@ final class GlazeSpanBuilder {
         : (endCol < from ? from : (endCol > len ? len : endCol));
     final effectiveBase = baseStyle ?? theme.textStyle;
     if (limit <= from) {
-      return TextSpan(text: '', style: effectiveBase);
+      return (
+        span: TextSpan(text: '', style: effectiveBase),
+        endBracketDepth: initialBracketDepth,
+      );
     }
     _collector.reset();
     highlighted.visitLineRuns(
@@ -211,7 +283,66 @@ final class GlazeSpanBuilder {
       bridgeSpaces: bridgeSpaces,
       rainbowBrackets: rainbowBrackets,
       initialBracketDepth: initialBracketDepth,
-    ).span;
+      allowUnmatchedBrackets: allowUnmatchedBrackets,
+    );
+  }
+
+  /// Advances rainbow bracket nesting depth across [line] in [highlighted]
+  /// without constructing any [TextSpan] objects.
+  int advanceHighlightedBracketDepth(
+    Highlighted highlighted,
+    int line,
+    int initialDepth, {
+    String? lineText,
+  }) {
+    final text = lineText ?? highlighted.lineText(line);
+    if (text.isEmpty || !_containsBracket(text, 0, text.length)) {
+      return initialDepth;
+    }
+    _collector.reset();
+    highlighted.visitLineRuns(line, _collector, _collectRun);
+    return _advanceCollectedBracketDepth(text, initialDepth);
+  }
+
+  /// Advances rainbow bracket nesting depth across [line] in [highlighter]
+  /// without constructing any [TextSpan] objects.
+  int advanceHighlighterBracketDepth(
+    Highlighter highlighter,
+    int line,
+    int initialDepth, {
+    String? lineText,
+  }) {
+    final text = lineText ?? highlighter.line(line);
+    if (text.isEmpty || !_containsBracket(text, 0, text.length)) {
+      return initialDepth;
+    }
+    _collector.reset();
+    highlighter.visitLineRuns(line, _collector, _collectRun);
+    return _advanceCollectedBracketDepth(text, initialDepth);
+  }
+
+  int _advanceCollectedBracketDepth(String text, int initialDepth) {
+    final len = text.length;
+    final runCount = _collector.count;
+    var cursor = 0;
+    var depth = initialDepth;
+    for (var i = 0; i < runCount; i++) {
+      final s = _collector.starts[i];
+      final e = _collector.ends[i];
+      final kindIndex = _collector.kinds[i];
+      if (s > cursor) {
+        depth = _scanBracketDepthRange(text, cursor, s, depth);
+      }
+      if (kindIndex == TokenKind.plain.index ||
+          kindIndex == TokenKind.punctuation.index) {
+        depth = _scanBracketDepthRange(text, s, e, depth);
+      }
+      cursor = e;
+    }
+    if (cursor < len) {
+      depth = _scanBracketDepthRange(text, cursor, len, depth);
+    }
+    return depth;
   }
 
   /// Builds a single [TextSpan] covering every line in [highlighted].
@@ -270,6 +401,7 @@ final class GlazeSpanBuilder {
     required bool bridgeSpaces,
     required bool? rainbowBrackets,
     required int initialBracketDepth,
+    bool allowUnmatchedBrackets = true,
   }) {
     final palette = (rainbowBrackets ?? theme.rainbowBrackets != null)
         ? theme.rainbowBrackets
@@ -313,7 +445,12 @@ final class GlazeSpanBuilder {
 
     var depth = initialBracketDepth;
     if (palette != null) {
-      depth = _applyRainbowBrackets(text, palette, depth);
+      depth = _applyRainbowBrackets(
+        text,
+        palette,
+        depth,
+        allowUnmatchedBrackets: allowUnmatchedBrackets,
+      );
     }
 
     if (bridgeSpaces) {
@@ -345,12 +482,13 @@ final class GlazeSpanBuilder {
   int _applyRainbowBrackets(
     String text,
     GlazeBracketPalette palette,
-    int initialDepth,
-  ) {
+    int initialDepth, {
+    required bool allowUnmatchedBrackets,
+  }) {
     final segCount = _segStarts.length;
-    final outStarts = <int>[];
-    final outEnds = <int>[];
-    final outStyles = <TextStyle?>[];
+    _outStarts.clear();
+    _outEnds.clear();
+    _outStyles.clear();
     var depth = initialDepth;
 
     for (var i = 0; i < segCount; i++) {
@@ -362,9 +500,9 @@ final class GlazeSpanBuilder {
           kindIndex == TokenKind.plain.index ||
           kindIndex == TokenKind.punctuation.index;
       if (!isCodeBracketHost) {
-        outStarts.add(start);
-        outEnds.add(end);
-        outStyles.add(style);
+        _outStarts.add(start);
+        _outEnds.add(end);
+        _outStyles.add(style);
         continue;
       }
       var chunkStart = start;
@@ -376,9 +514,9 @@ final class GlazeSpanBuilder {
           continue;
         }
         if (p > chunkStart) {
-          outStarts.add(chunkStart);
-          outEnds.add(p);
-          outStyles.add(style);
+          _outStarts.add(chunkStart);
+          _outEnds.add(p);
+          _outStyles.add(style);
         }
         final Color color;
         if (isOpen) {
@@ -387,7 +525,9 @@ final class GlazeSpanBuilder {
         } else {
           depth--;
           if (depth < 0) {
-            color = palette.unmatchedColor;
+            color = allowUnmatchedBrackets
+                ? palette.unmatchedColor
+                : palette.colorAt(0);
             depth = 0;
           } else {
             color = palette.colorAt(depth);
@@ -396,27 +536,27 @@ final class GlazeSpanBuilder {
         final bracketStyle = style == null
             ? TextStyle(color: color)
             : style.copyWith(color: color);
-        outStarts.add(p);
-        outEnds.add(p + 1);
-        outStyles.add(bracketStyle);
+        _outStarts.add(p);
+        _outEnds.add(p + 1);
+        _outStyles.add(bracketStyle);
         chunkStart = p + 1;
       }
       if (chunkStart < end) {
-        outStarts.add(chunkStart);
-        outEnds.add(end);
-        outStyles.add(style);
+        _outStarts.add(chunkStart);
+        _outEnds.add(end);
+        _outStyles.add(style);
       }
     }
 
     _segStarts
       ..clear()
-      ..addAll(outStarts);
+      ..addAll(_outStarts);
     _segEnds
       ..clear()
-      ..addAll(outEnds);
+      ..addAll(_outEnds);
     _segStyles
       ..clear()
-      ..addAll(outStyles);
+      ..addAll(_outStyles);
     return depth;
   }
 
@@ -526,24 +666,23 @@ final class GlazeSpanBuilder {
     }
     _bounds.length = unique;
 
-    // Sort overlays stably by ascending priority so higher layers merge last.
+    // Sort overlays stably in-place by ascending priority so higher layers
+    // merge last.
     if (_activeOverlays.length > 1) {
-      final indexed =
-          [
-            for (var i = 0; i < _activeOverlays.length; i++)
-              (i, _activeOverlays[i]),
-          ]..sort((a, b) {
-            final cmp = a.$2.priority.compareTo(b.$2.priority);
-            return cmp != 0 ? cmp : a.$1.compareTo(b.$1);
-          });
-      _activeOverlays
-        ..clear()
-        ..addAll(indexed.map((entry) => entry.$2));
+      for (var i = 1; i < _activeOverlays.length; i++) {
+        final current = _activeOverlays[i];
+        var j = i - 1;
+        while (j >= 0 && _activeOverlays[j].priority > current.priority) {
+          _activeOverlays[j + 1] = _activeOverlays[j];
+          j--;
+        }
+        _activeOverlays[j + 1] = current;
+      }
     }
 
-    final outStarts = <int>[];
-    final outEnds = <int>[];
-    final outStyles = <TextStyle?>[];
+    _outStarts.clear();
+    _outEnds.clear();
+    _outStyles.clear();
     var segIdx = 0;
     final segCount = _segStarts.length;
 
@@ -565,20 +704,20 @@ final class GlazeSpanBuilder {
           style = style == null ? ov.style : style.merge(ov.style);
         }
       }
-      outStarts.add(s);
-      outEnds.add(e);
-      outStyles.add(style);
+      _outStarts.add(s);
+      _outEnds.add(e);
+      _outStyles.add(style);
     }
 
     _segStarts
       ..clear()
-      ..addAll(outStarts);
+      ..addAll(_outStarts);
     _segEnds
       ..clear()
-      ..addAll(outEnds);
+      ..addAll(_outEnds);
     _segStyles
       ..clear()
-      ..addAll(outStyles);
+      ..addAll(_outStyles);
     _coalesceAdjacent();
   }
 
@@ -637,6 +776,26 @@ final class GlazeSpanBuilder {
       }
     }
     return false;
+  }
+
+  static int _scanBracketDepthRange(
+    String text,
+    int start,
+    int end,
+    int depth,
+  ) {
+    var d = depth;
+    for (var i = start; i < end; i++) {
+      final u = text.codeUnitAt(i);
+      if (u == 0x28 || u == 0x5B || u == 0x7B) {
+        d++;
+      } else if (u == 0x29 || u == 0x5D || u == 0x7D) {
+        if (d > 0) {
+          d--;
+        }
+      }
+    }
+    return d;
   }
 }
 

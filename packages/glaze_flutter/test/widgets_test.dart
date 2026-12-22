@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/rendering.dart';
@@ -226,6 +227,190 @@ void main() {
       await tester.pumpAndSettle();
       expect(search.activeMatch?.line, 15000);
       expect(viewController.verticalController.offset, greaterThan(10000));
+    },
+  );
+
+  testWidgets(
+    'GlazeCodeView colors multi-line closing brace under oneDark without false '
+    'unmatched error',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 400,
+              height: 300,
+              child: GlazeCodeView(
+                code: 'void main() {\n  print(1);\n}',
+                language: dartLanguage,
+                theme: GlazeThemes.oneDark,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final lines = tester.widgetList<GlazeLine>(find.byType(GlazeLine));
+      final closingLine = lines.elementAt(2);
+      expect(
+        closingLine.span.style?.color,
+        GlazeBracketPalette.dark.colorAt(0),
+      );
+      expect(
+        closingLine.span.style?.color,
+        isNot(GlazeBracketPalette.dark.unmatchedColor),
+      );
+    },
+  );
+
+  testWidgets(
+    'GlazeCodeView clears selection post-frame without crashing when stream '
+    'shrinks',
+    (tester) async {
+      final stream = GlazeStreamController(
+        fence: 'dart',
+        initialText: 'final a = 1;\nfinal b = 2;\nfinal c = 3;',
+      );
+      final selection = GlazeSelectionController(
+        lineCount: 0,
+        lineTextOf: (_) => '',
+      );
+      addTearDown(() {
+        stream.dispose();
+        selection.dispose();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 400,
+              height: 300,
+              child: GlazeCodeView(
+                streamController: stream,
+                selectionController: selection,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      tester
+          .renderObject<RenderGlazeVirtualSelectable>(
+            find.byWidgetPredicate(
+              (w) => w.runtimeType.toString() == '_GlazeVirtualSelectableBox',
+            ),
+          )
+          .dispatchSelectionEvent(const SelectAllSelectionEvent());
+      await tester.pump();
+      expect(selection.hasSelection, isTrue);
+
+      stream.clear();
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      await tester.pump();
+      expect(selection.hasSelection, isFalse);
+    },
+  );
+
+  test(
+    'GlazeSelectionController computes contentLength and selectedContentRange '
+    'across 20,000 lines with zero lineTextOf calls when lineLengthOf is set',
+    () {
+      var textCalls = 0;
+      var lengthCalls = 0;
+      final selection = GlazeSelectionController(
+        lineCount: 20000,
+        lineTextOf: (i) {
+          textCalls++;
+          return 'line$i';
+        },
+        lineLengthOf: (i) {
+          lengthCalls++;
+          return 10;
+        },
+      );
+      addTearDown(selection.dispose);
+
+      expect(selection.contentLength, 20000 * 11);
+      // Cached repeat read does not scan lines again.
+      final callsAfterFirst = lengthCalls;
+      expect(selection.contentLength, 20000 * 11);
+      expect(lengthCalls, callsAfterFirst);
+
+      selection.setSelection(
+        (line: 100, column: 2),
+        (line: 15000, column: 5),
+      );
+      final range = selection.selectedContentRange!;
+      expect(range.startOffset, 100 * 11 + 2);
+      expect(range.endOffset, 15000 * 11 + 5);
+      expect(textCalls, 0);
+    },
+  );
+
+  testWidgets('GlazeCodeBlock handles maxLines: 0 safely', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: GlazeCodeBlock(
+            code: 'final a = 1;\nfinal b = 2;',
+            fence: 'dart',
+            maxLines: 0,
+            showLineNumbers: true,
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(GlazeGutter), findsNothing);
+    expect(find.text('final a = 1;', findRichText: true), findsNothing);
+  });
+
+  testWidgets(
+    'GlazeCodeView computes full horizontal width for utf8Bytes past line 200 '
+    'and exposes button semantics on clickable GlazeGutter',
+    (tester) async {
+      final buf = StringBuffer();
+      for (var i = 0; i < 450; i++) {
+        buf.writeln('final short$i = $i;');
+      }
+      buf.writeln('final longLine = "${'x' * 300}";');
+      final bytes = Uint8List.fromList(utf8.encode(buf.toString()));
+      final viewController = GlazeCodeViewController();
+      addTearDown(viewController.dispose);
+
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 300,
+                height: 300,
+                child: GlazeCodeView(
+                  utf8Bytes: bytes,
+                  language: dartLanguage,
+                  controller: viewController,
+                  onLineTap: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          viewController.horizontalController.position.maxScrollExtent,
+          greaterThan(1500),
+        );
+        expect(find.bySemanticsLabel('Line 1'), findsOneWidget);
+        final node = tester.getSemantics(find.bySemanticsLabel('Line 1'));
+        expect(node.flagsCollection.isButton, isTrue);
+      } finally {
+        semantics.dispose();
+      }
     },
   );
 }

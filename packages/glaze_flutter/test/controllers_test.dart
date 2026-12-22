@@ -141,4 +141,165 @@ void main() {
       expect(identical(controller.cachedLineSpan(0), cleanLine0), isTrue);
     },
   );
+
+  testWidgets(
+    'GlazeEditingController tracks multi-line rainbow bracket depth, '
+    'invalidates on style change, and preserves UTF-16 surrogate pairs',
+    (tester) async {
+      final controller = GlazeEditingController(
+        text: 'void main() {\n  print(1);\n}',
+        language: dartLanguage,
+        theme: GlazeThemes.oneDark,
+      );
+      addTearDown(controller.dispose);
+
+      var fieldStyle = const TextStyle(fontSize: 12);
+      late StateSetter updateStyle;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                updateStyle = setState;
+                return TextField(
+                  controller: controller,
+                  style: fieldStyle,
+                  maxLines: null,
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Closing brace on line 2 matches opening brace on line 0 (colorAt(0)).
+      expect(
+        controller.cachedLineSpan(2)?.style?.color,
+        GlazeBracketPalette.dark.colorAt(0),
+      );
+      expect(
+        controller.cachedLineSpan(2)?.style?.color,
+        isNot(GlazeBracketPalette.dark.unmatchedColor),
+      );
+
+      // Adding another `{` on line 0 shifts line 2 closing `}` to depth 1.
+      controller.value = const TextEditingValue(
+        text: 'void main() {{\n  print(1);\n}',
+        selection: TextSelection.collapsed(offset: 14),
+      );
+      await tester.pump();
+      expect(
+        controller.cachedLineSpan(2)?.style?.color,
+        GlazeBracketPalette.dark.colorAt(1),
+      );
+
+      // Removing the extra `{` restores line 2 closing `}` to depth 0.
+      controller.value = const TextEditingValue(
+        text: 'void main() {\n  print(1);\n}',
+        selection: TextSelection.collapsed(offset: 13),
+      );
+      await tester.pump();
+      expect(
+        controller.cachedLineSpan(2)?.style?.color,
+        GlazeBracketPalette.dark.colorAt(0),
+      );
+
+      // Changing TextField style invalidates cached line spans.
+      final line2Small = controller.cachedLineSpan(2)!;
+      expect(line2Small.style?.fontSize, 12);
+      updateStyle(() => fieldStyle = const TextStyle(fontSize: 20));
+      await tester.pump();
+      final line2Large = controller.cachedLineSpan(2)!;
+      expect(identical(line2Large, line2Small), isFalse);
+      expect(line2Large.style?.fontSize, 20);
+
+      // Surrogate pair edits sharing high surrogate ('😀' -> '😁') and
+      // low surrogate (U+10000 -> U+10400) keep document.text intact.
+      controller.value = const TextEditingValue(
+        text: 'a😀b',
+        selection: TextSelection.collapsed(offset: 3),
+      );
+      await tester.pump();
+      expect(controller.document.text, 'a😀b');
+
+      controller.value = const TextEditingValue(
+        text: 'a😁b',
+        selection: TextSelection.collapsed(offset: 3),
+      );
+      await tester.pump();
+      expect(controller.document.text, 'a😁b');
+
+      controller.value = const TextEditingValue(
+        text: 'a\u{10000}b',
+        selection: TextSelection.collapsed(offset: 3),
+      );
+      await tester.pump();
+      expect(controller.document.text, 'a\u{10000}b');
+
+      controller.value = const TextEditingValue(
+        text: 'a\u{10400}b',
+        selection: TextSelection.collapsed(offset: 3),
+      );
+      await tester.pump();
+      expect(controller.document.text, 'a\u{10400}b');
+    },
+  );
+
+  test(
+    'GlazeSearchController preserves activeMatch on refresh and handles '
+    'Cyrillic, emoji, and length-expanding Unicode folding',
+    () {
+      final stream = GlazeStreamController(
+        fence: 'dart',
+        initialText: '// alpha\n// alpha two\n',
+      );
+      final search = GlazeSearchController()
+        ..attachHighlighter(stream.highlighter)
+        ..setQuery('alpha');
+      addTearDown(() {
+        search.dispose();
+        stream.dispose();
+      });
+
+      search.next();
+      expect(search.activeIndex, 1);
+      expect(search.activeMatch?.line, 1);
+
+      stream.append('// alpha three\n');
+      search.refresh();
+      expect(search.matches.length, 3);
+      expect(search.activeIndex, 1);
+      expect(search.activeMatch?.line, 1);
+
+      final unicodeSnap = dartLanguage.highlight(
+        'const s = "Привет 😀";\nİ\n',
+      );
+      search
+        ..attachHighlighted(unicodeSnap)
+        ..setQuery('привет');
+      expect(search.matches.length, 1);
+      expect(
+        unicodeSnap
+            .lineText(0)
+            .substring(search.matches.single.start, search.matches.single.end),
+        'Привет',
+      );
+
+      search.setQuery('😀');
+      expect(search.matches.length, 1);
+      expect(
+        unicodeSnap
+            .lineText(0)
+            .substring(search.matches.single.start, search.matches.single.end),
+        '😀',
+      );
+
+      search.setQuery('İ');
+      expect(search.matches.length, 1);
+      expect(search.matches.single.line, 1);
+      expect(search.matches.single.start, 0);
+      expect(search.matches.single.end, 1);
+    },
+  );
 }

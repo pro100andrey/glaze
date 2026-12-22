@@ -116,6 +116,20 @@ void main() {
     expect(updated.tokens, equals(GlazeThemes.oneDark.tokens));
   });
 
+  test('withRainbowBrackets and withoutRainbowBrackets update palette', () {
+    expect(GlazeThemes.oneDark.rainbowBrackets, GlazeBracketPalette.dark);
+
+    final disabled = GlazeThemes.oneDark.withoutRainbowBrackets();
+    expect(disabled.rainbowBrackets, isNull);
+    expect(disabled.tokens, GlazeThemes.oneDark.tokens);
+
+    final swapped = GlazeThemes.oneDark.withRainbowBrackets(
+      GlazeBracketPalette.light,
+    );
+    expect(swapped.rainbowBrackets, GlazeBracketPalette.light);
+    expect(swapped.backgroundColor, GlazeThemes.oneDark.backgroundColor);
+  });
+
   testWidgets('context.glazeTheme resolves ancestor, extension, and fallback', (
     tester,
   ) async {

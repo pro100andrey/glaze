@@ -55,6 +55,16 @@ final class GlazeEditingController extends TextEditingController {
       null,
       growable: true,
     );
+    _lineStartDepths = List<int>.filled(
+      _document.lineCount,
+      -1,
+      growable: true,
+    );
+    _lineEndDepths = List<int>.filled(
+      _document.lineCount,
+      0,
+      growable: true,
+    );
     _document.addEditListener(_handleDocumentEdit);
     addListener(_handleValueChanged);
   }
@@ -66,11 +76,15 @@ final class GlazeEditingController extends TextEditingController {
   Language _language;
   GlazeThemeData? _themeOverride;
   GlazeThemeData? _lastEffectiveTheme;
+  TextStyle? _lastStyle;
+  var _hasLastStyle = false;
   String _syncedText;
   final EditableSourceDocument _document;
   late Highlighter _highlighter;
   late final GlazeSpanBuilder _spanBuilder;
   late List<TextSpan?> _lineSpans;
+  late List<int> _lineStartDepths;
+  late List<int> _lineEndDepths;
   var _catchUpScheduled = false;
   var _notifyScheduled = false;
   var _disposed = false;
@@ -167,11 +181,18 @@ final class GlazeEditingController extends TextEditingController {
         oldText.codeUnitAt(prefix) == nextText.codeUnitAt(prefix)) {
       prefix++;
     }
+    if (prefix > 0 && (oldText.codeUnitAt(prefix - 1) & 0xFC00) == 0xD800) {
+      prefix--;
+    }
     var suffix = 0;
     while (suffix < minLen - prefix &&
         oldText.codeUnitAt(oldLen - 1 - suffix) ==
             nextText.codeUnitAt(newLen - 1 - suffix)) {
       suffix++;
+    }
+    if (suffix > 0 &&
+        (oldText.codeUnitAt(oldLen - suffix) & 0xFC00) == 0xDC00) {
+      suffix--;
     }
 
     _syncedText = nextText;
@@ -188,12 +209,26 @@ final class GlazeEditingController extends TextEditingController {
     if (removed == 1 && edit.inserted == 1 && edit.start < _lineSpans.length) {
       // Single-line edit: invalidate in place without reallocating the list.
       _lineSpans[edit.start] = null;
+      _lineStartDepths[edit.start] = -1;
       _dirtyAfterLine = edit.start;
     } else {
-      final replacement = List<TextSpan?>.filled(edit.inserted, null);
       final safeStart = edit.start.clamp(0, _lineSpans.length);
       final safeEnd = edit.end.clamp(safeStart, _lineSpans.length);
-      _lineSpans.replaceRange(safeStart, safeEnd, replacement);
+      _lineSpans.replaceRange(
+        safeStart,
+        safeEnd,
+        List<TextSpan?>.filled(edit.inserted, null),
+      );
+      _lineStartDepths.replaceRange(
+        safeStart,
+        safeEnd,
+        List<int>.filled(edit.inserted, -1),
+      );
+      _lineEndDepths.replaceRange(
+        safeStart,
+        safeEnd,
+        List<int>.filled(edit.inserted, 0),
+      );
       _dirtyAfterLine = safeStart + edit.inserted - 1;
     }
     _scheduleCatchUp();
@@ -207,6 +242,7 @@ final class GlazeEditingController extends TextEditingController {
     final to = endLine.clamp(from, _lineSpans.length);
     for (var i = from; i < to; i++) {
       _lineSpans[i] = null;
+      _lineStartDepths[i] = -1;
     }
     _scheduleNotify();
   }
@@ -214,6 +250,8 @@ final class GlazeEditingController extends TextEditingController {
   void _invalidateAllSpans() {
     for (var i = 0; i < _lineSpans.length; i++) {
       _lineSpans[i] = null;
+      _lineStartDepths[i] = -1;
+      _lineEndDepths[i] = 0;
     }
   }
 
@@ -269,8 +307,11 @@ final class GlazeEditingController extends TextEditingController {
     }
 
     final effectiveTheme = _themeOverride ?? GlazeTheme.of(context);
-    if (_lastEffectiveTheme != effectiveTheme) {
+    final styleChanged = !_hasLastStyle || _lastStyle != style;
+    if (_lastEffectiveTheme != effectiveTheme || styleChanged) {
       _lastEffectiveTheme = effectiveTheme;
+      _lastStyle = style;
+      _hasLastStyle = true;
       _spanBuilder.updateTheme(effectiveTheme);
       _invalidateAllSpans();
     }
@@ -278,25 +319,35 @@ final class GlazeEditingController extends TextEditingController {
     final lineCount = _document.lineCount;
     if (_lineSpans.length != lineCount) {
       _lineSpans = List<TextSpan?>.filled(lineCount, null, growable: true);
+      _lineStartDepths = List<int>.filled(lineCount, -1, growable: true);
+      _lineEndDepths = List<int>.filled(lineCount, 0, growable: true);
     }
 
     // Re-lex the edited line and probe downstream until the first non-empty
-    // cached line keeps identical highlighting (works even inside a single
-    // EditableSourceDocument leaf where isCaughtUp stays true).
+    // cached line keeps identical highlighting and bracket depth (works even
+    // inside a single EditableSourceDocument leaf where isCaughtUp stays true).
     if (_dirtyAfterLine >= 0 && _dirtyAfterLine < lineCount) {
       final dirty = _dirtyAfterLine;
       _dirtyAfterLine = -1;
-      _lineSpans[dirty] = _spanBuilder.buildHighlighterLine(
+      final dirtyStartDepth = dirty == 0
+          ? 0
+          : (_lineStartDepths[dirty - 1] >= 0 ? _lineEndDepths[dirty - 1] : 0);
+      final dirtyBuilt = _spanBuilder.buildHighlighterLineWithBrackets(
         _highlighter,
         dirty,
         lineText: _document.line(dirty),
         baseStyle: style,
         bridgeSpaces: bridgeSpaces,
         rainbowBrackets: rainbowBrackets,
+        initialBracketDepth: dirtyStartDepth,
       );
+      _lineSpans[dirty] = dirtyBuilt.span;
+      _lineStartDepths[dirty] = dirtyStartDepth;
+      _lineEndDepths[dirty] = dirtyBuilt.endBracketDepth;
       if (!_highlighter.isCaughtUp || !_wasCaughtUpBeforeEdit) {
         for (var i = dirty + 1; i < lineCount; i++) {
           _lineSpans[i] = null;
+          _lineStartDepths[i] = -1;
         }
         _scheduleCatchUp();
       } else {
@@ -306,19 +357,28 @@ final class GlazeEditingController extends TextEditingController {
             continue;
           }
           final text = _document.line(i);
-          final rebuilt = _spanBuilder.buildHighlighterLine(
+          final priorStartDepth = _lineStartDepths[i];
+          final priorEndDepth = _lineEndDepths[i];
+          final nextStartDepth = _lineEndDepths[i - 1];
+          final rebuilt = _spanBuilder.buildHighlighterLineWithBrackets(
             _highlighter,
             i,
             lineText: text,
             baseStyle: style,
             bridgeSpaces: bridgeSpaces,
             rainbowBrackets: rainbowBrackets,
+            initialBracketDepth: nextStartDepth,
           );
-          if (text.isNotEmpty && rebuilt == existing) {
+          if (text.isNotEmpty &&
+              priorStartDepth == nextStartDepth &&
+              rebuilt.span == existing &&
+              rebuilt.endBracketDepth == priorEndDepth) {
             // Preserve the existing TextSpan instance and stop probing.
             break;
           }
-          _lineSpans[i] = rebuilt;
+          _lineSpans[i] = rebuilt.span;
+          _lineStartDepths[i] = nextStartDepth;
+          _lineEndDepths[i] = rebuilt.endBracketDepth;
         }
       }
       _wasCaughtUpBeforeEdit = _highlighter.isCaughtUp;
@@ -335,19 +395,26 @@ final class GlazeEditingController extends TextEditingController {
     );
 
     var write = 0;
+    var runningDepth = 0;
     for (var i = 0; i < lineCount; i++) {
       var span = _lineSpans[i];
-      if (span == null) {
-        span = _spanBuilder.buildHighlighterLine(
+      if (span == null || _lineStartDepths[i] != runningDepth) {
+        final built = _spanBuilder.buildHighlighterLineWithBrackets(
           _highlighter,
           i,
           lineText: _document.line(i),
           baseStyle: style,
           bridgeSpaces: bridgeSpaces,
           rainbowBrackets: rainbowBrackets,
+          initialBracketDepth: runningDepth,
         );
+        span = built.span;
         _lineSpans[i] = span;
+        _lineStartDepths[i] = runningDepth;
+        _lineEndDepths[i] = built.endBracketDepth;
       }
+      final lineStartDepth = runningDepth;
+      runningDepth = _lineEndDepths[i];
 
       if (composing != null) {
         final lineStart = _document.lineStart(i);
@@ -368,6 +435,7 @@ final class GlazeEditingController extends TextEditingController {
             baseStyle: style,
             bridgeSpaces: bridgeSpaces,
             rainbowBrackets: rainbowBrackets,
+            initialBracketDepth: lineStartDepth,
             overlays: [
               GlazeLineOverlay(
                 start: localStart,

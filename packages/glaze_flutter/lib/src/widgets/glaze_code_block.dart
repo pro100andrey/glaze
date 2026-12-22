@@ -37,7 +37,7 @@ final class GlazeCodeBlock extends StatefulWidget {
     this.rainbowBrackets,
     this.onLineTap,
     super.key,
-  });
+  }) : assert(maxLines == null || maxLines >= 0, 'maxLines must be >= 0');
 
   /// Static source text (ignored when [streamController] is provided).
   final String code;
@@ -98,6 +98,9 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   String? _cachedCode;
   Language? _cachedLanguage;
   Highlighted? _cachedSnapshot;
+  TextStyle? _cachedMeasureStyle;
+  TextScaler? _cachedMeasureScaler;
+  double _cachedLineHeight = 0;
 
   @override
   void initState() {
@@ -175,6 +178,9 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   }
 
   double _measureLineHeight(TextStyle style, TextScaler scaler) {
+    if (_cachedMeasureStyle == style && _cachedMeasureScaler == scaler) {
+      return _cachedLineHeight;
+    }
     final painter = TextPainter(
       text: TextSpan(text: 'M', style: style),
       textDirection: TextDirection.ltr,
@@ -182,7 +188,9 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
     )..layout();
     final height = painter.height;
     painter.dispose();
-    return height;
+    _cachedMeasureStyle = style;
+    _cachedMeasureScaler = scaler;
+    return _cachedLineHeight = height;
   }
 
   @override
@@ -194,14 +202,12 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
 
     final stream = widget.streamController;
     final Language language;
-    final String fullText;
     final int totalLines;
     final Highlighter? liveHighlighter;
     final Highlighted? staticSnap;
 
     if (stream != null) {
       language = stream.language;
-      fullText = stream.text;
       liveHighlighter = stream.highlighter;
       staticSnap = null;
       totalLines = stream.lineCount;
@@ -213,12 +219,11 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         firstLine: _firstLineOf(widget.code),
         registry: widget.registry,
       );
-      fullText = widget.code;
-      if (_cachedCode != fullText || !identical(_cachedLanguage, language)) {
-        _cachedCode = fullText;
+      if (_cachedCode != widget.code || !identical(_cachedLanguage, language)) {
+        _cachedCode = widget.code;
         _cachedLanguage = language;
         _cachedSnapshot = language.highlight(
-          fullText,
+          widget.code,
           registry: widget.registry,
         );
       }
@@ -227,10 +232,9 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
       totalLines = staticSnap!.lineCount;
     }
 
-    final displayLines =
-        widget.maxLines != null && widget.maxLines! < totalLines
-        ? widget.maxLines!
-        : totalLines;
+    final displayLines = widget.maxLines == null
+        ? totalLines
+        : widget.maxLines!.clamp(0, totalLines);
 
     final lineHeight = _measureLineHeight(theme.textStyle, scaler);
     final gutter = theme.gutter;
@@ -247,23 +251,25 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
     final gutterRows = <Widget>[];
     var depth = 0;
     for (var i = 0; i < displayLines; i++) {
-      final String text;
-      final LineTokens tokens;
-      if (liveHighlighter != null) {
-        text = liveHighlighter.line(i);
-        tokens = liveHighlighter.lineTokens(i);
-      } else {
-        text = staticSnap!.lineText(i);
-        tokens = staticSnap.lineTokens(i);
-      }
-      final built = builder.buildLineWithBrackets(
-        text,
-        tokens,
-        baseStyle: theme.textStyle,
-        bridgeSpaces: widget.bridgeSpaces,
-        rainbowBrackets: widget.rainbowBrackets,
-        initialBracketDepth: depth,
-      );
+      final built = liveHighlighter != null
+          ? builder.buildHighlighterLineWithBrackets(
+              liveHighlighter,
+              i,
+              lineText: liveHighlighter.line(i),
+              baseStyle: theme.textStyle,
+              bridgeSpaces: widget.bridgeSpaces,
+              rainbowBrackets: widget.rainbowBrackets,
+              initialBracketDepth: depth,
+            )
+          : builder.buildHighlightedLineWithBrackets(
+              staticSnap!,
+              i,
+              lineText: staticSnap.lineText(i),
+              baseStyle: theme.textStyle,
+              bridgeSpaces: widget.bridgeSpaces,
+              rainbowBrackets: widget.rainbowBrackets,
+              initialBracketDepth: depth,
+            );
       depth = built.endBracketDepth;
       codeRows.add(
         SizedBox(
@@ -357,7 +363,9 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
                           copied: _copied,
                           color: block.iconColor,
                           textStyle: block.headerTextStyle,
-                          onTap: () => unawaited(_copy(fullText)),
+                          onTap: () => unawaited(
+                            _copy(stream?.text ?? widget.code),
+                          ),
                         ),
                     ],
                   ),
