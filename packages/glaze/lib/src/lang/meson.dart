@@ -1,6 +1,7 @@
 /// Meson build language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -82,12 +83,12 @@ final class _MesonLexer extends Lexer {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _hash) {
+      } else if (c == chHash) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _quote || ((c == _lowerF) && s.peek(1) == _quote)) {
+      } else if (c == chQuote || ((c == _lowerF) && s.peek(1) == chQuote)) {
         final format = c == _lowerF;
         final qPos = format ? s.pos + 1 : s.pos;
-        if (s.unitAt(qPos + 1) == _quote && s.unitAt(qPos + 2) == _quote) {
+        if (s.unitAt(qPos + 1) == chQuote && s.unitAt(qPos + 2) == chQuote) {
           s.emitLength(TokenKind.string, format ? 4 : 3);
           final next = _tripleBody(s, null, format: format);
           if (next != null) {
@@ -101,8 +102,8 @@ final class _MesonLexer extends Lexer {
         final start = s.pos;
         final end = s.scanWord();
         if (end < len &&
-            s.unitAt(end) == _colon &&
-            s.unitAt(end + 1) != _colon) {
+            s.unitAt(end) == chColon &&
+            s.unitAt(end + 1) != chColon) {
           s.emit(TokenKind.key, end);
         } else {
           final tag = s.lookupLastWord(_words, start, end);
@@ -123,8 +124,8 @@ final class _MesonLexer extends Lexer {
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
         s.emitLength(TokenKind.operator, 1);
       } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 ||
-          c == _openBrace ||
-          c == _closeBrace) {
+          c == chOpenBrace ||
+          c == chCloseBrace) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -141,21 +142,21 @@ final class _MesonLexer extends Lexer {
     final len = s.length;
     while (!s.atEnd) {
       final stop = format
-          ? s.scanUntil3(_quote, _backslash, _at)
-          : s.scanUntil2(_quote, _backslash);
+          ? s.scanUntil3(chQuote, chBackslash, chAt)
+          : s.scanUntil2(chQuote, chBackslash);
       s.emit(TokenKind.string, stop);
       if (s.atEnd) {
         break;
       }
       final c = s.current;
-      if (c == _quote && s.peek(1) == _quote && s.peek(2) == _quote) {
+      if (c == chQuote && s.peek(1) == chQuote && s.peek(2) == chQuote) {
         s.emitLength(TokenKind.string, 3);
         return frame?.parent;
       }
-      if (c == _backslash) {
+      if (c == chBackslash) {
         final next = s.pos + 1;
         s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
-      } else if (format && c == _at && _emitPlaceholder(s)) {
+      } else if (format && c == chAt && _emitPlaceholder(s)) {
         // Placeholder emitted.
       } else {
         s.emitLength(TokenKind.string, 1);
@@ -168,21 +169,21 @@ final class _MesonLexer extends Lexer {
     final len = s.length;
     while (!s.atEnd) {
       final stop = format
-          ? s.scanUntil3(_quote, _backslash, _at)
-          : s.scanUntil2(_quote, _backslash);
+          ? s.scanUntil3(chQuote, chBackslash, chAt)
+          : s.scanUntil2(chQuote, chBackslash);
       s.emit(TokenKind.string, stop);
       if (s.atEnd) {
         return;
       }
       final c = s.current;
-      if (c == _quote) {
+      if (c == chQuote) {
         s.emitLength(TokenKind.string, 1);
         return;
       }
-      if (c == _backslash) {
+      if (c == chBackslash) {
         final next = s.pos + 1;
         s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
-      } else if (format && c == _at && _emitPlaceholder(s)) {
+      } else if (format && c == chAt && _emitPlaceholder(s)) {
         // Placeholder emitted.
       } else {
         s.emitLength(TokenKind.string, 1);
@@ -191,7 +192,7 @@ final class _MesonLexer extends Lexer {
   }
 
   static bool _emitPlaceholder(TokenScanner s) {
-    final close = s.indexOfChar(_at, s.pos + 1);
+    final close = s.indexOfChar(chAt, s.pos + 1);
     if (close <= s.pos + 1) {
       return false;
     }
@@ -206,11 +207,4 @@ final class _MesonLexer extends Lexer {
   }
 }
 
-const _hash = 0x23;
-const _quote = 0x27;
-const _backslash = 0x5C;
-const _at = 0x40;
-const _colon = 0x3A;
 const _lowerF = 0x66;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

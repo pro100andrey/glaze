@@ -1,6 +1,7 @@
 /// Vue, Svelte, and Astro single-file component language definitions and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -45,7 +46,10 @@ const _langAttrBit = 16;
 const _pendingValBit = 32;
 const _mustache = 7; // flags: brace balance; inner: JS state
 
-const _braces = BalancedEmbedExit(openChar: _openBrace, closeChar: _closeBrace);
+const _braces = BalancedEmbedExit(
+  openChar: chOpenBrace,
+  closeChar: chCloseBrace,
+);
 const _endFrontmatter = _FrontmatterExit();
 const _endScript = _TagExit('script');
 const _endStyle = _TagExit('style');
@@ -60,7 +64,7 @@ final class _SfcLexer extends Lexer {
     if (state.isRoot &&
         !s.isBalancedGuest &&
         (isVue || !s.isFirstLine || !s.startsWith('---')) &&
-        s.scanUntil2(_lt, _openBrace) == s.length) {
+        s.scanUntil2(chLess, chOpenBrace) == s.length) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -125,7 +129,7 @@ final class _SfcLexer extends Lexer {
       inner: s.states.idOf(frame.inner),
     );
     if (ended) {
-      if (doubleClose && s.peek(1) == _closeBrace) {
+      if (doubleClose && s.peek(1) == chCloseBrace) {
         s.emitLength(TokenKind.interpolation, 2);
       } else {
         s.emitLength(TokenKind.interpolation, 1);
@@ -152,7 +156,7 @@ final class _SfcLexer extends Lexer {
     }
     while (!s.atEnd) {
       final c = s.current;
-      if (c == _lt) {
+      if (c == chLess) {
         if (s.startsWith('<!--')) {
           s.emitLength(TokenKind.comment, 4);
           final at = s.indexOf('-->');
@@ -162,7 +166,7 @@ final class _SfcLexer extends Lexer {
           }
           continue;
         }
-        final closing = s.peek(1) == _slash;
+        final closing = s.peek(1) == chSlash;
         final nameStart = closing ? s.pos + 2 : s.pos + 1;
         if (nameStart < len && _isTagStart(s.unitAt(nameStart))) {
           s.emitLength(TokenKind.punctuation, closing ? 2 : 1);
@@ -181,10 +185,10 @@ final class _SfcLexer extends Lexer {
           return s.states.node(_tag, flags: flags);
         }
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (isVue && c == _openBrace && s.peek(1) == _openBrace) {
+      } else if (isVue && c == chOpenBrace && s.peek(1) == chOpenBrace) {
         s.emitLength(TokenKind.interpolation, 2);
         if (s.embedBalanced(javascriptLanguage.lexer, _braces)) {
-          if (s.peek(1) == _closeBrace) {
+          if (s.peek(1) == chCloseBrace) {
             s.emitLength(TokenKind.interpolation, 2);
           } else {
             s.emitLength(TokenKind.interpolation, 1);
@@ -196,9 +200,12 @@ final class _SfcLexer extends Lexer {
             inner: s.states[s.embedGuest],
           );
         }
-      } else if (!isVue && c == _openBrace) {
+      } else if (!isVue && c == chOpenBrace) {
         final next = s.peek(1);
-        if (next == _hash || next == _colon || next == _slash || next == _at) {
+        if (next == chHash ||
+            next == chColon ||
+            next == chSlash ||
+            next == chAt) {
           final kwEnd = s.scanIdentifier(s.pos + 2);
           s
             ..emitLength(TokenKind.interpolation, 1)
@@ -216,7 +223,7 @@ final class _SfcLexer extends Lexer {
           );
         }
       } else {
-        final stop = s.scanUntil2(_lt, _openBrace, s.pos + 1);
+        final stop = s.scanUntil2(chLess, chOpenBrace, s.pos + 1);
         s.emit(TokenKind.plain, stop);
       }
     }
@@ -230,7 +237,7 @@ final class _SfcLexer extends Lexer {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _gt) {
+      } else if (c == chGreater) {
         s.emitLength(TokenKind.punctuation, 1);
         if ((flags & _closingBit) == 0) {
           if ((flags & _scriptBit) != 0) {
@@ -244,13 +251,13 @@ final class _SfcLexer extends Lexer {
           }
         }
         return null;
-      } else if (c == _slash && s.peek(1) == _gt) {
+      } else if (c == chSlash && s.peek(1) == chGreater) {
         s.emitLength(TokenKind.punctuation, 2);
         return null;
-      } else if (c == _eq) {
+      } else if (c == chEquals) {
         s.emitLength(TokenKind.punctuation, 1);
         flags |= _pendingValBit;
-      } else if (c == _doubleQuote || c == _quote) {
+      } else if (c == chDoubleQuote || c == chQuote) {
         final isLang =
             (flags & (_langAttrBit | _pendingValBit)) ==
             (_langAttrBit | _pendingValBit);
@@ -275,7 +282,7 @@ final class _SfcLexer extends Lexer {
             ),
           );
         }
-      } else if (!isVue && c == _openBrace) {
+      } else if (!isVue && c == chOpenBrace) {
         s.emitLength(TokenKind.interpolation, 1);
         if (s.embedBalanced(javascriptLanguage.lexer, _braces)) {
           s.emitLength(TokenKind.interpolation, 1);
@@ -307,9 +314,9 @@ final class _SfcLexer extends Lexer {
         final start = s.pos;
         final end = _scanAttr(s, start);
         final isDirective =
-            c == _at ||
-            c == _colon ||
-            c == _hash ||
+            c == chAt ||
+            c == chColon ||
+            c == chHash ||
             s.startsWithAt('v-', start) ||
             s.startsWithAt('bind:', start) ||
             s.startsWithAt('on:', start) ||
@@ -383,9 +390,9 @@ bool _isTagPart(int u) =>
 bool _isAttrStart(int u) =>
     isAlphaUnit(u) ||
     u == 0x5F ||
-    u == _at ||
-    u == _colon ||
-    u == _hash ||
+    u == chAt ||
+    u == chColon ||
+    u == chHash ||
     u == 0x2E;
 
 int _scanTagName(TokenScanner s, int from) {
@@ -403,11 +410,11 @@ int _scanAttr(TokenScanner s, int from) {
   while (i < len) {
     final u = s.unitAt(i);
     if (isBlankUnit(u) ||
-        u == _eq ||
-        u == _gt ||
-        u == _slash ||
-        u == _doubleQuote ||
-        u == _quote) {
+        u == chEquals ||
+        u == chGreater ||
+        u == chSlash ||
+        u == chDoubleQuote ||
+        u == chQuote) {
       break;
     }
     i++;
@@ -420,22 +427,10 @@ int _scanUnquoted(TokenScanner s, int from) {
   var i = from;
   while (i < len) {
     final u = s.unitAt(i);
-    if (isBlankUnit(u) || u == _gt || u == _lt || u == _doubleQuote) {
+    if (isBlankUnit(u) || u == chGreater || u == chLess || u == chDoubleQuote) {
       break;
     }
     i++;
   }
   return i;
 }
-
-const _lt = 0x3C;
-const _gt = 0x3E;
-const _eq = 0x3D;
-const _slash = 0x2F;
-const _hash = 0x23;
-const _at = 0x40;
-const _colon = 0x3A;
-const _quote = 0x27;
-const _doubleQuote = 0x22;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

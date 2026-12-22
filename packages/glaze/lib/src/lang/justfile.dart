@@ -1,6 +1,7 @@
 /// Justfile command runner language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -35,7 +36,7 @@ final class _JustLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil3(_doubleQuote, _quote, _colon) == s.length) {
+        s.scanUntil3(chDoubleQuote, chQuote, chColon) == s.length) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -45,7 +46,7 @@ final class _JustLexer extends Lexer {
   StateId lexLine(TokenScanner s, StateId state) {
     final mode = s.states[state]?.mode ?? 0;
     if (mode == _tripleDouble || mode == _tripleSingle) {
-      return _triple(s, mode == _tripleDouble ? _doubleQuote : _quote, mode);
+      return _triple(s, mode == _tripleDouble ? chDoubleQuote : chQuote, mode);
     }
     if (s.atEnd) {
       return state;
@@ -59,12 +60,12 @@ final class _JustLexer extends Lexer {
     if (lead == s.length) {
       return mode == _recipe ? state : StateId.root;
     }
-    if (s.unitAt(lead) == _hash) {
+    if (s.unitAt(lead) == chHash) {
       s.emitRest(TokenKind.comment);
       return StateId.root;
     }
-    if (s.unitAt(lead) == _openBracket) {
-      final close = s.indexOfChar(_closeBracket, lead + 1);
+    if (s.unitAt(lead) == chOpenBracket) {
+      final close = s.indexOfChar(chCloseBracket, lead + 1);
       if (close >= 0) {
         s
           ..emit(TokenKind.plain, lead)
@@ -75,7 +76,7 @@ final class _JustLexer extends Lexer {
   }
 
   StateId _triple(TokenScanner s, int quote, int mode) {
-    final mark = quote == _doubleQuote ? '"""' : "'''";
+    final mark = quote == chDoubleQuote ? '"""' : "'''";
     final close = s.indexOf(mark);
     if (close < 0) {
       s.emitRest(TokenKind.string);
@@ -90,31 +91,37 @@ final class _JustLexer extends Lexer {
     if (s.atEnd) {
       return;
     }
-    if (s.current == _hash && s.peek(1) == _bang) {
+    if (s.current == chHash && s.peek(1) == chBang) {
       s.emitRest(TokenKind.comment);
       return;
     }
-    if (s.current == _at || s.current == _minus) {
+    if (s.current == chAt || s.current == chMinus) {
       s.emitLength(TokenKind.operator, 1);
     }
     while (!s.atEnd) {
       final c = s.current;
-      if (c == _openBrace && s.peek(1) == _openBrace) {
+      if (c == chOpenBrace && s.peek(1) == chOpenBrace) {
         final close = s.indexFrom('}}', s.pos + 2);
         s.emit(
           TokenKind.interpolation,
           close < 0 ? s.length : close + 2,
         );
-      } else if (c == _dollar && isIdentStartUnit(s.peek(1))) {
+      } else if (c == chDollar && isIdentStartUnit(s.peek(1))) {
         s.emit(TokenKind.variable, s.scanIdentifier(s.pos + 1));
-      } else if (c == _doubleQuote || c == _quote || c == _backtick) {
+      } else if (c == chDoubleQuote || c == chQuote || c == chBacktick) {
         _shortString(s, c);
-      } else if (c == _hash && s.pos > 0 && isBlankUnit(s.peek(-1))) {
+      } else if (c == chHash && s.pos > 0 && isBlankUnit(s.peek(-1))) {
         s.emitRest(TokenKind.comment);
       } else {
         s.emit(
           TokenKind.plain,
-          s.scanUntil4(_openBrace, _dollar, _doubleQuote, _quote, s.pos + 1),
+          s.scanUntil4(
+            chOpenBrace,
+            chDollar,
+            chDoubleQuote,
+            chQuote,
+            s.pos + 1,
+          ),
         );
       }
     }
@@ -129,27 +136,27 @@ final class _JustLexer extends Lexer {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _hash) {
+      } else if (c == chHash) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _openBrace && s.peek(1) == _openBrace) {
+      } else if (c == chOpenBrace && s.peek(1) == chOpenBrace) {
         final close = s.indexFrom('}}', s.pos + 2);
         s.emit(
           TokenKind.interpolation,
           close < 0 ? len : close + 2,
         );
-      } else if (c == _doubleQuote || c == _quote) {
+      } else if (c == chDoubleQuote || c == chQuote) {
         if (s.peek(1) == c && s.peek(2) == c) {
-          final mode = c == _doubleQuote ? _tripleDouble : _tripleSingle;
+          final mode = c == chDoubleQuote ? _tripleDouble : _tripleSingle;
           s.emitLength(TokenKind.string, 3);
           return _triple(s, c, mode);
         }
         _shortString(s, c);
         firstWord = false;
-      } else if (c == _backtick) {
+      } else if (c == chBacktick) {
         _shortString(s, c);
         firstWord = false;
-      } else if (c == _colon) {
-        if (s.peek(1) == _equals) {
+      } else if (c == chColon) {
+        if (s.peek(1) == chEquals) {
           s.emitLength(TokenKind.operator, 2);
         } else {
           sawColon = true;
@@ -165,8 +172,8 @@ final class _JustLexer extends Lexer {
           s.emit(TokenKind.keyword, end);
         } else if (firstWord &&
             after < len &&
-            s.unitAt(after) == _colon &&
-            s.unitAt(after + 1) == _equals) {
+            s.unitAt(after) == chColon &&
+            s.unitAt(after + 1) == chEquals) {
           s.emit(TokenKind.variable, end);
         } else if (firstWord && !sawColon) {
           s.emit(TokenKind.function, end);
@@ -187,9 +194,9 @@ final class _JustLexer extends Lexer {
     final len = s.length;
     s.emitLength(TokenKind.string, 1);
     while (!s.atEnd) {
-      final stop = quote == _quote
-          ? s.indexOfChar(_quote)
-          : s.scanUntil2(quote, _backslash);
+      final stop = quote == chQuote
+          ? s.indexOfChar(chQuote)
+          : s.scanUntil2(quote, chBackslash);
       s.emit(TokenKind.string, stop < 0 ? len : stop);
       if (s.atEnd) {
         return;
@@ -208,7 +215,7 @@ final class _JustLexer extends Lexer {
     var i = from;
     while (i < len) {
       final u = s.unitAt(i);
-      if (isIdentPartUnit(u) || u == _minus) {
+      if (isIdentPartUnit(u) || u == chMinus) {
         i++;
       } else {
         break;
@@ -217,18 +224,3 @@ final class _JustLexer extends Lexer {
     return i;
   }
 }
-
-const _hash = 0x23;
-const _bang = 0x21;
-const _at = 0x40;
-const _minus = 0x2D;
-const _dollar = 0x24;
-const _doubleQuote = 0x22;
-const _quote = 0x27;
-const _backtick = 0x60;
-const _backslash = 0x5C;
-const _colon = 0x3A;
-const _equals = 0x3D;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;
-const _openBrace = 0x7B;

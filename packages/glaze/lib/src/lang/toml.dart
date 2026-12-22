@@ -1,6 +1,7 @@
 /// TOML language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -36,7 +37,7 @@ final class _TomlLexer extends Lexer {
     switch (frame?.mode) {
       case _basicBlock || _literalBlock:
         final host = frame!;
-        final quote = host.mode == _basicBlock ? _doubleQuote : _quote;
+        final quote = host.mode == _basicBlock ? chDoubleQuote : chQuote;
         frame = host.parent;
         stack = frame?.flags ?? 1;
         if (!_block(s, quote)) {
@@ -62,7 +63,7 @@ final class _TomlLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil4(_doubleQuote, _quote, _openBracket, _openBrace) ==
+        s.scanUntil4(chDoubleQuote, chQuote, chOpenBracket, chOpenBrace) ==
             s.length) {
       return StateId.root;
     }
@@ -71,12 +72,12 @@ final class _TomlLexer extends Lexer {
 }
 
 bool _block(TokenScanner s, int quote) {
-  final closeMark = quote == _quote ? "'''" : '"""';
+  final closeMark = quote == chQuote ? "'''" : '"""';
   final len = s.length;
   var i = s.pos;
   while (i < len) {
     final c = s.unitAt(i);
-    if (c == _backslash && quote == _doubleQuote) {
+    if (c == chBackslash && quote == chDoubleQuote) {
       s.emit(TokenKind.string, i);
       i = _escapeEnd(s, i);
       s.emit(TokenKind.escape, i);
@@ -130,9 +131,9 @@ final class _Line {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _hash) {
+      } else if (c == chHash) {
         s.emitRest(TokenKind.comment);
-      } else if (wantKey && stack == 1 && c == _openBracket) {
+      } else if (wantKey && stack == 1 && c == chOpenBracket) {
         _header();
       } else if (wantKey && _key()) {
         // Key and `=` already emitted.
@@ -150,18 +151,18 @@ final class _Line {
       stack == 1 ? null : table.node(_open, flags: stack);
 
   void _header() {
-    final double = s.peek(1) == _openBracket;
+    final double = s.peek(1) == chOpenBracket;
     final len = s.length;
     var i = s.pos + (double ? 2 : 1);
     while (i < len) {
       final c = s.unitAt(i);
-      if (c == _hash) {
+      if (c == chHash) {
         break;
       }
-      if (c == _doubleQuote || c == _quote) {
+      if (c == chDoubleQuote || c == chQuote) {
         i = _quotedEnd(i);
-      } else if (c == _closeBracket) {
-        i += double && s.unitAt(i + 1) == _closeBracket ? 2 : 1;
+      } else if (c == chCloseBracket) {
+        i += double && s.unitAt(i + 1) == chCloseBracket ? 2 : 1;
         break;
       } else {
         i++;
@@ -177,7 +178,7 @@ final class _Line {
     var i = from + 1;
     while (i < len) {
       final c = s.unitAt(i);
-      if (quote == _doubleQuote && c == _backslash) {
+      if (quote == chDoubleQuote && c == chBackslash) {
         i = s.characterEnd(i + 1);
       } else if (c == quote) {
         return i + 1;
@@ -193,7 +194,7 @@ final class _Line {
     while (!s.atEnd) {
       final c = s.current;
       final start = s.pos;
-      final end = c == _doubleQuote || c == _quote
+      final end = c == chDoubleQuote || c == chQuote
           ? _quotedEnd(start)
           : _scanBareKey(start);
       if (end == start) {
@@ -202,7 +203,7 @@ final class _Line {
       s.emit(TokenKind.key, end);
       read = true;
       final blanks = s.skipBlanks();
-      if (s.unitAt(blanks) != _dot) {
+      if (s.unitAt(blanks) != chDot) {
         break;
       }
       s
@@ -214,7 +215,7 @@ final class _Line {
       return false;
     }
     s.emit(TokenKind.plain, s.skipBlanks());
-    if (s.current == _equals) {
+    if (s.current == chEquals) {
       s.emitLength(TokenKind.punctuation, 1);
     }
     wantKey = false;
@@ -226,7 +227,7 @@ final class _Line {
     final len = s.length;
     while (i < len) {
       final c = s.unitAt(i);
-      if (!isIdentPartUnit(c) && c != _minus) {
+      if (!isIdentPartUnit(c) && c != chMinus) {
         break;
       }
       i++;
@@ -235,39 +236,39 @@ final class _Line {
   }
 
   LexStateNode? _value(int c) {
-    if (c == _doubleQuote || c == _quote) {
-      final triple = s.startsWith(c == _quote ? "'''" : '"""');
+    if (c == chDoubleQuote || c == chQuote) {
+      final triple = s.startsWith(c == chQuote ? "'''" : '"""');
       if (triple) {
         s.emitLength(TokenKind.string, 3);
         if (!_block(s, c)) {
           final below = _stackFrame(s.states);
           return s.states.node(
-            c == _quote ? _literalBlock : _basicBlock,
+            c == chQuote ? _literalBlock : _basicBlock,
             parent: below,
           );
         }
-      } else if (c == _quote) {
-        final close = s.indexOfChar(_quote, s.pos + 1);
+      } else if (c == chQuote) {
+        final close = s.indexOfChar(chQuote, s.pos + 1);
         s.emit(TokenKind.string, close < 0 ? s.length : close + 1);
       } else {
         _basic();
       }
-    } else if (c == _openBracket || c == _openBrace) {
+    } else if (c == chOpenBracket || c == chOpenBrace) {
       if (stack < _stackLimit) {
-        stack = (stack << 1) | (c == _openBrace ? 1 : 0);
+        stack = (stack << 1) | (c == chOpenBrace ? 1 : 0);
       }
-      wantKey = c == _openBrace;
+      wantKey = c == chOpenBrace;
       s.emitLength(TokenKind.punctuation, 1);
-    } else if (c == _closeBracket || c == _closeBrace) {
+    } else if (c == chCloseBracket || c == chCloseBrace) {
       if (stack > 1) {
         stack >>= 1;
       }
       wantKey = false;
       s.emitLength(TokenKind.punctuation, 1);
-    } else if (c == _comma) {
+    } else if (c == chComma) {
       wantKey = stack & 1 == 1 && stack > 1;
       s.emitLength(TokenKind.punctuation, 1);
-    } else if (c == _equals) {
+    } else if (c == chEquals) {
       wantKey = false;
       s.emitLength(TokenKind.punctuation, 1);
     } else {
@@ -282,11 +283,11 @@ final class _Line {
     var i = s.pos;
     while (i < len) {
       final c = s.unitAt(i);
-      if (c == _backslash) {
+      if (c == chBackslash) {
         s.emit(TokenKind.string, i);
         i = _escapeEnd(s, i);
         s.emit(TokenKind.escape, i);
-      } else if (c == _doubleQuote) {
+      } else if (c == chDoubleQuote) {
         s.emit(TokenKind.string, i + 1);
         return;
       } else {
@@ -301,10 +302,10 @@ final class _Line {
     var end = _scanWord(start);
     if (end - start == 10 &&
         _isDate(s, start) &&
-        s.unitAt(end) == _space &&
+        s.unitAt(end) == chSpace &&
         isDigitUnit(s.unitAt(end + 1)) &&
         isDigitUnit(s.unitAt(end + 2)) &&
-        s.unitAt(end + 3) == _colon) {
+        s.unitAt(end + 3) == chColon) {
       end = _scanWord(end + 1);
     }
     final kind = s.hasWord(_constants, start, end)
@@ -321,15 +322,15 @@ final class _Line {
     while (i < len) {
       final c = s.unitAt(i);
       if (isBlankUnit(c) ||
-          c == _comma ||
-          c == _openBracket ||
-          c == _closeBracket ||
-          c == _openBrace ||
-          c == _closeBrace ||
-          c == _hash ||
-          c == _equals ||
-          c == _doubleQuote ||
-          c == _quote) {
+          c == chComma ||
+          c == chOpenBracket ||
+          c == chCloseBracket ||
+          c == chOpenBrace ||
+          c == chCloseBrace ||
+          c == chHash ||
+          c == chEquals ||
+          c == chDoubleQuote ||
+          c == chQuote) {
         break;
       }
       i++;
@@ -340,7 +341,7 @@ final class _Line {
   static bool _isDate(TokenScanner s, int i) {
     for (var k = 0; k < 10; k++) {
       final c = s.unitAt(i + k);
-      if (k == 4 || k == 7 ? c != _minus : !isDigitUnit(c)) {
+      if (k == 4 || k == 7 ? c != chMinus : !isDigitUnit(c)) {
         return false;
       }
     }
@@ -352,18 +353,18 @@ final class _Line {
         to - from >= 5 &&
         isDigitUnit(s.unitAt(from)) &&
         isDigitUnit(s.unitAt(from + 1)) &&
-        s.unitAt(from + 2) == _colon;
+        s.unitAt(from + 2) == chColon;
     if (!(time || (to - from >= 10 && _isDate(s, from)))) {
       return false;
     }
     for (var i = from; i < to; i++) {
       final c = s.unitAt(i);
       if (!(isDigitUnit(c) ||
-          c == _minus ||
-          c == _colon ||
-          c == _dot ||
-          c == _plus ||
-          c == _space ||
+          c == chMinus ||
+          c == chColon ||
+          c == chDot ||
+          c == chPlus ||
+          c == chSpace ||
           (c | 0x20) == 0x74 ||
           (c | 0x20) == 0x7A)) {
         return false;
@@ -374,7 +375,7 @@ final class _Line {
 
   static bool _isNumber(TokenScanner s, int from, int to) {
     var i = from;
-    if (i < to && (s.unitAt(i) == _plus || s.unitAt(i) == _minus)) {
+    if (i < to && (s.unitAt(i) == chPlus || s.unitAt(i) == chMinus)) {
       i++;
     }
     if (i == to) {
@@ -388,7 +389,7 @@ final class _Line {
       if (base == 0x78 || base == 0x6F || base == 0x62) {
         for (var k = i + 2; k < to; k++) {
           final c = s.unitAt(k);
-          if (!_isRadixDigit(base, c) && c != _underscore) {
+          if (!_isRadixDigit(base, c) && c != chUnderscore) {
             return false;
           }
         }
@@ -402,14 +403,14 @@ final class _Line {
       final c = s.unitAt(k);
       if (isDigitUnit(c)) {
         digits++;
-      } else if (c == _underscore && digits > 0) {
+      } else if (c == chUnderscore && digits > 0) {
         continue;
-      } else if (c == _dot && !dot && !exponent && digits > 0) {
+      } else if (c == chDot && !dot && !exponent && digits > 0) {
         dot = true;
       } else if ((c | 0x20) == 0x65 && digits > 0 && !exponent) {
         exponent = true;
         final sign = s.unitAt(k + 1);
-        if (k + 1 < to && (sign == _plus || sign == _minus)) {
+        if (k + 1 < to && (sign == chPlus || sign == chMinus)) {
           k++;
         }
       } else {
@@ -426,20 +427,3 @@ bool _isRadixDigit(int base, int c) => switch (base) {
   0x6F => isOctalUnit(c),
   _ => c == 0x30 || c == 0x31,
 };
-
-const _hash = 0x23;
-const _quote = 0x27;
-const _doubleQuote = 0x22;
-const _backslash = 0x5C;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;
-const _comma = 0x2C;
-const _dot = 0x2E;
-const _equals = 0x3D;
-const _minus = 0x2D;
-const _plus = 0x2B;
-const _colon = 0x3A;
-const _space = 0x20;
-const _underscore = 0x5F;

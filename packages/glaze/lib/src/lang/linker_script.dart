@@ -1,6 +1,7 @@
 /// GNU ld linker script language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -68,22 +69,25 @@ final class _LinkerScriptLexer extends Lexer {
     var before = -1;
     while (!s.atEnd) {
       final c = s.current;
-      if (c == _slash && s.peek(1) == _star) {
+      if (c == chSlash && s.peek(1) == chStar) {
         s.emitLength(TokenKind.comment, 2);
         if (!_closeComment(s)) {
           return s.states.state(_comment);
         }
         continue;
       }
-      if (c == _quote) {
-        final close = s.indexOfChar(_quote, s.pos + 1);
+      if (c == chDoubleQuote) {
+        final close = s.indexOfChar(chDoubleQuote, s.pos + 1);
         s.emit(TokenKind.string, close < 0 ? s.length : close + 1);
         opens = false;
         before = c;
         continue;
       }
       if (skip) {
-        s.emit(TokenKind.plain, s.scanUntil2(_slash, _quote, s.pos + 1));
+        s.emit(
+          TokenKind.plain,
+          s.scanUntil2(chSlash, chDoubleQuote, s.pos + 1),
+        );
         continue;
       }
       if (isBlankUnit(c)) {
@@ -92,23 +96,23 @@ final class _LinkerScriptLexer extends Lexer {
       }
       final opened = opens;
       final after = before;
-      opens = c == _openBrace || c == _closeBrace || c == _semicolon;
+      opens = c == chOpenBrace || c == chCloseBrace || c == chSemicolon;
       before = c;
       if (isDigitUnit(c)) {
         s.emit(TokenKind.number, s.scanIdentifier());
-      } else if (c == _slash && s.startsWith(_discard)) {
+      } else if (c == chSlash && s.startsWith(_discard)) {
         s.emitLength(TokenKind.keyword, _discard.length);
-      } else if (isIdentStartUnit(c) || c == _dot || c == _dollar) {
+      } else if (isIdentStartUnit(c) || c == chDot || c == chDollar) {
         final start = s.pos;
         final end = _scanNameChar(s, start);
         final tag = s.lookupRange(_words, start, end);
         if ((tag & _kwBit) != 0 ||
-            (after == _colon || after == _comma) &&
+            (after == chColon || after == chComma) &&
                 (tag & _memAttrBit) != 0 &&
                 _assigned(s, end)) {
           s.emit(TokenKind.keyword, end);
         } else if (opened &&
-            !(end - start == 1 && c == _dot) &&
+            !(end - start == 1 && c == chDot) &&
             _defines(s, end)) {
           s.emit(TokenKind.key, end);
         } else {
@@ -134,7 +138,7 @@ final class _LinkerScriptLexer extends Lexer {
     var i = from;
     while (i < len) {
       final c = s.unitAt(i);
-      if (!isIdentPartUnit(c) && c != _dot && c != _dollar) {
+      if (!isIdentPartUnit(c) && c != chDot && c != chDollar) {
         break;
       }
       i++;
@@ -152,13 +156,13 @@ final class _LinkerScriptLexer extends Lexer {
     final len = s.length;
     for (var j = from; j < len; j++) {
       final c = s.unitAt(j);
-      if (c == _colon) {
+      if (c == chColon) {
         return true;
       }
-      if (c == _equals ||
-          c == _semicolon ||
-          c == _openBrace ||
-          c == _closeBrace) {
+      if (c == chEquals ||
+          c == chSemicolon ||
+          c == chOpenBrace ||
+          c == chCloseBrace) {
         return false;
       }
     }
@@ -167,18 +171,8 @@ final class _LinkerScriptLexer extends Lexer {
 
   static bool _assigned(TokenScanner s, int from) {
     final j = s.skipBlanks(from);
-    return j < s.length && s.unitAt(j) == _equals && s.unitAt(j + 1) != _equals;
+    return j < s.length &&
+        s.unitAt(j) == chEquals &&
+        s.unitAt(j + 1) != chEquals;
   }
 }
-
-const _slash = 0x2F;
-const _star = 0x2A;
-const _quote = 0x22;
-const _dollar = 0x24;
-const _dot = 0x2E;
-const _colon = 0x3A;
-const _comma = 0x2C;
-const _equals = 0x3D;
-const _semicolon = 0x3B;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

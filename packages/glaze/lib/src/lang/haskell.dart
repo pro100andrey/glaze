@@ -1,6 +1,7 @@
 /// Haskell language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -36,7 +37,7 @@ final class _HaskellLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil2(_openBrace, _doubleQuote) == s.length) {
+        s.scanUntil2(chOpenBrace, chDoubleQuote) == s.length) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -66,16 +67,16 @@ final class _HaskellLexer extends Lexer {
     final len = s.length;
     var i = s.pos;
     while (i < len) {
-      final at = s.scanUntil2(_openBrace, _minus, i);
+      final at = s.scanUntil2(chOpenBrace, chMinus, i);
       if (at >= len) {
         i = len;
         break;
       }
       final c = s.unitAt(at);
-      if (c == _openBrace && s.unitAt(at + 1) == _minus) {
+      if (c == chOpenBrace && s.unitAt(at + 1) == chMinus) {
         depth++;
         i = at + 2;
-      } else if (c == _minus && s.unitAt(at + 1) == _closeBrace) {
+      } else if (c == chMinus && s.unitAt(at + 1) == chCloseBrace) {
         depth--;
         i = at + 2;
         if (depth == 0) {
@@ -97,23 +98,23 @@ final class _HaskellLexer extends Lexer {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _minus && s.peek(1) == _minus) {
-        final end = s.scanRunOf(_minus);
+      } else if (c == chMinus && s.peek(1) == chMinus) {
+        final end = s.scanRunOf(chMinus);
         if (end == len || !_isSymbol(s.unitAt(end))) {
           final after = s.skipBlanks(end);
-          final doc = after < len && s.unitAt(after) == _pipe;
+          final doc = after < len && s.unitAt(after) == chBar;
           s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
         } else {
           final symEnd = _scanSymbol(s, end);
           s.emit(TokenKind.operator, symEnd);
         }
-      } else if (c == _openBrace && s.peek(1) == _minus) {
+      } else if (c == chOpenBrace && s.peek(1) == chMinus) {
         final third = s.peek(2);
         final int style;
-        if (third == _hash) {
+        if (third == chHash) {
           style = 2;
-        } else if (third == _pipe ||
-            (isBlankUnit(third) && s.peek(3) == _pipe)) {
+        } else if (third == chBar ||
+            (isBlankUnit(third) && s.peek(3) == chBar)) {
           style = 1;
         } else {
           style = 0;
@@ -125,21 +126,21 @@ final class _HaskellLexer extends Lexer {
         };
         s.emitLength(kind, 2);
         return s.states.node(_comment, flags: (1 << 2) | style);
-      } else if (c == _doubleQuote) {
+      } else if (c == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         final next = _stringBody(s, null);
         if (next != null) {
           return next;
         }
-      } else if (c == _quote) {
+      } else if (c == chQuote) {
         _char(s);
-      } else if (c == _backtick) {
-        final close = s.indexOfChar(_backtick, s.pos + 1);
+      } else if (c == chBacktick) {
+        final close = s.indexOfChar(chBacktick, s.pos + 1);
         s.emit(TokenKind.operator, close < 0 ? len : close + 1);
       } else if (isIdentStartUnit(c)) {
         final start = s.pos;
         var end = s.scanWord();
-        while (end < len && s.unitAt(end) == _quote) {
+        while (end < len && s.unitAt(end) == chQuote) {
           end++;
         }
         final TokenKind kind;
@@ -158,8 +159,8 @@ final class _HaskellLexer extends Lexer {
       } else if (_isSymbol(c)) {
         s.emit(TokenKind.operator, _scanSymbol(s, s.pos + 1));
       } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 ||
-          c == _openBrace ||
-          c == _closeBrace) {
+          c == chOpenBrace ||
+          c == chCloseBrace) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -171,11 +172,11 @@ final class _HaskellLexer extends Lexer {
   LexStateNode? _stringBody(TokenScanner s, LexStateNode? frame) {
     final len = s.length;
     while (!s.atEnd) {
-      s.emit(TokenKind.string, s.scanUntil2(_doubleQuote, _backslash));
+      s.emit(TokenKind.string, s.scanUntil2(chDoubleQuote, chBackslash));
       if (s.atEnd) {
         break;
       }
-      if (s.current == _doubleQuote) {
+      if (s.current == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         return frame?.parent;
       }
@@ -195,13 +196,13 @@ final class _HaskellLexer extends Lexer {
     if (s.atEnd) {
       return;
     }
-    if (s.current == _backslash) {
+    if (s.current == chBackslash) {
       final next = s.pos + 1;
       s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
-    } else if (s.current != _quote) {
+    } else if (s.current != chQuote) {
       s.emit(TokenKind.string, s.characterEnd(s.pos));
     }
-    if (s.current == _quote) {
+    if (s.current == chQuote) {
       s.emitLength(TokenKind.string, 1);
     }
   }
@@ -239,13 +240,3 @@ int _scanSymbol(TokenScanner s, int from) {
   }
   return i;
 }
-
-const _minus = 0x2D;
-const _hash = 0x23;
-const _pipe = 0x7C;
-const _doubleQuote = 0x22;
-const _quote = 0x27;
-const _backtick = 0x60;
-const _backslash = 0x5C;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

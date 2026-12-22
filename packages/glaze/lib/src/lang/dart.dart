@@ -3,8 +3,10 @@ library;
 
 import 'dart:typed_data';
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
+import '../kernel/lexer_common.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
 import '../kernel/token.dart';
@@ -54,18 +56,21 @@ final _words = WordTable.combine([
   (const ['bool', 'double', 'dynamic', 'int', 'num', 'void'], _typeBit),
 ]);
 
-const _braces = BalancedEmbedExit(openChar: _openBrace, closeChar: _closeBrace);
+const _braces = BalancedEmbedExit(
+  openChar: chOpenBrace,
+  closeChar: chCloseBrace,
+);
 
 final Uint8List _dartSkipStop = _buildDartSkipStop();
 
 Uint8List _buildDartSkipStop() {
   final table = Uint8List(128);
   for (final c in const [
-    _quote,
-    _doubleQuote,
-    _slash,
-    _hash,
-    _at,
+    chQuote,
+    chDoubleQuote,
+    chSlash,
+    chHash,
+    chAt,
     0x7B,
     0x7D,
   ]) {
@@ -98,7 +103,7 @@ final class _DartLexer extends Lexer {
     var frame = start;
     if (frame == null &&
         s.pos == 0 &&
-        s.current == _hash &&
+        s.current == chHash &&
         s.peek(1) == 0x21) {
       s.emitRest(TokenKind.comment);
       return null;
@@ -159,7 +164,7 @@ final class _DartLexer extends Lexer {
       } else if (_isNameStart(c)) {
         if (c == _r) {
           final next = s.peek(1);
-          if (next == _quote || next == _doubleQuote) {
+          if (next == chQuote || next == chDoubleQuote) {
             if (s.peek(2) != next || s.peek(3) != next) {
               final close = s.indexOfChar(next, s.pos + 2);
               if (close >= 0) {
@@ -175,34 +180,34 @@ final class _DartLexer extends Lexer {
         } else {
           _name(s);
         }
-      } else if (c == _openBrace || c == _closeBrace) {
+      } else if (c == chOpenBrace || c == chCloseBrace) {
         if (s.balance()) {
           return null;
         }
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 && c != _dot) {
+      } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 && c != chDot) {
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (c == _quote || c == _doubleQuote) {
+      } else if (c == chQuote || c == chDoubleQuote) {
         final second = s.peek(1);
         if (second == c && s.peek(2) != c) {
           s.emitLength(TokenKind.string, 2);
           continue;
         }
         if (second != c || s.peek(2) != c) {
-          final stop = s.scanUntil3(c, _backslash, _dollar, s.pos + 1);
+          final stop = s.scanUntil3(c, chBackslash, chDollar, s.pos + 1);
           if (stop < s.length && s.unitAt(stop) == c) {
             s.emit(TokenKind.string, stop + 1);
             continue;
           }
         }
         return _openString(s, 0);
-      } else if (c == _slash) {
+      } else if (c == chSlash) {
         final next = s.peek(1);
-        if (next == _slash) {
-          final doc = s.peek(2) == _slash && s.peek(3) != _slash;
+        if (next == chSlash) {
+          final doc = s.peek(2) == chSlash && s.peek(3) != chSlash;
           s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
-        } else if (next == _star) {
-          final doc = s.peek(2) == _star && s.peek(3) != _slash;
+        } else if (next == chStar) {
+          final doc = s.peek(2) == chStar && s.peek(3) != chSlash;
           final kind = doc ? TokenKind.docComment : TokenKind.comment;
           final close = s.indexFrom('*/', s.pos + 2);
           if (close >= 0) {
@@ -217,21 +222,21 @@ final class _DartLexer extends Lexer {
         } else {
           s.emitLength(TokenKind.operator, 1);
         }
-      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(s.peek(1))) {
+      } else if (isDigitUnit(c) || c == chDot && isDigitUnit(s.peek(1))) {
         s.emit(TokenKind.number, s.numberEnd());
-      } else if (c == _at) {
+      } else if (c == chAt) {
         s.emit(
           skip ? TokenKind.plain : TokenKind.annotation,
           _dottedNameEnd(s, s.pos + 1),
         );
-      } else if (c == _hash) {
+      } else if (c == chHash) {
         final end = _isNameStart(s.peek(1))
             ? _dottedNameEnd(s, s.pos + 1)
             : s.scanFlags(charCOp, s.pos + 1);
         s.emit(skip ? TokenKind.plain : TokenKind.constant, end);
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
         s.emitLength(TokenKind.operator, 1);
-      } else if (c == _dot) {
+      } else if (c == chDot) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -243,10 +248,10 @@ final class _DartLexer extends Lexer {
   void _name(TokenScanner s) {
     final start = s.pos;
     final end = s.scanWord(allowDollar: true);
-    final member = s.peek(-1) == _dot && s.peek(-2) != _dot;
+    final member = s.peek(-1) == chDot && s.peek(-2) != chDot;
     final after = end < s.length ? s.unitAt(end) : -1;
     final call =
-        after == _openParen || after == _less && _hasGenericCall(s, end);
+        after == chOpenParen || after == chLess && _hasGenericCall(s, end);
     final wf = s.wordFlags;
     final startsUpper = (wf & wordStartsUpper) != 0;
     final typeOrPlain = startsUpper ? TokenKind.type : TokenKind.plain;
@@ -281,7 +286,7 @@ final class _DartLexer extends Lexer {
     return s.states.node(
       _string,
       flags:
-          (quote == _doubleQuote ? _double : 0) |
+          (quote == chDoubleQuote ? _double : 0) |
           (triple ? _triple : 0) |
           (prefix > 0 ? _raw : 0),
     );
@@ -292,14 +297,14 @@ final class _DartLexer extends Lexer {
     LexStateNode frame, {
     required bool skip,
   }) {
-    final quote = frame.flags & _double != 0 ? _doubleQuote : _quote;
+    final quote = frame.flags & _double != 0 ? chDoubleQuote : chQuote;
     final triple = frame.flags & _triple != 0;
     final raw = frame.flags & _raw != 0;
     final len = s.length;
     while (!s.atEnd) {
       final end = raw
           ? s.indexOfChar(quote)
-          : s.scanUntil3(quote, _backslash, _dollar);
+          : s.scanUntil3(quote, chBackslash, chDollar);
       s.emit(TokenKind.string, end < 0 ? len : end);
       if (s.atEnd) {
         break;
@@ -316,11 +321,11 @@ final class _DartLexer extends Lexer {
           return frame.parent;
         }
         s.emitLength(TokenKind.string, 1);
-      } else if (c == _backslash) {
+      } else if (c == chBackslash) {
         s.emit(TokenKind.escape, _escapeEnd(s));
-      } else if (c == _dollar) {
+      } else if (c == chDollar) {
         final next = s.peek(1);
-        if (next == _openBrace) {
+        if (next == chOpenBrace) {
           s.emitLength(TokenKind.interpolation, 2);
           if (s.embedBalanced(this, _braces, skip: skip)) {
             s.emitLength(TokenKind.interpolation, 1);
@@ -346,37 +351,8 @@ final class _DartLexer extends Lexer {
     return frame;
   }
 
-  LexStateNode? _blockComment(TokenScanner s, LexStateNode frame) {
-    final doc = frame.flags & 1;
-    final kind = doc == 1 ? TokenKind.docComment : TokenKind.comment;
-    var depth = frame.flags >> 1;
-    final len = s.length;
-    var i = s.pos;
-    while (i < len) {
-      final at = s.scanUntil2(_slash, _star, i);
-      if (at >= len) {
-        i = len;
-        break;
-      }
-      final c = s.unitAt(at);
-      if (c == _slash && s.unitAt(at + 1) == _star) {
-        depth++;
-        i = at + 2;
-      } else if (c == _star && s.unitAt(at + 1) == _slash) {
-        depth--;
-        i = at + 2;
-        if (depth == 0) {
-          s.emit(kind, i);
-          return frame.parent;
-        }
-      } else {
-        i = at + 1;
-      }
-    }
-    s.emit(kind, i);
-    final clamped = depth > StateTable.maxDepth ? StateTable.maxDepth : depth;
-    return frame.withFlags((clamped << 1) | doc);
-  }
+  LexStateNode? _blockComment(TokenScanner s, LexStateNode frame) =>
+      scanNestedSlashStarComment(s, frame);
 }
 
 int _escapeEnd(TokenScanner s) {
@@ -385,8 +361,8 @@ int _escapeEnd(TokenScanner s) {
     case -1:
       return start;
     case _x:
-      return _hexEnd(s, start + 1, 2);
-    case _u when s.peek(2) == _openBrace:
+      return scanHexUpTo(s, start + 1, 2);
+    case _u when s.peek(2) == chOpenBrace:
       return _bracedUnicodeEnd(s, start);
     case _u:
       final digits = s.scanFlags(charHex, start + 1);
@@ -398,7 +374,7 @@ int _escapeEnd(TokenScanner s) {
 int _bracedUnicodeEnd(TokenScanner s, int start) {
   final digits = s.scanFlags(charHex, start + 2);
   final count = digits - (start + 2);
-  if (count >= 1 && count <= 6 && s.unitAt(digits) == _closeBrace) {
+  if (count >= 1 && count <= 6 && s.unitAt(digits) == chCloseBrace) {
     var value = 0;
     for (var i = start + 2; i < digits; i++) {
       final u = s.unitAt(i);
@@ -411,65 +387,16 @@ int _bracedUnicodeEnd(TokenScanner s, int start) {
   return start + 1;
 }
 
-bool _hasGenericCall(TokenScanner s, int open) {
-  var depth = 0;
-  final len = s.length;
-  final limit = open + _lookahead < len ? open + _lookahead : len;
-  for (var i = open; i < limit; i++) {
-    final u = s.unitAt(i);
-    if (u == _less) {
-      depth++;
-    } else if (u == _greater) {
-      if (--depth == 0) {
-        final j = s.skipBlanks(i + 1);
-        return s.unitAt(j) == _openParen;
-      }
-    } else if (u == 0x3B ||
-        u == _openBrace ||
-        u == _closeBrace ||
-        u == _doubleQuote ||
-        u == _quote) {
-      return false;
-    }
-  }
-  return false;
-}
+bool _hasGenericCall(TokenScanner s, int open) => hasGenericAngleCall(s, open);
 
-int _hexEnd(TokenScanner s, int from, int count) {
-  final end = s.scanFlags(charHex, from);
-  return end - from > count ? from + count : end;
-}
-
-int _dottedNameEnd(TokenScanner s, int from) {
-  var end = s.scanDollarIdentifier(from);
-  while (end > from &&
-      s.unitAt(end) == _dot &&
-      _isNameStart(s.unitAt(end + 1))) {
-    end = s.scanDollarIdentifier(end + 1);
-  }
-  return end;
-}
+int _dottedNameEnd(TokenScanner s, int from) =>
+    scanDottedIdent(s, from, allowDollar: true);
 
 @pragma('vm:prefer-inline')
 bool _isNameStart(int unit) => unit >= 0 && unit < 128
     ? (asciiFlags[unit] & charDollarIdentStart) != 0
     : unit >= 0x80;
 
-const _slash = 0x2F;
-const _star = 0x2A;
-const _quote = 0x27;
-const _doubleQuote = 0x22;
-const _backslash = 0x5C;
-const _dollar = 0x24;
-const _dot = 0x2E;
-const _at = 0x40;
-const _hash = 0x23;
-const _less = 0x3C;
-const _greater = 0x3E;
-const _openParen = 0x28;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;
 const _r = 0x72;
 const _u = 0x75;
 const _x = 0x78;
-const _lookahead = 128;

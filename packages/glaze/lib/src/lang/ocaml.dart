@@ -1,6 +1,7 @@
 /// OCaml, F#, and Reason language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -57,7 +58,7 @@ final class _OcamlLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil3(_openParen, _doubleQuote, _openBrace) == s.length) {
+        s.scanUntil3(chOpenParen, chDoubleQuote, chOpenBrace) == s.length) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -84,16 +85,16 @@ final class _OcamlLexer extends Lexer {
     final len = s.length;
     var i = s.pos;
     while (i < len) {
-      final at = s.scanUntil2(_openParen, _star, i);
+      final at = s.scanUntil2(chOpenParen, chStar, i);
       if (at >= len) {
         i = len;
         break;
       }
       final c = s.unitAt(at);
-      if (c == _openParen && s.unitAt(at + 1) == _star) {
+      if (c == chOpenParen && s.unitAt(at + 1) == chStar) {
         depth++;
         i = at + 2;
-      } else if (c == _star && s.unitAt(at + 1) == _closeParen) {
+      } else if (c == chStar && s.unitAt(at + 1) == chCloseParen) {
         depth--;
         i = at + 2;
         if (depth == 0) {
@@ -121,55 +122,55 @@ final class _OcamlLexer extends Lexer {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _openParen && s.peek(1) == _star) {
-        final doc = s.peek(2) == _star && s.peek(3) != _closeParen;
+      } else if (c == chOpenParen && s.peek(1) == chStar) {
+        final doc = s.peek(2) == chStar && s.peek(3) != chCloseParen;
         s.emitLength(doc ? TokenKind.docComment : TokenKind.comment, 2);
         return s.states.node(_comment, flags: 2 | (doc ? 1 : 0));
-      } else if (c == _slash && s.peek(1) == _slash) {
-        final doc = s.peek(2) == _slash && s.peek(3) != _slash;
+      } else if (c == chSlash && s.peek(1) == chSlash) {
+        final doc = s.peek(2) == chSlash && s.peek(3) != chSlash;
         s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
-      } else if (c == _doubleQuote) {
+      } else if (c == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         final next = _stringBody(s, null);
         if (next != null) {
           return next;
         }
-      } else if (c == _openBrace) {
+      } else if (c == chOpenBrace) {
         final raw = _openRaw(s);
         if (raw != null) {
           return raw;
         }
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (c == _openBracket &&
-          (s.peek(1) == _at || s.peek(1) == _less)) {
-        final close = s.indexOfChar(_closeBracket, s.pos + 1);
+      } else if (c == chOpenBracket &&
+          (s.peek(1) == chAt || s.peek(1) == chLess)) {
+        final close = s.indexOfChar(chCloseBracket, s.pos + 1);
         s.emit(TokenKind.annotation, close < 0 ? len : close + 1);
-      } else if (c == _quote) {
+      } else if (c == chQuote) {
         if (isIdentStartUnit(s.peek(1))) {
           final idEnd = s.scanIdentifier(s.pos + 1);
-          if (idEnd < len && s.unitAt(idEnd) == _quote) {
+          if (idEnd < len && s.unitAt(idEnd) == chQuote) {
             s.emit(TokenKind.string, idEnd + 1);
           } else {
             s.emit(TokenKind.type, idEnd);
           }
-        } else if (s.peek(1) == _backslash) {
+        } else if (s.peek(1) == chBackslash) {
           final end = s.pos + 2 < len ? s.characterEnd(s.pos + 2) : len;
           s.emit(
             TokenKind.string,
-            end < len && s.unitAt(end) == _quote ? end + 1 : end,
+            end < len && s.unitAt(end) == chQuote ? end + 1 : end,
           );
-        } else if (s.peek(2) == _quote) {
+        } else if (s.peek(2) == chQuote) {
           s.emitLength(TokenKind.string, 3);
         } else {
           s.emitLength(TokenKind.punctuation, 1);
         }
-      } else if ((c == _tilde || c == _question) &&
+      } else if ((c == chTilde || c == chQuestion) &&
           isIdentStartUnit(s.peek(1))) {
         s.emit(TokenKind.variable, s.scanIdentifier(s.pos + 1));
       } else if (isIdentStartUnit(c)) {
         final start = s.pos;
         var end = s.scanWord();
-        while (end < len && s.unitAt(end) == _quote) {
+        while (end < len && s.unitAt(end) == chQuote) {
           end++;
         }
         final tag = s.lookupLastWord(_words, start, end);
@@ -190,7 +191,7 @@ final class _OcamlLexer extends Lexer {
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
         s.emitLength(TokenKind.operator, 1);
       } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 ||
-          c == _closeBrace) {
+          c == chCloseBrace) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -204,7 +205,7 @@ final class _OcamlLexer extends Lexer {
     var i = s.pos + 1;
     while (i < len && i - s.pos <= 24) {
       final u = s.unitAt(i);
-      if (u == _pipe) {
+      if (u == chBar) {
         final closer = i == s.pos + 1 ? '|}' : '|${s.substring(s.pos + 1, i)}}';
         s.emit(TokenKind.string, i + 1);
         return s.states.node(_rawString, text: closer);
@@ -220,11 +221,11 @@ final class _OcamlLexer extends Lexer {
   LexStateNode? _stringBody(TokenScanner s, LexStateNode? frame) {
     final len = s.length;
     while (!s.atEnd) {
-      s.emit(TokenKind.string, s.scanUntil2(_doubleQuote, _backslash));
+      s.emit(TokenKind.string, s.scanUntil2(chDoubleQuote, chBackslash));
       if (s.atEnd) {
         break;
       }
-      if (s.current == _doubleQuote) {
+      if (s.current == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         return frame?.parent;
       }
@@ -234,20 +235,3 @@ final class _OcamlLexer extends Lexer {
     return frame ?? s.states.node(_string);
   }
 }
-
-const _openParen = 0x28;
-const _closeParen = 0x29;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;
-const _star = 0x2A;
-const _slash = 0x2F;
-const _at = 0x40;
-const _less = 0x3C;
-const _pipe = 0x7C;
-const _tilde = 0x7E;
-const _question = 0x3F;
-const _doubleQuote = 0x22;
-const _quote = 0x27;
-const _backslash = 0x5C;

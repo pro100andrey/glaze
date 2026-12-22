@@ -2,6 +2,7 @@
 /// and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -52,12 +53,12 @@ final class _GitignoreLexer extends Lexer {
       s.emitRest(TokenKind.plain);
       return StateId.root;
     }
-    if (s.unitAt(first) == _hash) {
+    if (s.unitAt(first) == chHash) {
       s.emitRest(TokenKind.comment);
       return StateId.root;
     }
     s.emit(TokenKind.plain, first);
-    if (s.current == _bang) {
+    if (s.current == chBang) {
       s.emitLength(TokenKind.operator, 1);
     }
     var seenSpace = false;
@@ -66,25 +67,25 @@ final class _GitignoreLexer extends Lexer {
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
         seenSpace = true;
-      } else if (seenSpace && c == _at) {
+      } else if (seenSpace && c == chAt) {
         s.emit(TokenKind.annotation, _scanOwner(s, s.pos + 1));
       } else if (seenSpace) {
         _attribute(s);
-      } else if (c == _backslash) {
+      } else if (c == chBackslash) {
         final next = s.pos + 1;
         s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
-      } else if (c == _star) {
-        s.emitLength(TokenKind.operator, s.peek(1) == _star ? 2 : 1);
-      } else if (c == _question) {
+      } else if (c == chStar) {
+        s.emitLength(TokenKind.operator, s.peek(1) == chStar ? 2 : 1);
+      } else if (c == chQuestion) {
         s.emitLength(TokenKind.operator, 1);
-      } else if (c == _openBracket) {
-        final close = s.indexOfChar(_closeBracket, s.pos + 1);
+      } else if (c == chOpenBracket) {
+        final close = s.indexOfChar(chCloseBracket, s.pos + 1);
         if (close > s.pos + 1) {
           s.emit(TokenKind.regex, close + 1);
         } else {
           s.emitLength(TokenKind.punctuation, 1);
         }
-      } else if (c == _slash) {
+      } else if (c == chSlash) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emit(TokenKind.string, _scanLiteral(s, s.pos + 1));
@@ -95,7 +96,7 @@ final class _GitignoreLexer extends Lexer {
 
   static void _attribute(TokenScanner s) {
     final c = s.current;
-    if (c == _minus || c == _bang) {
+    if (c == chMinus || c == chBang) {
       s.emitLength(TokenKind.operator, 1);
       final end = _scanAttrWord(s, s.pos);
       if (end > s.pos) {
@@ -109,7 +110,7 @@ final class _GitignoreLexer extends Lexer {
       s.emitLength(TokenKind.plain, 1);
       return;
     }
-    if (s.unitAt(end) == _eq) {
+    if (s.unitAt(end) == chEquals) {
       s
         ..emit(TokenKind.key, end)
         ..emitLength(TokenKind.punctuation, 1);
@@ -129,11 +130,11 @@ int _scanLiteral(TokenScanner s, int from) {
   while (i < len) {
     final u = s.unitAt(i);
     if (isBlankUnit(u) ||
-        u == _backslash ||
-        u == _star ||
-        u == _question ||
-        u == _openBracket ||
-        u == _slash) {
+        u == chBackslash ||
+        u == chStar ||
+        u == chQuestion ||
+        u == chOpenBracket ||
+        u == chSlash) {
       break;
     }
     i++;
@@ -153,20 +154,8 @@ int _scanOwner(TokenScanner s, int from) {
 int _scanAttrWord(TokenScanner s, int from) {
   final len = s.length;
   var i = from;
-  while (i < len && !isBlankUnit(s.unitAt(i)) && s.unitAt(i) != _eq) {
+  while (i < len && !isBlankUnit(s.unitAt(i)) && s.unitAt(i) != chEquals) {
     i++;
   }
   return i;
 }
-
-const _hash = 0x23;
-const _bang = 0x21;
-const _minus = 0x2D;
-const _eq = 0x3D;
-const _at = 0x40;
-const _star = 0x2A;
-const _question = 0x3F;
-const _slash = 0x2F;
-const _backslash = 0x5C;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;

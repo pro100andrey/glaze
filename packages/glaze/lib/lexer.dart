@@ -5,6 +5,7 @@ export 'src/kernel/ascii.dart';
 export 'src/kernel/char_table.dart';
 export 'src/kernel/language.dart';
 export 'src/kernel/lexer.dart';
+export 'src/kernel/lexer_common.dart';
 export 'src/kernel/registry.dart';
 export 'src/kernel/scanner.dart';
 export 'src/kernel/state_table.dart';

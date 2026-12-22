@@ -1,6 +1,7 @@
 /// Assembly language definition and lexer (GAS, NASM, ARM, RISC-V).
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -60,20 +61,20 @@ final class _AssemblyLexer extends Lexer {
       final next = s.peek(1);
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _semicolon ||
-          c == _slash && next == _slash ||
-          c == _at && _afterBlank(s) && _commentAt(next)) {
+      } else if (c == chSemicolon ||
+          c == chSlash && next == chSlash ||
+          c == chAt && _afterBlank(s) && _commentAt(next)) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _hash && _startsComment(s)) {
+      } else if (c == chHash && _startsComment(s)) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _slash && next == _star) {
+      } else if (c == chSlash && next == chStar) {
         s.emitLength(TokenKind.comment, 2);
         if (!_closeComment(s)) {
           return s.states.state(_inComment);
         }
-      } else if (c == _doubleQuote || c == _quote) {
+      } else if (c == chDoubleQuote || c == chQuote) {
         _string(s, c);
-      } else if (c == _dot && isIdentStartUnit(next)) {
+      } else if (c == chDot && isIdentStartUnit(next)) {
         final end = _scanSymbolPart(s, s.pos);
         if (s.startsWithAt(':', end)) {
           s.emit(TokenKind.function, end + 1);
@@ -84,7 +85,8 @@ final class _AssemblyLexer extends Lexer {
       } else if (c == 0x25 && isIdentStartUnit(next)) {
         s.emit(TokenKind.variable, s.scanIdentifier(s.pos + 1));
         statement = false;
-      } else if ((c == _dollar || c == _hash) && _startsNumber(s, s.pos + 1)) {
+      } else if ((c == chDollar || c == chHash) &&
+          _startsNumber(s, s.pos + 1)) {
         s.emit(TokenKind.number, _immediateEnd(s));
         statement = false;
       } else if (isDigitUnit(c)) {
@@ -97,7 +99,7 @@ final class _AssemblyLexer extends Lexer {
         }
       } else if (isIdentStartUnit(c)) {
         statement = _name(s, statement);
-      } else if (c == _at) {
+      } else if (c == chAt) {
         s.emit(TokenKind.annotation, s.scanIdentifier(s.pos + 1));
       } else if (c == 0x2C ||
           c == 0x28 ||
@@ -144,7 +146,7 @@ final class _AssemblyLexer extends Lexer {
   void _string(TokenScanner s, int quote) {
     s.emitLength(TokenKind.string, 1);
     while (!s.atEnd) {
-      s.emit(TokenKind.string, s.scanUntil2(quote, _backslash));
+      s.emit(TokenKind.string, s.scanUntil2(quote, chBackslash));
       if (s.current == quote) {
         s.emitLength(TokenKind.string, 1);
         return;
@@ -160,11 +162,11 @@ final class _AssemblyLexer extends Lexer {
       return true;
     }
     final next = s.peek(1);
-    return next == -1 || isBlankUnit(next) || next == _hash;
+    return next == -1 || isBlankUnit(next) || next == chHash;
   }
 
   static bool _commentAt(int next) =>
-      next == -1 || isBlankUnit(next) || next == _at;
+      next == -1 || isBlankUnit(next) || next == chAt;
 
   static bool _afterBlank(TokenScanner s) {
     final before = s.peek(-1);
@@ -247,7 +249,7 @@ int _scanSymbolPart(TokenScanner s, int from) {
   var i = from;
   while (i < len) {
     final u = s.unitAt(i);
-    if (!isIdentPartUnit(u) && u != _dot && u != _dollar) {
+    if (!isIdentPartUnit(u) && u != chDot && u != chDollar) {
       break;
     }
     i++;
@@ -260,14 +262,3 @@ bool _closeComment(TokenScanner s) {
   s.emit(TokenKind.comment, close < 0 ? s.length : close + 2);
   return close >= 0;
 }
-
-const _semicolon = 0x3B;
-const _slash = 0x2F;
-const _star = 0x2A;
-const _at = 0x40;
-const _hash = 0x23;
-const _dollar = 0x24;
-const _dot = 0x2E;
-const _quote = 0x27;
-const _doubleQuote = 0x22;
-const _backslash = 0x5C;

@@ -1,6 +1,7 @@
 /// PowerShell language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -28,7 +29,10 @@ const _stringDouble = 3;
 const _stringSingle = 4;
 const _subExpr = 5;
 
-const _parens = BalancedEmbedExit(openChar: _openParen, closeChar: _closeParen);
+const _parens = BalancedEmbedExit(
+  openChar: chOpenParen,
+  closeChar: chCloseParen,
+);
 
 final _keywords = WordSet.split(
   'begin break catch class continue data do dynamicparam else elseif end enum '
@@ -54,7 +58,7 @@ final class _PowerShellLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil4(_less, _at, _doubleQuote, _quote) == s.length) {
+        s.scanUntil4(chLess, chAt, chDoubleQuote, chQuote) == s.length) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -126,7 +130,7 @@ final class _PowerShellLexer extends Lexer {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _less && s.peek(1) == _hash) {
+      } else if (c == chLess && s.peek(1) == chHash) {
         final close = s.indexFrom('#>', s.pos + 2);
         if (close >= 0) {
           s.emit(TokenKind.comment, close + 2);
@@ -134,51 +138,51 @@ final class _PowerShellLexer extends Lexer {
         }
         s.emitRest(TokenKind.comment);
         return s.states.node(_comment);
-      } else if (c == _hash) {
+      } else if (c == chHash) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _at &&
-          (s.peek(1) == _doubleQuote || s.peek(1) == _quote) &&
+      } else if (c == chAt &&
+          (s.peek(1) == chDoubleQuote || s.peek(1) == chQuote) &&
           s.skipBlanks(s.pos + 2) == len) {
-        final isDouble = s.peek(1) == _doubleQuote;
+        final isDouble = s.peek(1) == chDoubleQuote;
         s.emitRest(TokenKind.string);
         return s.states.node(isDouble ? _hereDouble : _hereSingle);
-      } else if (c == _doubleQuote) {
+      } else if (c == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         final next = _doubleBody(s, null);
         if (next != null) {
           return next;
         }
-      } else if (c == _quote) {
+      } else if (c == chQuote) {
         s.emitLength(TokenKind.string, 1);
         final next = _singleBody(s, null);
         if (next != null) {
           return next;
         }
-      } else if (c == _dollar &&
-          (isIdentStartUnit(s.peek(1)) || s.peek(1) == _question)) {
+      } else if (c == chDollar &&
+          (isIdentStartUnit(s.peek(1)) || s.peek(1) == chQuestion)) {
         final from = s.pos + 1;
-        var end = s.peek(1) == _question ? from + 1 : s.scanIdentifier(from);
+        var end = s.peek(1) == chQuestion ? from + 1 : s.scanIdentifier(from);
         if (end + 1 < len &&
-            s.unitAt(end) == _colon &&
+            s.unitAt(end) == chColon &&
             isIdentStartUnit(s.unitAt(end + 1))) {
           end = s.scanIdentifier(end + 1);
         }
         final isConst = s.hasWord(_constants, from, end);
         s.emit(isConst ? TokenKind.constant : TokenKind.variable, end);
-      } else if (c == _minus && isAlphaUnit(s.peek(1))) {
+      } else if (c == chMinus && isAlphaUnit(s.peek(1))) {
         final from = s.pos + 1;
         final end = s.scanIdentifier(from);
         s.emit(
           s.hasWord(_ops, from, end) ? TokenKind.operator : TokenKind.attribute,
           end,
         );
-      } else if (c == _openParen || c == _closeParen) {
+      } else if (c == chOpenParen || c == chCloseParen) {
         if (s.balance()) {
           return null;
         }
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (c == _openBracket) {
-        final close = s.indexOfChar(_closeBracket, s.pos + 1);
+      } else if (c == chOpenBracket) {
+        final close = s.indexOfChar(chCloseBracket, s.pos + 1);
         if (close > s.pos + 1 && isAlphaUnit(s.peek(1))) {
           s.emit(TokenKind.type, close + 1);
         } else {
@@ -199,8 +203,8 @@ final class _PowerShellLexer extends Lexer {
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
         s.emitLength(TokenKind.operator, 1);
       } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 ||
-          c == _openBrace ||
-          c == _closeBrace) {
+          c == chOpenBrace ||
+          c == chCloseBrace) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -220,25 +224,25 @@ final class _PowerShellLexer extends Lexer {
     final len = s.length;
     while (!s.atEnd) {
       final stop = stopAtQuote
-          ? s.scanUntil3(_doubleQuote, _backtick, _dollar)
-          : s.scanUntil2(_backtick, _dollar);
+          ? s.scanUntil3(chDoubleQuote, chBacktick, chDollar)
+          : s.scanUntil2(chBacktick, chDollar);
       s.emit(TokenKind.string, stop);
       if (s.atEnd) {
         break;
       }
       final c = s.current;
-      if (stopAtQuote && c == _doubleQuote) {
-        if (s.peek(1) == _doubleQuote) {
+      if (stopAtQuote && c == chDoubleQuote) {
+        if (s.peek(1) == chDoubleQuote) {
           s.emitLength(TokenKind.escape, 2);
           continue;
         }
         s.emitLength(TokenKind.string, 1);
         return frame?.parent;
       }
-      if (c == _backtick) {
+      if (c == chBacktick) {
         final next = s.pos + 1;
         s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
-      } else if (c == _dollar && s.peek(1) == _openParen) {
+      } else if (c == chDollar && s.peek(1) == chOpenParen) {
         s.emitLength(TokenKind.interpolation, 2);
         if (s.embedBalanced(this, _parens)) {
           s.emitLength(TokenKind.interpolation, 1);
@@ -250,7 +254,7 @@ final class _PowerShellLexer extends Lexer {
             inner: s.states[s.embedGuest],
           );
         }
-      } else if (c == _dollar && isIdentStartUnit(s.peek(1))) {
+      } else if (c == chDollar && isIdentStartUnit(s.peek(1))) {
         s.emit(TokenKind.variable, s.scanIdentifier(s.pos + 1));
       } else {
         s.emitLength(TokenKind.string, 1);
@@ -261,13 +265,13 @@ final class _PowerShellLexer extends Lexer {
 
   LexStateNode? _singleBody(TokenScanner s, LexStateNode? frame) {
     while (!s.atEnd) {
-      final close = s.indexOfChar(_quote);
+      final close = s.indexOfChar(chQuote);
       if (close < 0) {
         s.emitRest(TokenKind.string);
         return frame ?? s.states.node(_stringSingle);
       }
       s.emit(TokenKind.string, close);
-      if (s.peek(1) == _quote) {
+      if (s.peek(1) == chQuote) {
         s.emitLength(TokenKind.escape, 2);
       } else {
         s.emitLength(TokenKind.string, 1);
@@ -281,7 +285,7 @@ final class _PowerShellLexer extends Lexer {
 int _scanCmdlet(TokenScanner s, int from) {
   final len = s.length;
   var i = s.scanIdentifier(from);
-  if (i + 1 < len && s.unitAt(i) == _minus && isAlphaUnit(s.unitAt(i + 1))) {
+  if (i + 1 < len && s.unitAt(i) == chMinus && isAlphaUnit(s.unitAt(i + 1))) {
     i = s.scanIdentifier(i + 1);
   }
   return i;
@@ -289,26 +293,9 @@ int _scanCmdlet(TokenScanner s, int from) {
 
 bool _hasHyphen(TokenScanner s, int from, int to) {
   for (var i = from; i < to; i++) {
-    if (s.unitAt(i) == _minus) {
+    if (s.unitAt(i) == chMinus) {
       return true;
     }
   }
   return false;
 }
-
-const _hash = 0x23;
-const _at = 0x40;
-const _less = 0x3C;
-const _minus = 0x2D;
-const _colon = 0x3A;
-const _dollar = 0x24;
-const _question = 0x3F;
-const _doubleQuote = 0x22;
-const _quote = 0x27;
-const _backtick = 0x60;
-const _openParen = 0x28;
-const _closeParen = 0x29;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

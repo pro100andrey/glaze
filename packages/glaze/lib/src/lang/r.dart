@@ -1,6 +1,7 @@
 /// R and R Markdown language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -40,7 +41,7 @@ final class _RLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil2(_doubleQuote, _quote) == s.length) {
+        s.scanUntil2(chDoubleQuote, chQuote) == s.length) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -82,7 +83,7 @@ final class _RLexer extends Lexer {
       }
       var match = true;
       for (var d = 1; d <= dashes; d++) {
-        if (s.unitAt(at + d) != _minus) {
+        if (s.unitAt(at + d) != chMinus) {
           match = false;
           break;
         }
@@ -103,30 +104,31 @@ final class _RLexer extends Lexer {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _hash) {
+      } else if (c == chHash) {
         s.emitRest(
-          s.peek(1) == _quote ? TokenKind.docComment : TokenKind.comment,
+          s.peek(1) == chQuote ? TokenKind.docComment : TokenKind.comment,
         );
       } else if ((c == 0x72 || c == 0x52) &&
-          (s.peek(1) == _doubleQuote || s.peek(1) == _quote)) {
+          (s.peek(1) == chDoubleQuote || s.peek(1) == chQuote)) {
         final raw = _openRaw(s);
         if (raw != null) {
           return raw;
         }
         s.emitLength(TokenKind.plain, 1);
-      } else if (c == _doubleQuote || c == _quote) {
+      } else if (c == chDoubleQuote || c == chQuote) {
         s.emitLength(TokenKind.string, 1);
         final next = _stringBody(s, s.states.node(_string, flags: c));
         if (next != null) {
           return next;
         }
-      } else if (c == _backtick) {
-        final close = s.indexOfChar(_backtick, s.pos + 1);
+      } else if (c == chBacktick) {
+        final close = s.indexOfChar(chBacktick, s.pos + 1);
         s.emit(TokenKind.variable, close < 0 ? len : close + 1);
-      } else if (c == _percent) {
-        final close = s.indexOfChar(_percent, s.pos + 1);
+      } else if (c == chPercent) {
+        final close = s.indexOfChar(chPercent, s.pos + 1);
         s.emit(TokenKind.operator, close < 0 ? s.pos + 1 : close + 1);
-      } else if (isIdentStartUnit(c) || (c == _dot && isAlphaUnit(s.peek(1)))) {
+      } else if (isIdentStartUnit(c) ||
+          (c == chDot && isAlphaUnit(s.peek(1)))) {
         final start = s.pos;
         final end = _scanRIdent(s, start);
         final TokenKind kind;
@@ -135,22 +137,22 @@ final class _RLexer extends Lexer {
         } else if (s.hasWord(_constants, start, end)) {
           kind = TokenKind.constant;
         } else if (end + 1 < len &&
-            s.unitAt(end) == _colon &&
-            s.unitAt(end + 1) == _colon) {
+            s.unitAt(end) == chColon &&
+            s.unitAt(end + 1) == chColon) {
           kind = TokenKind.namespace;
-        } else if (end < len && s.unitAt(end) == _openParen) {
+        } else if (end < len && s.unitAt(end) == chOpenParen) {
           kind = TokenKind.function;
         } else {
           kind = TokenKind.plain;
         }
         s.emit(kind, end);
-      } else if (isDigitUnit(c) || (c == _dot && isDigitUnit(s.peek(1)))) {
+      } else if (isDigitUnit(c) || (c == chDot && isDigitUnit(s.peek(1)))) {
         s.emit(TokenKind.number, s.numberEnd());
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
         s.emitLength(TokenKind.operator, 1);
       } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 ||
-          c == _openBrace ||
-          c == _closeBrace) {
+          c == chOpenBrace ||
+          c == chCloseBrace) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -164,7 +166,7 @@ final class _RLexer extends Lexer {
     final quote = s.peek(1);
     final dashesStart = s.pos + 2;
     var i = dashesStart;
-    while (i < len && s.unitAt(i) == _minus) {
+    while (i < len && s.unitAt(i) == chMinus) {
       i++;
     }
     if (i >= len) {
@@ -193,7 +195,7 @@ final class _RLexer extends Lexer {
     final quote = frame.flags;
     final len = s.length;
     while (!s.atEnd) {
-      s.emit(TokenKind.string, s.scanUntil2(quote, _backslash));
+      s.emit(TokenKind.string, s.scanUntil2(quote, chBackslash));
       if (s.atEnd) {
         break;
       }
@@ -213,7 +215,7 @@ int _scanRIdent(TokenScanner s, int from) {
   var i = from;
   while (i < len) {
     final u = s.unitAt(i);
-    if (isIdentPartUnit(u) || u == _dot) {
+    if (isIdentPartUnit(u) || u == chDot) {
       i++;
     } else {
       break;
@@ -228,16 +230,3 @@ int _rawClose(int open) => switch (open) {
   0x7B => 0x7D,
   _ => -1,
 };
-
-const _hash = 0x23;
-const _dot = 0x2E;
-const _minus = 0x2D;
-const _percent = 0x25;
-const _colon = 0x3A;
-const _doubleQuote = 0x22;
-const _quote = 0x27;
-const _backtick = 0x60;
-const _backslash = 0x5C;
-const _openParen = 0x28;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

@@ -2,6 +2,7 @@
 /// `go.work.sum`).
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -35,25 +36,25 @@ final class _GomodLexer extends Lexer {
     while (i < len) {
       final c = s.unitAt(i);
       if (isBlankUnit(c) ||
-          c == _comma ||
-          c == _openBracket ||
-          c == _closeBracket) {
+          c == chComma ||
+          c == chOpenBracket ||
+          c == chCloseBracket) {
         i++;
-      } else if (c == _openParen) {
+      } else if (c == chOpenParen) {
         block = true;
         i++;
-      } else if (c == _closeParen) {
+      } else if (c == chCloseParen) {
         block = false;
         i++;
-      } else if (c == _slash && s.unitAt(i + 1) == _slash) {
+      } else if (c == chSlash && s.unitAt(i + 1) == chSlash) {
         break;
-      } else if (c == _doubleQuote || c == _backtick) {
+      } else if (c == chDoubleQuote || c == chBacktick) {
         i++;
         while (i < len && s.unitAt(i) != c) {
-          i += c == _doubleQuote && s.unitAt(i) == _backslash ? 2 : 1;
+          i += c == chDoubleQuote && s.unitAt(i) == chBackslash ? 2 : 1;
         }
         i++;
-      } else if (c == _equals && s.unitAt(i + 1) == _greater) {
+      } else if (c == chEquals && s.unitAt(i + 1) == chGreater) {
         i += 2;
       } else {
         i = _scanWordEnd(s, i);
@@ -69,28 +70,28 @@ final class _GomodLexer extends Lexer {
     while (!s.atEnd) {
       final c = s.current;
       if (isBlankUnit(c) ||
-          c == _comma ||
-          c == _openBracket ||
-          c == _closeBracket) {
+          c == chComma ||
+          c == chOpenBracket ||
+          c == chCloseBracket) {
         s.emitLength(TokenKind.plain, 1);
-      } else if (c == _openParen) {
+      } else if (c == chOpenParen) {
         block = true;
         first = false;
         s.emitLength(TokenKind.plain, 1);
-      } else if (c == _closeParen) {
+      } else if (c == chCloseParen) {
         block = false;
         s.emitLength(TokenKind.plain, 1);
-      } else if (c == _slash && s.peek(1) == _slash) {
+      } else if (c == chSlash && s.peek(1) == chSlash) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _doubleQuote || c == _backtick) {
+      } else if (c == chDoubleQuote || c == chBacktick) {
         var i = s.pos + 1;
         final len = s.length;
         while (i < len && s.unitAt(i) != c) {
-          i += c == _doubleQuote && s.unitAt(i) == _backslash ? 2 : 1;
+          i += c == chDoubleQuote && s.unitAt(i) == chBackslash ? 2 : 1;
         }
         s.emit(TokenKind.string, i < len ? i + 1 : len);
         first = false;
-      } else if (c == _equals && s.peek(1) == _greater) {
+      } else if (c == chEquals && s.peek(1) == chGreater) {
         s.emitLength(TokenKind.punctuation, 2);
         first = false;
       } else {
@@ -119,13 +120,13 @@ final class _GomodLexer extends Lexer {
     while (i < len) {
       final c = s.unitAt(i);
       if (isBlankUnit(c) ||
-          c == _openParen ||
-          c == _closeParen ||
-          c == _comma ||
-          c == _doubleQuote ||
-          c == _backtick ||
-          c == _openBracket ||
-          c == _closeBracket) {
+          c == chOpenParen ||
+          c == chCloseParen ||
+          c == chComma ||
+          c == chDoubleQuote ||
+          c == chBacktick ||
+          c == chOpenBracket ||
+          c == chCloseBracket) {
         break;
       }
       i++;
@@ -146,17 +147,6 @@ final class _GomodLexer extends Lexer {
   }
 }
 
-const _slash = 0x2F;
-const _openParen = 0x28;
-const _closeParen = 0x29;
-const _comma = 0x2C;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;
-const _equals = 0x3D;
-const _greater = 0x3E;
-const _doubleQuote = 0x22;
-const _backtick = 0x60;
-const _backslash = 0x5C;
 const _v = 0x76;
 const _g = 0x67;
 const _o = 0x6F;

@@ -1,6 +1,7 @@
 /// Elixir and HEEx/LEEx template language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -30,7 +31,10 @@ const _triple = 2;
 const _doc = 4;
 const _allowInterp = 8;
 
-const _braces = BalancedEmbedExit(openChar: _openBrace, closeChar: _closeBrace);
+const _braces = BalancedEmbedExit(
+  openChar: chOpenBrace,
+  closeChar: chCloseBrace,
+);
 
 const _kwBit = 1;
 const _constBit = 2;
@@ -57,7 +61,7 @@ final class _ElixirLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil3(_doubleQuote, _quote, _tilde) == s.length) {
+        s.scanUntil3(chDoubleQuote, chQuote, chTilde) == s.length) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -115,22 +119,22 @@ final class _ElixirLexer extends Lexer {
       }
       final expectDoc = docNext;
       docNext = false;
-      if (c == _hash) {
+      if (c == chHash) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _at && isIdentStartUnit(s.peek(1))) {
+      } else if (c == chAt && isIdentStartUnit(s.peek(1))) {
         final from = s.pos + 1;
         final end = s.scanIdentifier(from);
         docNext = s.hasWord(_docAttrs, from, end);
         s.emit(TokenKind.annotation, end);
-      } else if (c == _tilde && isAlphaUnit(s.peek(1))) {
+      } else if (c == chTilde && isAlphaUnit(s.peek(1))) {
         final res = _openSigil(s, expectDoc);
         if (res != null) {
           return (res, false);
         }
-      } else if (c == _doubleQuote || c == _quote) {
+      } else if (c == chDoubleQuote || c == chQuote) {
         final triple = s.peek(1) == c && s.peek(2) == c;
         final flags =
-            (c == _doubleQuote ? _double : 0) |
+            (c == chDoubleQuote ? _double : 0) |
             (triple ? _triple : 0) |
             (expectDoc ? _doc : 0) |
             _allowInterp;
@@ -141,14 +145,14 @@ final class _ElixirLexer extends Lexer {
         if (next != null) {
           return (next, false);
         }
-      } else if (c == _colon && isIdentStartUnit(s.peek(1))) {
+      } else if (c == chColon && isIdentStartUnit(s.peek(1))) {
         s.emit(TokenKind.constant, _scanAtomEnd(s, s.pos + 1));
-      } else if (c == _question && s.pos + 1 < len) {
-        final end = s.peek(1) == _backslash
+      } else if (c == chQuestion && s.pos + 1 < len) {
+        final end = s.peek(1) == chBackslash
             ? (s.pos + 2 < len ? s.characterEnd(s.pos + 2) : len)
             : s.characterEnd(s.pos + 1);
         s.emit(TokenKind.number, end);
-      } else if (c == _openBrace || c == _closeBrace) {
+      } else if (c == chOpenBrace || c == chCloseBrace) {
         if (s.balance()) {
           return (null, false);
         }
@@ -157,10 +161,10 @@ final class _ElixirLexer extends Lexer {
         final start = s.pos;
         final end = s.scanWord();
         final next = end < len ? s.unitAt(end) : -1;
-        final after = next == _question || next == _bang ? end + 1 : end;
+        final after = next == chQuestion || next == chBang ? end + 1 : end;
         if (after < len &&
-            s.unitAt(after) == _colon &&
-            s.unitAt(after + 1) != _colon) {
+            s.unitAt(after) == chColon &&
+            s.unitAt(after + 1) != chColon) {
           s.emit(TokenKind.key, after + 1);
         } else {
           final tag = s.lookupLastWord(_words, start, end);
@@ -171,7 +175,7 @@ final class _ElixirLexer extends Lexer {
             kind = TokenKind.keyword;
           } else if ((s.wordFlags & wordStartsUpper) != 0) {
             kind = TokenKind.type;
-          } else if (after < len && s.unitAt(after) == _openParen) {
+          } else if (after < len && s.unitAt(after) == chOpenParen) {
             kind = TokenKind.function;
           } else {
             kind = TokenKind.plain;
@@ -200,7 +204,7 @@ final class _ElixirLexer extends Lexer {
       return null;
     }
     final triple =
-        (open == _doubleQuote || open == _quote) &&
+        (open == chDoubleQuote || open == chQuote) &&
         s.peek(3) == open &&
         s.peek(4) == open;
     final interp = isLowerUnit(letter) ? _allowInterp : 0;
@@ -216,12 +220,12 @@ final class _ElixirLexer extends Lexer {
 
   LexStateNode? _stringBody(TokenScanner s, LexStateNode frame) {
     final f = frame.flags;
-    final quote = (f & _double) != 0 ? _doubleQuote : _quote;
+    final quote = (f & _double) != 0 ? chDoubleQuote : chQuote;
     final triple = (f & _triple) != 0;
     final kind = (f & _doc) != 0 ? TokenKind.docComment : TokenKind.string;
     final len = s.length;
     while (!s.atEnd) {
-      s.emit(kind, s.scanUntil3(quote, _backslash, _hash));
+      s.emit(kind, s.scanUntil3(quote, chBackslash, chHash));
       if (s.atEnd) {
         break;
       }
@@ -236,10 +240,10 @@ final class _ElixirLexer extends Lexer {
           return frame.parent;
         }
         s.emitLength(kind, 1);
-      } else if (c == _backslash) {
+      } else if (c == chBackslash) {
         final next = s.pos + 1;
         s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
-      } else if (c == _hash && s.peek(1) == _openBrace) {
+      } else if (c == chHash && s.peek(1) == chOpenBrace) {
         s.emitLength(TokenKind.interpolation, 2);
         if (s.embedBalanced(this, _braces)) {
           s.emitLength(TokenKind.interpolation, 1);
@@ -267,8 +271,8 @@ final class _ElixirLexer extends Lexer {
     final len = s.length;
     while (!s.atEnd) {
       final stop = interp
-          ? s.scanUntil3(close, _backslash, _hash)
-          : s.scanUntil2(close, _backslash);
+          ? s.scanUntil3(close, chBackslash, chHash)
+          : s.scanUntil2(close, chBackslash);
       s.emit(kind, stop);
       if (s.atEnd) {
         break;
@@ -286,10 +290,10 @@ final class _ElixirLexer extends Lexer {
           return frame.parent;
         }
         s.emitLength(kind, 1);
-      } else if (c == _backslash) {
+      } else if (c == chBackslash) {
         final next = s.pos + 1;
         s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
-      } else if (interp && c == _hash && s.peek(1) == _openBrace) {
+      } else if (interp && c == chHash && s.peek(1) == chOpenBrace) {
         s.emitLength(TokenKind.interpolation, 2);
         if (s.embedBalanced(this, _braces)) {
           s.emitLength(TokenKind.interpolation, 1);
@@ -320,21 +324,8 @@ int _sigilClose(int open) => switch (open) {
 
 int _scanAtomEnd(TokenScanner s, int from) {
   var i = s.scanIdentifier(from);
-  if (i < s.length && (s.unitAt(i) == _question || s.unitAt(i) == _bang)) {
+  if (i < s.length && (s.unitAt(i) == chQuestion || s.unitAt(i) == chBang)) {
     i++;
   }
   return i;
 }
-
-const _hash = 0x23;
-const _at = 0x40;
-const _tilde = 0x7E;
-const _colon = 0x3A;
-const _question = 0x3F;
-const _bang = 0x21;
-const _doubleQuote = 0x22;
-const _quote = 0x27;
-const _backslash = 0x5C;
-const _openParen = 0x28;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

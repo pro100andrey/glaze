@@ -1,6 +1,7 @@
 /// Nix expression language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -24,7 +25,10 @@ const _doubleString = 1;
 const _indentedString = 2;
 const _interp = 3;
 
-const _braces = BalancedEmbedExit(openChar: _openBrace, closeChar: _closeBrace);
+const _braces = BalancedEmbedExit(
+  openChar: chOpenBrace,
+  closeChar: chCloseBrace,
+);
 
 final _keywords = WordSet.split(
   'assert else if in inherit let or rec then with',
@@ -38,7 +42,7 @@ final class _NixLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil3(_slash, _doubleQuote, _quote) == s.length) {
+        s.scanUntil3(chSlash, chDoubleQuote, chQuote) == s.length) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -90,9 +94,9 @@ final class _NixLexer extends Lexer {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _hash) {
+      } else if (c == chHash) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _slash && s.peek(1) == _star) {
+      } else if (c == chSlash && s.peek(1) == chStar) {
         final close = s.indexFrom('*/', s.pos + 2);
         if (close >= 0) {
           s.emit(TokenKind.comment, close + 2);
@@ -100,29 +104,29 @@ final class _NixLexer extends Lexer {
         }
         s.emitRest(TokenKind.comment);
         return s.states.node(_comment);
-      } else if (c == _doubleQuote) {
+      } else if (c == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         final next = _stringBody(s, null);
         if (next != null) {
           return next;
         }
-      } else if (c == _quote && s.peek(1) == _quote) {
+      } else if (c == chQuote && s.peek(1) == chQuote) {
         s.emitLength(TokenKind.string, 2);
         final next = _indentedBody(s, null);
         if (next != null) {
           return next;
         }
-      } else if (c == _less && isIdentStartUnit(s.peek(1))) {
+      } else if (c == chLess && isIdentStartUnit(s.peek(1))) {
         final close = _searchPathEnd(s, s.pos + 1);
         if (close > 0) {
           s.emit(TokenKind.string, close + 1);
         } else {
           s.emitLength(TokenKind.operator, 1);
         }
-      } else if ((c == _dot && s.peek(1) == _slash) ||
-          (c == _dot && s.peek(1) == _dot && s.peek(2) == _slash)) {
+      } else if ((c == chDot && s.peek(1) == chSlash) ||
+          (c == chDot && s.peek(1) == chDot && s.peek(2) == chSlash)) {
         s.emit(TokenKind.string, _pathEnd(s, s.pos));
-      } else if (c == _openBrace || c == _closeBrace) {
+      } else if (c == chOpenBrace || c == chCloseBrace) {
         if (s.balance()) {
           return null;
         }
@@ -131,7 +135,7 @@ final class _NixLexer extends Lexer {
         final start = s.pos;
         final end = _scanIdent(s, start);
         final after = s.skipBlanks(end);
-        final member = s.peek(-1) == _dot;
+        final member = s.peek(-1) == chDot;
         final TokenKind kind;
         if (member) {
           kind = TokenKind.property;
@@ -140,8 +144,8 @@ final class _NixLexer extends Lexer {
         } else if (s.hasWord(_constants, start, end)) {
           kind = TokenKind.constant;
         } else if (after < len &&
-            s.unitAt(after) == _equals &&
-            s.unitAt(after + 1) != _equals) {
+            s.unitAt(after) == chEquals &&
+            s.unitAt(after + 1) != chEquals) {
           kind = TokenKind.key;
         } else {
           kind = TokenKind.plain;
@@ -163,19 +167,22 @@ final class _NixLexer extends Lexer {
   LexStateNode? _stringBody(TokenScanner s, LexStateNode? frame) {
     final len = s.length;
     while (!s.atEnd) {
-      s.emit(TokenKind.string, s.scanUntil3(_doubleQuote, _backslash, _dollar));
+      s.emit(
+        TokenKind.string,
+        s.scanUntil3(chDoubleQuote, chBackslash, chDollar),
+      );
       if (s.atEnd) {
         break;
       }
       final c = s.current;
-      if (c == _doubleQuote) {
+      if (c == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         return frame?.parent;
       }
-      if (c == _backslash) {
+      if (c == chBackslash) {
         final next = s.pos + 1;
         s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
-      } else if (c == _dollar && s.peek(1) == _openBrace) {
+      } else if (c == chDollar && s.peek(1) == chOpenBrace) {
         s.emitLength(TokenKind.interpolation, 2);
         if (s.embedBalanced(this, _braces)) {
           s.emitLength(TokenKind.interpolation, 1);
@@ -197,23 +204,23 @@ final class _NixLexer extends Lexer {
   LexStateNode? _indentedBody(TokenScanner s, LexStateNode? frame) {
     final len = s.length;
     while (!s.atEnd) {
-      s.emit(TokenKind.string, s.scanUntil2(_quote, _dollar));
+      s.emit(TokenKind.string, s.scanUntil2(chQuote, chDollar));
       if (s.atEnd) {
         break;
       }
       final c = s.current;
-      if (c == _quote && s.peek(1) == _quote) {
+      if (c == chQuote && s.peek(1) == chQuote) {
         final third = s.peek(2);
-        if (third == _quote || third == _dollar) {
+        if (third == chQuote || third == chDollar) {
           s.emitLength(TokenKind.escape, 3);
-        } else if (third == _backslash) {
+        } else if (third == chBackslash) {
           final end = s.pos + 3 < len ? s.characterEnd(s.pos + 3) : len;
           s.emit(TokenKind.escape, end);
         } else {
           s.emitLength(TokenKind.string, 2);
           return frame?.parent;
         }
-      } else if (c == _dollar && s.peek(1) == _openBrace) {
+      } else if (c == chDollar && s.peek(1) == chOpenBrace) {
         s.emitLength(TokenKind.interpolation, 2);
         if (s.embedBalanced(this, _braces)) {
           s.emitLength(TokenKind.interpolation, 1);
@@ -238,7 +245,7 @@ int _scanIdent(TokenScanner s, int from) {
   var i = from;
   while (i < len) {
     final u = s.unitAt(i);
-    if (isIdentPartUnit(u) || u == _minus || u == _quote) {
+    if (isIdentPartUnit(u) || u == chMinus || u == chQuote) {
       i++;
     } else {
       break;
@@ -251,14 +258,14 @@ int _searchPathEnd(TokenScanner s, int from) {
   final len = s.length;
   for (var i = from; i < len; i++) {
     final u = s.unitAt(i);
-    if (u == _greater) {
+    if (u == chGreater) {
       return i;
     }
     if (!isIdentPartUnit(u) &&
-        u != _dot &&
-        u != _slash &&
-        u != _minus &&
-        u != _plus) {
+        u != chDot &&
+        u != chSlash &&
+        u != chMinus &&
+        u != chPlus) {
       return -1;
     }
   }
@@ -270,7 +277,7 @@ int _pathEnd(TokenScanner s, int from) {
   var i = from;
   while (i < len) {
     final u = s.unitAt(i);
-    if (isIdentPartUnit(u) || u == _dot || u == _slash || u == _minus) {
+    if (isIdentPartUnit(u) || u == chDot || u == chSlash || u == chMinus) {
       i++;
     } else {
       break;
@@ -278,19 +285,3 @@ int _pathEnd(TokenScanner s, int from) {
   }
   return i;
 }
-
-const _hash = 0x23;
-const _slash = 0x2F;
-const _star = 0x2A;
-const _doubleQuote = 0x22;
-const _quote = 0x27;
-const _backslash = 0x5C;
-const _dollar = 0x24;
-const _dot = 0x2E;
-const _minus = 0x2D;
-const _plus = 0x2B;
-const _less = 0x3C;
-const _greater = 0x3E;
-const _equals = 0x3D;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

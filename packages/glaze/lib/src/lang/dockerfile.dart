@@ -1,6 +1,7 @@
 /// Dockerfile and Containerfile language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -68,7 +69,7 @@ final class _HeredocEnd extends RawEmbedExit {
   int findExit(TokenScanner s, int from, int limit, LexStateNode hostFrame) {
     var start = 0;
     if (hostFrame.flags & _stripTabs != 0) {
-      while (start < s.length && s.unitAt(start) == _tab) {
+      while (start < s.length && s.unitAt(start) == chTab) {
         start++;
       }
     }
@@ -145,7 +146,7 @@ final class _Line {
     _lead = scanner.skipBlanks(0);
   }
 
-  int get _escape => tick ? _backtick : _backslash;
+  int get _escape => tick ? chBacktick : chBackslash;
 
   LexStateNode? get _idle => tick ? s.states.node(_ticks) : null;
 
@@ -162,7 +163,7 @@ final class _Line {
     if (p >= s.length) {
       return _idle;
     }
-    if (s.unitAt(p) == _hash) {
+    if (s.unitAt(p) == chHash) {
       _comment(p);
       return _idle;
     }
@@ -177,14 +178,14 @@ final class _Line {
     final after = s.skipBlanks(j);
     final isDirective =
         after < s.length &&
-        s.unitAt(after) == _equals &&
+        s.unitAt(after) == chEquals &&
         ((nameLen == 6 && s.hasLowerAt('syntax', nameStart)) ||
             (nameLen == 6 && s.hasLowerAt('escape', nameStart)) ||
             (nameLen == 5 && s.hasLowerAt('check', nameStart)));
     if (isDirective) {
       if (nameLen == 6 && s.hasLowerAt('escape', nameStart)) {
         final val = s.skipBlanks(after + 1);
-        if (val < s.length && s.unitAt(val) == _backtick) {
+        if (val < s.length && s.unitAt(val) == chBacktick) {
           tick = true;
         }
       }
@@ -234,16 +235,16 @@ final class _Line {
     while (true) {
       j = s.skipBlanks(j);
       if (j + 2 < len &&
-          s.unitAt(j) == _minus &&
-          s.unitAt(j + 1) == _minus &&
+          s.unitAt(j) == chMinus &&
+          s.unitAt(j + 1) == chMinus &&
           isIdentStartUnit(s.unitAt(j + 2))) {
         var k = j + 2;
         while (k < len &&
-            (isIdentPartUnit(s.unitAt(k)) || s.unitAt(k) == _minus)) {
+            (isIdentPartUnit(s.unitAt(k)) || s.unitAt(k) == chMinus)) {
           k++;
         }
         s.put(TokenKind.key, j, k);
-        if (k < len && s.unitAt(k) == _equals) {
+        if (k < len && s.unitAt(k) == chEquals) {
           s.put(TokenKind.punctuation, k, k + 1);
           k++;
           var stop = k;
@@ -299,7 +300,7 @@ final class _Line {
     if (j >= s.length) {
       return _end(_shell, heredocs: heredocs);
     }
-    final isJson = s.unitAt(j) == _openBracket;
+    final isJson = s.unitAt(j) == chOpenBracket;
     final guest = s.registry.byName(isJson ? 'json' : 'bash');
     if (guest == null || guest == Language.plain) {
       _wordsScan(j, false);
@@ -361,7 +362,7 @@ final class _Line {
     var j = 0;
     final limit = s.length - 2;
     while (j < limit) {
-      if (s.unitAt(j) == _less && s.unitAt(j + 1) == _less) {
+      if (s.unitAt(j) == chLess && s.unitAt(j + 1) == chLess) {
         final open = _heredocAt(j);
         if (open == null) {
           j += 2;
@@ -399,22 +400,22 @@ final class _Line {
       return null;
     }
     var k = at + 2;
-    if (k < len && s.unitAt(k) == _less) {
+    if (k < len && s.unitAt(k) == chLess) {
       return null;
     }
-    final tabs = k < len && s.unitAt(k) == _minus;
+    final tabs = k < len && s.unitAt(k) == chMinus;
     if (tabs) {
       k++;
     }
     final quote =
-        k < len && (s.unitAt(k) == _quote || s.unitAt(k) == _doubleQuote)
+        k < len && (s.unitAt(k) == chQuote || s.unitAt(k) == chDoubleQuote)
         ? s.unitAt(k)
         : -1;
     if (quote != -1) {
       k++;
     }
     final start = k;
-    while (k < len && (isIdentPartUnit(s.unitAt(k)) || s.unitAt(k) == _dot)) {
+    while (k < len && (isIdentPartUnit(s.unitAt(k)) || s.unitAt(k) == chDot)) {
       k++;
     }
     if (k == start) {
@@ -430,7 +431,7 @@ final class _Line {
   LexStateNode? continued(LexStateNode frame) {
     final kind = frame.flags & _kinds;
     final p = s.skipBlanks();
-    if (p >= s.length || s.unitAt(p) == _hash) {
+    if (p >= s.length || s.unitAt(p) == chHash) {
       s.put(TokenKind.comment, p, s.length);
       return frame;
     }
@@ -457,7 +458,7 @@ final class _Line {
       }
       return next;
     }
-    final start = frame.flags & _stripTabs != 0 ? s.scanRunOf(_tab) : 0;
+    final start = frame.flags & _stripTabs != 0 ? s.scanRunOf(chTab) : 0;
     s.emitRest(TokenKind.string);
     return s.length - start == frame.text.length &&
             s.startsWithAt(frame.text, start)
@@ -476,34 +477,34 @@ final class _Line {
         j++;
         continue;
       }
-      if (c == _hash && _lead == j) {
+      if (c == chHash && _lead == j) {
         s.put(TokenKind.comment, j, stop);
         return;
       }
-      if (c == _doubleQuote || c == _quote) {
+      if (c == chDoubleQuote || c == chQuote) {
         j = _string(j, stop, c);
-      } else if (c == _dollar) {
+      } else if (c == chDollar) {
         j = _variable(j, stop);
       } else {
         var k = j;
         while (k < stop) {
           final d = s.unitAt(k);
           if (isBlankUnit(d) ||
-              d == _doubleQuote ||
-              d == _quote ||
-              d == _dollar ||
+              d == chDoubleQuote ||
+              d == chQuote ||
+              d == chDollar ||
               d == _escape ||
-              wantKeys && d == _equals) {
+              wantKeys && d == chEquals) {
             break;
           }
           k++;
         }
         if (k == j) {
-          if (c == _equals) {
+          if (c == chEquals) {
             s.put(TokenKind.punctuation, j, j + 1);
           }
           k = j + 1;
-        } else if (wantKeys && k < stop && s.unitAt(k) == _equals) {
+        } else if (wantKeys && k < stop && s.unitAt(k) == chEquals) {
           s.put(TokenKind.key, j, k);
         } else if (wantKeys && isFirst) {
           s.put(TokenKind.key, j, k);
@@ -534,12 +535,12 @@ final class _Line {
         j++;
         break;
       }
-      if (quote == _doubleQuote && c == _backslash && j + 1 < to) {
+      if (quote == chDoubleQuote && c == chBackslash && j + 1 < to) {
         s.put(TokenKind.string, from, j);
         final stop = s.characterEnd(j + 1);
         s.put(TokenKind.escape, j, stop);
         j = stop;
-      } else if (quote == _doubleQuote && c == _dollar) {
+      } else if (quote == chDoubleQuote && c == chDollar) {
         final stop = _variableEnd(j, to);
         if (stop == j + 1) {
           j++;
@@ -567,14 +568,14 @@ final class _Line {
 
   int _variableEnd(int at, int to) {
     final next = at + 1 < to ? s.unitAt(at + 1) : -1;
-    if (next == _openBrace) {
+    if (next == chOpenBrace) {
       var j = at + 2;
       var depth = 1;
       while (j < to && depth > 0) {
         final c = s.unitAt(j);
-        if (c == _openBrace) {
+        if (c == chOpenBrace) {
           depth++;
-        } else if (c == _closeBrace) {
+        } else if (c == chCloseBrace) {
           depth--;
         }
         j++;
@@ -596,18 +597,3 @@ int _scanLetters(TokenScanner s, int from) {
   }
   return i;
 }
-
-const _hash = 0x23;
-const _dollar = 0x24;
-const _backslash = 0x5C;
-const _backtick = 0x60;
-const _equals = 0x3D;
-const _minus = 0x2D;
-const _less = 0x3C;
-const _tab = 0x09;
-const _quote = 0x27;
-const _doubleQuote = 0x22;
-const _openBracket = 0x5B;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;
-const _dot = 0x2E;

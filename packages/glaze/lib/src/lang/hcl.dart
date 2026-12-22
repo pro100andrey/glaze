@@ -1,6 +1,7 @@
 /// HCL, Terraform, Nomad, and Packer language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -24,7 +25,10 @@ const _string = 1;
 const _interp = 2;
 const _heredoc = 3; // flags: 1 for indented <<-
 
-const _braces = BalancedEmbedExit(openChar: _openBrace, closeChar: _closeBrace);
+const _braces = BalancedEmbedExit(
+  openChar: chOpenBrace,
+  closeChar: chCloseBrace,
+);
 
 const _kwBit = 1;
 const _typeBit = 2;
@@ -52,7 +56,7 @@ final class _HclLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil3(_slash, _doubleQuote, _less) == s.length) {
+        s.scanUntil3(chSlash, chDoubleQuote, chLess) == s.length) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -119,13 +123,13 @@ final class _HclLexer extends Lexer {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _hash) {
+      } else if (c == chHash) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _slash) {
+      } else if (c == chSlash) {
         final next = s.peek(1);
-        if (next == _slash) {
+        if (next == chSlash) {
           s.emitRest(TokenKind.comment);
-        } else if (next == _star) {
+        } else if (next == chStar) {
           final close = s.indexFrom('*/', s.pos + 2);
           if (close >= 0) {
             s.emit(TokenKind.comment, close + 2);
@@ -136,14 +140,14 @@ final class _HclLexer extends Lexer {
         } else {
           s.emitLength(TokenKind.operator, 1);
         }
-      } else if (c == _doubleQuote) {
+      } else if (c == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         final next = _stringBody(s, null);
         if (next != null) {
           return next;
         }
-      } else if (c == _less && s.peek(1) == _less) {
-        final indented = s.peek(2) == _minus;
+      } else if (c == chLess && s.peek(1) == chLess) {
+        final indented = s.peek(2) == chMinus;
         final from = s.pos + (indented ? 3 : 2);
         final end = s.scanFlags(charIdentPart, from);
         if (end > from && s.skipBlanks(end) == len) {
@@ -156,7 +160,7 @@ final class _HclLexer extends Lexer {
           );
         }
         s.emitLength(TokenKind.operator, indented ? 3 : 2);
-      } else if (c == _openBrace || c == _closeBrace) {
+      } else if (c == chOpenBrace || c == chCloseBrace) {
         if (s.balance()) {
           return null;
         }
@@ -165,11 +169,11 @@ final class _HclLexer extends Lexer {
         final start = s.pos;
         final end = s.scanWord();
         final after = s.skipBlanks(end);
-        final member = s.peek(-1) == _dot && s.peek(-2) != _dot;
+        final member = s.peek(-1) == chDot && s.peek(-2) != chDot;
         final tag = member ? 0 : s.lookupLastWord(_words, start, end);
         final TokenKind kind;
         if (member) {
-          kind = end < len && s.unitAt(end) == _openParen
+          kind = end < len && s.unitAt(end) == chOpenParen
               ? TokenKind.function
               : TokenKind.property;
         } else if ((tag & _constBit) != 0) {
@@ -178,11 +182,11 @@ final class _HclLexer extends Lexer {
           kind = TokenKind.keyword;
         } else if ((tag & _typeBit) != 0) {
           kind = TokenKind.type;
-        } else if (end < len && s.unitAt(end) == _openParen) {
+        } else if (end < len && s.unitAt(end) == chOpenParen) {
           kind = TokenKind.function;
         } else if (after < len &&
-            s.unitAt(after) == _equals &&
-            s.unitAt(after + 1) != _equals) {
+            s.unitAt(after) == chEquals &&
+            s.unitAt(after + 1) != chEquals) {
           kind = TokenKind.key;
         } else {
           kind = TokenKind.plain;
@@ -206,24 +210,25 @@ final class _HclLexer extends Lexer {
     while (!s.atEnd) {
       s.emit(
         TokenKind.string,
-        s.scanUntil4(_doubleQuote, _backslash, _dollar, _percent),
+        s.scanUntil4(chDoubleQuote, chBackslash, chDollar, chPercent),
       );
       if (s.atEnd) {
         break;
       }
       final c = s.current;
-      if (c == _doubleQuote) {
+      if (c == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         return frame?.parent;
       }
-      if (c == _backslash) {
+      if (c == chBackslash) {
         final next = s.pos + 1;
         s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
-      } else if ((c == _dollar || c == _percent) &&
+      } else if ((c == chDollar || c == chPercent) &&
           s.peek(1) == c &&
-          s.peek(2) == _openBrace) {
+          s.peek(2) == chOpenBrace) {
         s.emitLength(TokenKind.escape, 3);
-      } else if ((c == _dollar || c == _percent) && s.peek(1) == _openBrace) {
+      } else if ((c == chDollar || c == chPercent) &&
+          s.peek(1) == chOpenBrace) {
         s.emitLength(TokenKind.interpolation, 2);
         if (s.embedBalanced(this, _braces)) {
           s.emitLength(TokenKind.interpolation, 1);
@@ -242,18 +247,3 @@ final class _HclLexer extends Lexer {
     return frame;
   }
 }
-
-const _hash = 0x23;
-const _slash = 0x2F;
-const _star = 0x2A;
-const _doubleQuote = 0x22;
-const _backslash = 0x5C;
-const _dollar = 0x24;
-const _percent = 0x25;
-const _less = 0x3C;
-const _minus = 0x2D;
-const _dot = 0x2E;
-const _equals = 0x3D;
-const _openParen = 0x28;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

@@ -2,6 +2,7 @@
 /// resumption).
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -73,7 +74,10 @@ final _words = WordTable.combine(
   caseless: true,
 );
 
-const _braces = BalancedEmbedExit(openChar: _openBrace, closeChar: _closeBrace);
+const _braces = BalancedEmbedExit(
+  openChar: chOpenBrace,
+  closeChar: chCloseBrace,
+);
 
 final class _OpenTag extends RawEmbedExit {
   const _OpenTag();
@@ -163,57 +167,57 @@ final class _PhpLexer extends Lexer {
       }
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _question && next == _greater) {
+      } else if (c == chQuestion && next == chGreater) {
         s.emitLength(TokenKind.macro, 2);
         return _below(frame.parent, s);
-      } else if (c == _slash && next == _slash ||
-          c == _hash && next != _openBracket) {
+      } else if (c == chSlash && next == chSlash ||
+          c == chHash && next != chOpenBracket) {
         final close = s.indexOf('?>');
         s.emit(TokenKind.comment, close < 0 ? s.length : close);
-      } else if (c == _hash) {
-        final close = s.indexOfChar(_closeBracket);
+      } else if (c == chHash) {
+        final close = s.indexOfChar(chCloseBracket);
         s.emit(TokenKind.annotation, close < 0 ? s.length : close + 1);
-      } else if (c == _slash && next == _star) {
-        final doc = s.peek(2) == _star && s.peek(3) != _slash;
+      } else if (c == chSlash && next == chStar) {
+        final doc = s.peek(2) == chStar && s.peek(3) != chSlash;
         s.emitLength(doc ? TokenKind.docComment : TokenKind.comment, 2);
         return s.states.node(_comment, flags: doc ? 1 : 0, parent: frame);
-      } else if (c == _singleQuote) {
+      } else if (c == chQuote) {
         s.emitLength(TokenKind.string, 1);
         return s.states.node(_string, parent: frame);
-      } else if (c == _doubleQuote || c == _backtickUnit) {
+      } else if (c == chDoubleQuote || c == _backtickUnit) {
         s.emitLength(TokenKind.string, 1);
         return s.states.node(
           _string,
           flags: _quoted | (c == _backtickUnit ? _backtick : 0),
           parent: frame,
         );
-      } else if (c == _less && next == _less && s.peek(2) == _less) {
+      } else if (c == chLess && next == chLess && s.peek(2) == chLess) {
         final opened = _openHeredoc(s, frame);
         if (opened != null) {
           return opened;
         }
         s.emitLength(TokenKind.operator, 1);
-      } else if (c == _dollar) {
-        final end = s.scanRunOf(_dollar, s.pos + 1);
+      } else if (c == chDollar) {
+        final end = s.scanRunOf(chDollar, s.pos + 1);
         s.emit(TokenKind.variable, s.scanIdentifier(end));
-      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(next)) {
+      } else if (isDigitUnit(c) || c == chDot && isDigitUnit(next)) {
         s.emit(TokenKind.number, s.numberEnd());
-      } else if (isIdentStartUnit(c) || c == _backslash) {
+      } else if (isIdentStartUnit(c) || c == chBackslash) {
         typeNext = _name(s, afterIntroducer);
-      } else if (c == _openBrace || c == _closeBrace) {
+      } else if (c == chOpenBrace || c == chCloseBrace) {
         if (s.balance()) {
           return null;
         }
         s.emitLength(TokenKind.punctuation, 1);
-      } else if ((c < 128 && (asciiFlags[c] & charCOp) != 0) || c == _dot) {
+      } else if ((c < 128 && (asciiFlags[c] & charCOp) != 0) || c == chDot) {
         s.emit(TokenKind.operator, _operatorEnd(s));
-      } else if (c == _openParen ||
-          c == _closeParen ||
+      } else if (c == chOpenParen ||
+          c == chCloseParen ||
           c == 0x2C ||
-          c == _colon ||
+          c == chColon ||
           c == 0x3B ||
-          c == _openBracket ||
-          c == _closeBracket) {
+          c == chOpenBracket ||
+          c == chCloseBracket) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -228,7 +232,7 @@ final class _PhpLexer extends Lexer {
     var end = start;
     while (end < len) {
       final u = s.unitAt(end);
-      if (!isIdentPartUnit(u) && u != _backslash) {
+      if (!isIdentPartUnit(u) && u != chBackslash) {
         break;
       }
       end++;
@@ -240,9 +244,9 @@ final class _PhpLexer extends Lexer {
     final after = end < len ? s.unitAt(end) : -1;
     final qualified = _hasBackslash(s, start, end);
     final member =
-        s.peek(-1) == _greater && s.peek(-2) == 0x2D ||
-        s.peek(-1) == _colon && s.peek(-2) == _colon;
-    final call = after == _openParen;
+        s.peek(-1) == chGreater && s.peek(-2) == 0x2D ||
+        s.peek(-1) == chColon && s.peek(-2) == chColon;
+    final call = after == chOpenParen;
     final tag = qualified ? 0 : s.lookupRange(_words, start, end);
     final TokenKind kind;
     if (member) {
@@ -263,7 +267,7 @@ final class _PhpLexer extends Lexer {
       kind = TokenKind.type;
     } else if (call) {
       kind = TokenKind.function;
-    } else if (after == _colon && s.peek(end - start + 1) == _colon) {
+    } else if (after == chColon && s.peek(end - start + 1) == chColon) {
       kind = TokenKind.type;
     } else if (s.startsWithCapitalAt(start, end)) {
       kind = TokenKind.type;
@@ -278,8 +282,7 @@ final class _PhpLexer extends Lexer {
     final len = s.length;
     var i = s.skipBlanks(s.pos + 3);
     var quote = 0;
-    if (i < len &&
-        (s.unitAt(i) == _singleQuote || s.unitAt(i) == _doubleQuote)) {
+    if (i < len && (s.unitAt(i) == chQuote || s.unitAt(i) == chDoubleQuote)) {
       quote = s.unitAt(i);
       i++;
     }
@@ -298,7 +301,7 @@ final class _PhpLexer extends Lexer {
     s.emit(TokenKind.string, i);
     return s.states.node(
       _heredoc,
-      flags: quote == _singleQuote ? _nowdoc : 0,
+      flags: quote == chQuote ? _nowdoc : 0,
       text: label,
       parent: frame,
     );
@@ -333,19 +336,19 @@ final class _PhpLexer extends Lexer {
 
   LexStateNode? _stringBody(TokenScanner s, LexStateNode frame) {
     final quote = frame.flags & _quoted == 0
-        ? _singleQuote
+        ? chQuote
         : frame.flags & _backtick != 0
         ? _backtickUnit
-        : _doubleQuote;
-    if (quote == _singleQuote) {
+        : chDoubleQuote;
+    if (quote == chQuote) {
       while (!s.atEnd) {
-        s.emit(TokenKind.string, s.scanUntil2(_singleQuote, _backslash));
-        if (s.current == _singleQuote) {
+        s.emit(TokenKind.string, s.scanUntil2(chQuote, chBackslash));
+        if (s.current == chQuote) {
           s.emitLength(TokenKind.string, 1);
           return frame.parent;
         }
-        if (s.current == _backslash) {
-          final isEsc = s.peek(1) == _singleQuote || s.peek(1) == _backslash;
+        if (s.current == chBackslash) {
+          final isEsc = s.peek(1) == chQuote || s.peek(1) == chBackslash;
           s.emit(
             isEsc ? TokenKind.escape : TokenKind.string,
             s.pos + (isEsc ? 2 : 1),
@@ -365,7 +368,7 @@ final class _PhpLexer extends Lexer {
     while (!s.atEnd) {
       s.emit(
         TokenKind.string,
-        s.scanUntil4(quote, _backslash, _dollar, _openBrace),
+        s.scanUntil4(quote, chBackslash, chDollar, chOpenBrace),
       );
       if (s.atEnd) {
         break;
@@ -375,10 +378,10 @@ final class _PhpLexer extends Lexer {
       if (c == quote) {
         s.emitLength(TokenKind.string, 1);
         return frame.parent;
-      } else if (c == _backslash) {
+      } else if (c == chBackslash) {
         s.emit(TokenKind.escape, _escapeEnd(s));
-      } else if (c == _openBrace) {
-        if (next == _dollar) {
+      } else if (c == chOpenBrace) {
+        if (next == chDollar) {
           s.emitLength(TokenKind.interpolation, 1);
           return s.states.node(
             _interpolation,
@@ -387,7 +390,7 @@ final class _PhpLexer extends Lexer {
           );
         }
         s.emitLength(TokenKind.string, 1);
-      } else if (next == _openBrace) {
+      } else if (next == chOpenBrace) {
         s.emitLength(TokenKind.interpolation, 2);
         return s.states.node(
           _interpolation,
@@ -397,7 +400,7 @@ final class _PhpLexer extends Lexer {
       } else if (isIdentStartUnit(next)) {
         final end = s.scanIdentifier(s.pos + 1);
         s.emit(TokenKind.variable, end);
-        if (s.current == _openBracket) {
+        if (s.current == chOpenBracket) {
           final close = _findCloseBracket(s, end);
           if (close > end + 1) {
             s
@@ -431,7 +434,7 @@ final class _PhpLexer extends Lexer {
 int _findCloseBracket(TokenScanner s, int from) {
   final limit = from + 40 < s.length ? from + 40 : s.length;
   for (var i = from; i < limit; i++) {
-    if (s.unitAt(i) == _closeBracket) {
+    if (s.unitAt(i) == chCloseBracket) {
       return i;
     }
   }
@@ -440,7 +443,7 @@ int _findCloseBracket(TokenScanner s, int from) {
 
 bool _hasBackslash(TokenScanner s, int from, int to) {
   for (var i = from; i < to; i++) {
-    if (s.unitAt(i) == _backslash) {
+    if (s.unitAt(i) == chBackslash) {
       return true;
     }
   }
@@ -458,9 +461,9 @@ int _escapeEnd(TokenScanner s) {
     final end = s.scanFlags(charHex, from + 1);
     return end - from > 2 ? from + 3 : end;
   }
-  if (u == 0x75 && from + 1 < len && s.unitAt(from + 1) == _openBrace) {
+  if (u == 0x75 && from + 1 < len && s.unitAt(from + 1) == chOpenBrace) {
     final end = s.scanFlags(charHex, from + 2);
-    return end < len && s.unitAt(end) == _closeBrace ? end + 1 : from + 1;
+    return end < len && s.unitAt(end) == chCloseBrace ? end + 1 : from + 1;
   }
   if (isOctalUnit(u)) {
     final end = s.scanFlags(charOctal, from);
@@ -471,32 +474,14 @@ int _escapeEnd(TokenScanner s) {
 
 int _operatorEnd(TokenScanner s) {
   final c = s.current;
-  if (c == _question && s.startsWithAt('->', s.pos + 1)) {
+  if (c == chQuestion && s.startsWithAt('->', s.pos + 1)) {
     return s.pos + 3;
   }
-  if (c == 0x2D && s.peek(1) == _greater ||
-      c == 0x3D && s.peek(1) == _greater) {
+  if (c == 0x2D && s.peek(1) == chGreater ||
+      c == 0x3D && s.peek(1) == chGreater) {
     return s.pos + 2;
   }
   return s.pos + 1;
 }
 
-const _slash = 0x2F;
-const _star = 0x2A;
-const _hash = 0x23;
-const _dollar = 0x24;
-const _dot = 0x2E;
-const _less = 0x3C;
-const _greater = 0x3E;
-const _question = 0x3F;
-const _colon = 0x3A;
-const _singleQuote = 0x27;
-const _doubleQuote = 0x22;
 const _backtickUnit = 0x60;
-const _backslash = 0x5C;
-const _openParen = 0x28;
-const _closeParen = 0x29;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;

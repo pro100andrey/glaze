@@ -3,6 +3,7 @@ library;
 
 import 'dart:math' as math;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -38,8 +39,9 @@ final class _YamlLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil4(_bar, _greater, _openBracket, _openBrace) == s.length &&
-        s.scanUntil2(_quote, _doubleQuote) == s.length) {
+        s.scanUntil4(chBar, chGreater, chOpenBracket, chOpenBrace) ==
+            s.length &&
+        s.scanUntil2(chQuote, chDoubleQuote) == s.length) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -54,7 +56,7 @@ final class _YamlLexer extends Lexer {
     switch (frame?.mode) {
       case _block when !_documentMarker(s):
         final blanks = s.skipBlanks();
-        final spaces = s.scanRunOf(_space);
+        final spaces = s.scanRunOf(chSpace);
         if (blanks == s.length || spaces >= frame!.flags) {
           s
             ..emit(TokenKind.plain, spaces)
@@ -65,13 +67,13 @@ final class _YamlLexer extends Lexer {
         flow = frame!.flags;
       case _single || _double:
         flow = frame!.flags;
-        final quote = frame.mode == _double ? _doubleQuote : _quote;
+        final quote = frame.mode == _double ? chDoubleQuote : chQuote;
         if (!_quoted(s, quote, _closing(s, s.pos, quote), TokenKind.string)) {
           return frame;
         }
     }
     if (flow == 0 && s.pos == 0) {
-      if (s.current == _percent) {
+      if (s.current == chPercent) {
         s.emit(TokenKind.annotation, _valueEnd(s, s.pos, 0));
       } else if (_documentMarker(s)) {
         s.emitLength(TokenKind.punctuation, 3);
@@ -85,37 +87,37 @@ final class _YamlLexer extends Lexer {
       final next = s.peek(1);
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _hash && (s.pos == 0 || isBlankUnit(s.peek(-1)))) {
+      } else if (c == chHash && (s.pos == 0 || isBlankUnit(s.peek(-1)))) {
         s.emitRest(TokenKind.comment);
       } else if (flow == 0 &&
-          (c == _dash || c == _question) &&
+          (c == chMinus || c == chQuestion) &&
           keyAllowed &&
           _endsNode(next)) {
         node = s.pos;
         s.emitLength(TokenKind.punctuation, 1);
       } else if (flow == 0 &&
-          (c == _bar || c == _greater) &&
+          (c == chBar || c == chGreater) &&
           (blockScalar = _blockIndicator(s)) != null) {
         // Already emitted by _blockIndicator.
-      } else if (c == _openBracket || c == _openBrace) {
+      } else if (c == chOpenBracket || c == chOpenBrace) {
         flow++;
         keyAllowed = true;
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (flow > 0 && (c == _closeBracket || c == _closeBrace)) {
+      } else if (flow > 0 && (c == chCloseBracket || c == chCloseBrace)) {
         flow--;
         keyAllowed = false;
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (flow > 0 && c == _comma) {
+      } else if (flow > 0 && c == chComma) {
         keyAllowed = true;
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (c == _colon && (flow > 0 || _endsNode(next))) {
+      } else if (c == chColon && (flow > 0 || _endsNode(next))) {
         keyAllowed = false;
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (c == _ampersand || c == _star) {
+      } else if (c == chAmp || c == chStar) {
         s.emit(TokenKind.variable, _scanProperty(s, flow));
-      } else if (c == _bang) {
+      } else if (c == chBang) {
         s.emit(TokenKind.type, _scanProperty(s, flow));
-      } else if (c == _quote || c == _doubleQuote) {
+      } else if (c == chQuote || c == chDoubleQuote) {
         final close = _closing(s, s.pos + 1, c);
         final key = keyAllowed && close >= 0 && _colonAt(s, close + 1);
         if (key) {
@@ -124,7 +126,7 @@ final class _YamlLexer extends Lexer {
         s.emitLength(key ? TokenKind.key : TokenKind.string, 1);
         if (!_quoted(s, c, close, key ? TokenKind.key : TokenKind.string)) {
           return s.states.node(
-            c == _doubleQuote ? _double : _single,
+            c == chDoubleQuote ? _double : _single,
             flags: flow,
           );
         }
@@ -159,7 +161,7 @@ int? _blockIndicator(TokenScanner s) {
   var indent = 0;
   while (end < len) {
     final u = s.unitAt(end);
-    if ((u == _plus || u == _dash) && !chompSeen) {
+    if ((u == chPlus || u == chMinus) && !chompSeen) {
       chompSeen = true;
       end++;
     } else if (u >= 0x31 && u <= 0x39 && indent == 0) {
@@ -173,7 +175,7 @@ int? _blockIndicator(TokenScanner s) {
     return null;
   }
   final after = s.skipBlanks(end);
-  if (after < len && s.unitAt(after) != _hash) {
+  if (after < len && s.unitAt(after) != chHash) {
     return null;
   }
   s.emit(TokenKind.punctuation, end);
@@ -184,7 +186,7 @@ bool _quoted(TokenScanner s, int quote, int close, TokenKind kind) {
   final end = close < 0 ? s.length : close + 1;
   while (s.pos < end) {
     final c = s.current;
-    if (quote == _doubleQuote && c == _backslash) {
+    if (quote == chDoubleQuote && c == chBackslash) {
       final after = switch (s.peek(1)) {
         0x78 => s.pos + 4,
         0x75 => s.pos + 6,
@@ -192,13 +194,13 @@ bool _quoted(TokenScanner s, int quote, int close, TokenKind kind) {
         _ => s.characterEnd(s.pos + 1),
       };
       s.emit(TokenKind.escape, after > end ? end : after);
-    } else if (quote == _quote && c == _quote && s.pos + 1 < end) {
+    } else if (quote == chQuote && c == chQuote && s.pos + 1 < end) {
       s.emitLength(TokenKind.escape, 2);
     } else {
       var i = s.pos + 1;
       while (i < end &&
           s.unitAt(i) != quote &&
-          (quote != _doubleQuote || s.unitAt(i) != _backslash)) {
+          (quote != chDoubleQuote || s.unitAt(i) != chBackslash)) {
         i++;
       }
       s.emit(kind, i);
@@ -212,10 +214,10 @@ int _closing(TokenScanner s, int from, int quote) {
   var i = from;
   while (i < len) {
     final c = s.unitAt(i);
-    if (quote == _doubleQuote && c == _backslash) {
+    if (quote == chDoubleQuote && c == chBackslash) {
       i += 2;
     } else if (c == quote) {
-      if (quote == _quote && i + 1 < len && s.unitAt(i + 1) == _quote) {
+      if (quote == chQuote && i + 1 < len && s.unitAt(i + 1) == chQuote) {
         i += 2;
       } else {
         return i;
@@ -229,17 +231,17 @@ int _closing(TokenScanner s, int from, int quote) {
 
 bool _colonAt(TokenScanner s, int from) {
   final i = s.skipBlanks(from);
-  return i < s.length && s.unitAt(i) == _colon;
+  return i < s.length && s.unitAt(i) == chColon;
 }
 
 int _keyColon(TokenScanner s, int flow) {
   final len = s.length;
   for (var i = s.pos; i < len; i++) {
     final c = s.unitAt(i);
-    if (c == _hash && i > s.pos && isBlankUnit(s.unitAt(i - 1))) {
+    if (c == chHash && i > s.pos && isBlankUnit(s.unitAt(i - 1))) {
       return -1;
     }
-    if (c == _colon) {
+    if (c == chColon) {
       final next = i + 1 < len ? s.unitAt(i + 1) : -1;
       if (_endsNode(next) || flow > 0 && _isFlowIndicator(next)) {
         return i;
@@ -257,12 +259,12 @@ int _valueEnd(TokenScanner s, int from, int flow) {
   var i = from;
   while (i < len) {
     final c = s.unitAt(i);
-    if (c == _hash && i > from && isBlankUnit(s.unitAt(i - 1))) {
+    if (c == chHash && i > from && isBlankUnit(s.unitAt(i - 1))) {
       break;
     }
     if (flow > 0 &&
         (_isFlowIndicator(c) ||
-            c == _colon && i + 1 < len && isBlankUnit(s.unitAt(i + 1)))) {
+            c == chColon && i + 1 < len && isBlankUnit(s.unitAt(i + 1)))) {
       break;
     }
     i++;
@@ -305,7 +307,7 @@ TokenKind _scalarKind(TokenScanner s, int start, int end) {
 bool _isYamlNumber(TokenScanner s, int start, int end) {
   var i = start;
   final first = s.unitAt(i);
-  if (first == _dash || first == _plus) {
+  if (first == chMinus || first == chPlus) {
     i++;
     if (i >= end) {
       return false;
@@ -313,7 +315,7 @@ bool _isYamlNumber(TokenScanner s, int start, int end) {
   }
   final rem = end - i;
   // .inf / .Inf / .INF and unsigned .nan / .NaN / .NAN.
-  if (s.unitAt(i) == _dot) {
+  if (s.unitAt(i) == chDot) {
     if (rem == 4) {
       final a = foldAscii(s.unitAt(i + 1));
       final b = foldAscii(s.unitAt(i + 2));
@@ -340,7 +342,7 @@ bool _isYamlNumber(TokenScanner s, int start, int end) {
     if (prefix == 0x78) {
       for (var j = i + 2; j < end; j++) {
         final u = s.unitAt(j);
-        if (!isHexUnit(u) && u != _underscore) {
+        if (!isHexUnit(u) && u != chUnderscore) {
           return false;
         }
       }
@@ -349,7 +351,7 @@ bool _isYamlNumber(TokenScanner s, int start, int end) {
     if (prefix == 0x6F) {
       for (var j = i + 2; j < end; j++) {
         final u = s.unitAt(j);
-        if (!isOctalUnit(u) && u != _underscore) {
+        if (!isOctalUnit(u) && u != chUnderscore) {
           return false;
         }
       }
@@ -360,10 +362,10 @@ bool _isYamlNumber(TokenScanner s, int start, int end) {
     return false;
   }
   i++;
-  while (i < end && (isDigitUnit(s.unitAt(i)) || s.unitAt(i) == _underscore)) {
+  while (i < end && (isDigitUnit(s.unitAt(i)) || s.unitAt(i) == chUnderscore)) {
     i++;
   }
-  if (i < end && s.unitAt(i) == _dot) {
+  if (i < end && s.unitAt(i) == chDot) {
     i++;
     while (i < end && isDigitUnit(s.unitAt(i))) {
       i++;
@@ -381,7 +383,7 @@ bool _optionalExponent(TokenScanner s, int from, int end) {
     return false;
   }
   var i = from + 1;
-  if (i < end && (s.unitAt(i) == _plus || s.unitAt(i) == _dash)) {
+  if (i < end && (s.unitAt(i) == chPlus || s.unitAt(i) == chMinus)) {
     i++;
   }
   if (i >= end) {
@@ -414,31 +416,8 @@ bool _isMixedOrUniformCase(
 bool _endsNode(int unit) => unit == -1 || isBlankUnit(unit);
 
 bool _isFlowIndicator(int unit) =>
-    unit == _comma ||
-    unit == _openBracket ||
-    unit == _closeBracket ||
-    unit == _openBrace ||
-    unit == _closeBrace;
-
-const _space = 0x20;
-const _quote = 0x27;
-const _doubleQuote = 0x22;
-const _backslash = 0x5C;
-const _hash = 0x23;
-const _percent = 0x25;
-const _dash = 0x2D;
-const _plus = 0x2B;
-const _dot = 0x2E;
-const _underscore = 0x5F;
-const _question = 0x3F;
-const _colon = 0x3A;
-const _comma = 0x2C;
-const _bar = 0x7C;
-const _greater = 0x3E;
-const _ampersand = 0x26;
-const _star = 0x2A;
-const _bang = 0x21;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;
+    unit == chComma ||
+    unit == chOpenBracket ||
+    unit == chCloseBracket ||
+    unit == chOpenBrace ||
+    unit == chCloseBrace;

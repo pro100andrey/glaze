@@ -1,6 +1,7 @@
 /// Structured and plain log file language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -56,10 +57,10 @@ final class _LogLexer extends Lexer {
         } else {
           s.emit(TokenKind.number, s.numberEnd());
         }
-      } else if (c == _doubleQuote || c == _quote) {
+      } else if (c == chDoubleQuote || c == chQuote) {
         _string(s, c);
-      } else if (c == _openBracket) {
-        final close = s.indexOfChar(_closeBracket, s.pos + 1);
+      } else if (c == chOpenBracket) {
+        final close = s.indexOfChar(chCloseBracket, s.pos + 1);
         if (close > s.pos + 1 && close - s.pos <= 40) {
           final inner = s.pos + 1;
           final innerEnd = s.scanIdentifier(inner);
@@ -74,28 +75,28 @@ final class _LogLexer extends Lexer {
         final start = s.pos;
         final end = s.scanWord();
         if (end < len &&
-            s.unitAt(end) == _colon &&
-            s.unitAt(end + 1) == _slash &&
-            s.unitAt(end + 2) == _slash &&
+            s.unitAt(end) == chColon &&
+            s.unitAt(end + 1) == chSlash &&
+            s.unitAt(end + 2) == chSlash &&
             _isUrlScheme(s, start, end)) {
           var urlEnd = end + 3;
           while (urlEnd < len && !_isUrlStop(s.unitAt(urlEnd))) {
             urlEnd++;
           }
           s.emit(TokenKind.string, urlEnd);
-        } else if (end < len && s.unitAt(end) == _eq) {
+        } else if (end < len && s.unitAt(end) == chEquals) {
           s.emit(TokenKind.key, end);
         } else {
           final tag = s.lookupLastWord(_levels, start, end);
           s.emit(_levelKind(tag) ?? TokenKind.plain, end);
         }
-      } else if (c == _minus && isDigitUnit(s.peek(1))) {
+      } else if (c == chMinus && isDigitUnit(s.peek(1))) {
         s
           ..emitLength(TokenKind.number, 1)
           ..emit(TokenKind.number, s.numberEnd());
       } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 ||
-          c == _openBrace ||
-          c == _closeBrace) {
+          c == chOpenBrace ||
+          c == chCloseBrace) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -134,9 +135,9 @@ bool _isUrlScheme(TokenScanner s, int from, int to) {
 
 bool _isUrlStop(int u) =>
     isBlankUnit(u) ||
-    u == _doubleQuote ||
-    u == _quote ||
-    u == _closeBracket ||
+    u == chDoubleQuote ||
+    u == chQuote ||
+    u == chCloseBracket ||
     u == 0x29 ||
     u == 0x3E;
 
@@ -147,9 +148,9 @@ int _timestampEnd(TokenScanner s, int from) {
     return from;
   }
   if (!_digits(s, from, 4) ||
-      s.unitAt(from + 4) != _minus ||
+      s.unitAt(from + 4) != chMinus ||
       !_digits(s, from + 5, 2) ||
-      s.unitAt(from + 7) != _minus ||
+      s.unitAt(from + 7) != chMinus ||
       !_digits(s, from + 8, 2)) {
     return from;
   }
@@ -170,14 +171,14 @@ int _timeEnd(TokenScanner s, int from) {
     return from;
   }
   if (!_digits(s, from, 2) ||
-      s.unitAt(from + 2) != _colon ||
+      s.unitAt(from + 2) != chColon ||
       !_digits(s, from + 3, 2) ||
-      s.unitAt(from + 5) != _colon ||
+      s.unitAt(from + 5) != chColon ||
       !_digits(s, from + 6, 2)) {
     return from;
   }
   var i = from + 8;
-  if (i < len && (s.unitAt(i) == _dot || s.unitAt(i) == 0x2C)) {
+  if (i < len && (s.unitAt(i) == chDot || s.unitAt(i) == 0x2C)) {
     var j = i + 1;
     while (j < len && isDigitUnit(s.unitAt(j))) {
       j++;
@@ -190,10 +191,10 @@ int _timeEnd(TokenScanner s, int from) {
   if (tz == 0x5A || tz == 0x7A) {
     return i + 1;
   }
-  if ((tz == 0x2B || tz == _minus) &&
+  if ((tz == 0x2B || tz == chMinus) &&
       i + 6 <= len &&
       _digits(s, i + 1, 2) &&
-      s.unitAt(i + 3) == _colon &&
+      s.unitAt(i + 3) == chColon &&
       _digits(s, i + 4, 2)) {
     return i + 6;
   }
@@ -213,7 +214,7 @@ void _string(TokenScanner s, int quote) {
   final len = s.length;
   s.emitLength(TokenKind.string, 1);
   while (!s.atEnd) {
-    s.emit(TokenKind.string, s.scanUntil2(quote, _backslash));
+    s.emit(TokenKind.string, s.scanUntil2(quote, chBackslash));
     if (s.atEnd) {
       return;
     }
@@ -225,16 +226,3 @@ void _string(TokenScanner s, int quote) {
     s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
   }
 }
-
-const _minus = 0x2D;
-const _dot = 0x2E;
-const _colon = 0x3A;
-const _eq = 0x3D;
-const _slash = 0x2F;
-const _doubleQuote = 0x22;
-const _quote = 0x27;
-const _backslash = 0x5C;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

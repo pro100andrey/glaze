@@ -1,6 +1,7 @@
 /// Go language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -50,7 +51,14 @@ final class _GoLexer extends Lexer {
   StateId lexLine(TokenScanner s, StateId state) => _lex(s, state, skip: false);
 
   @override
-  StateId skipLine(TokenScanner s, StateId state) => _lex(s, state, skip: true);
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanUntil2(chBacktick, chSlash, 0) == s.length) {
+      return StateId.root;
+    }
+    return _lex(s, state, skip: true);
+  }
 
   StateId _lex(TokenScanner s, StateId state, {required bool skip}) {
     final mode = s.states[state]?.mode;
@@ -70,24 +78,24 @@ final class _GoLexer extends Lexer {
       }
       final declares = declared;
       declared = null;
-      if (c == _slash && next == _slash) {
+      if (c == chSlash && next == chSlash) {
         final isDirective = s.startsWith('//go:');
         s.emitRest(isDirective ? TokenKind.annotation : TokenKind.comment);
-      } else if (c == _slash && next == _star) {
+      } else if (c == chSlash && next == chStar) {
         s.emitLength(TokenKind.comment, 2);
         if (!_closeComment(s)) {
           return s.states.state(_inComment);
         }
-      } else if (c == _backtick) {
+      } else if (c == chBacktick) {
         s.emitLength(TokenKind.string, 1);
         if (!_closeRaw(s)) {
           return s.states.state(_inRaw);
         }
-      } else if (c == _doubleQuote) {
+      } else if (c == chDoubleQuote) {
         _string(s);
-      } else if (c == _quote) {
+      } else if (c == chQuote) {
         _rune(s);
-      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(next)) {
+      } else if (isDigitUnit(c) || c == chDot && isDigitUnit(next)) {
         s.emit(TokenKind.number, s.numberEnd());
       } else if (isIdentStartUnit(c)) {
         if (skip) {
@@ -95,14 +103,14 @@ final class _GoLexer extends Lexer {
         } else {
           declared = _name(s, declares);
         }
-      } else if (c == _colon && next == _equals) {
+      } else if (c == chColon && next == chEquals) {
         s.emitLength(TokenKind.operator, 2);
-      } else if (c < 128 && (asciiFlags[c] & charCOp) != 0 && c != _question) {
+      } else if (c < 128 && (asciiFlags[c] & charCOp) != 0 && c != chQuestion) {
         s.emitLength(TokenKind.operator, 1);
       } else if (c < 128 &&
           ((asciiFlags[c] & charCPunct) != 0 ||
-              c == _openBrace ||
-              c == _closeBrace)) {
+              c == chOpenBrace ||
+              c == chCloseBrace)) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -116,9 +124,9 @@ final class _GoLexer extends Lexer {
     final end = s.scanWord();
     final after = end < s.length ? s.unitAt(end) : -1;
     final call =
-        after == _openParen ||
-        after == _openBracket && _hasGenericBracketCall(s, end);
-    final member = s.peek(-1) == _dot;
+        after == chOpenParen ||
+        after == chOpenBracket && _hasGenericBracketCall(s, end);
+    final member = s.peek(-1) == chDot;
     final tag = s.lookupLastWord(_words, start, end);
     final TokenKind kind;
     if (member) {
@@ -157,7 +165,7 @@ bool _closeComment(TokenScanner s) {
 }
 
 bool _closeRaw(TokenScanner s) {
-  final close = s.indexOfChar(_backtick);
+  final close = s.indexOfChar(chBacktick);
   s.emit(TokenKind.string, close < 0 ? s.length : close + 1);
   return close >= 0;
 }
@@ -165,8 +173,8 @@ bool _closeRaw(TokenScanner s) {
 void _string(TokenScanner s) {
   s.emitLength(TokenKind.string, 1);
   while (!s.atEnd) {
-    s.emit(TokenKind.string, s.scanUntil2(_doubleQuote, _backslash));
-    if (s.current == _doubleQuote) {
+    s.emit(TokenKind.string, s.scanUntil2(chDoubleQuote, chBackslash));
+    if (s.current == chDoubleQuote) {
       s.emitLength(TokenKind.string, 1);
       return;
     }
@@ -179,13 +187,13 @@ void _string(TokenScanner s) {
 void _rune(TokenScanner s) {
   final start = s.pos;
   int end;
-  if (s.peek(1) == _backslash) {
+  if (s.peek(1) == chBackslash) {
     s.emitLength(TokenKind.string, 1);
     end = _escapeEnd(s);
   } else {
     end = start + 1 + _characterLength(s, start + 1);
   }
-  if (end < s.length && s.unitAt(end) == _quote) {
+  if (end < s.length && s.unitAt(end) == chQuote) {
     if (s.pos > start) {
       s
         ..emit(TokenKind.escape, end)
@@ -199,7 +207,7 @@ void _rune(TokenScanner s) {
 }
 
 int _characterLength(TokenScanner s, int i) {
-  if (i >= s.length || s.unitAt(i) == _quote) {
+  if (i >= s.length || s.unitAt(i) == chQuote) {
     return 0;
   }
   final unit = s.unitAt(i);
@@ -229,37 +237,22 @@ bool _hasGenericBracketCall(TokenScanner s, int open) {
   final limit = open + _lookahead < len ? open + _lookahead : len;
   for (var i = open; i < limit; i++) {
     final u = s.unitAt(i);
-    if (u == _openBracket) {
+    if (u == chOpenBracket) {
       depth++;
-    } else if (u == _closeBracket) {
+    } else if (u == chCloseBracket) {
       if (--depth == 0) {
         final j = s.skipBlanks(i + 1);
-        return j < len && s.unitAt(j) == _openParen;
+        return j < len && s.unitAt(j) == chOpenParen;
       }
     } else if (u == 0x3B ||
-        u == _openBrace ||
-        u == _closeBrace ||
-        u == _doubleQuote ||
-        u == _quote) {
+        u == chOpenBrace ||
+        u == chCloseBrace ||
+        u == chDoubleQuote ||
+        u == chQuote) {
       return false;
     }
   }
   return false;
 }
 
-const _slash = 0x2F;
-const _star = 0x2A;
-const _quote = 0x27;
-const _doubleQuote = 0x22;
-const _backtick = 0x60;
-const _backslash = 0x5C;
-const _dot = 0x2E;
-const _colon = 0x3A;
-const _equals = 0x3D;
-const _question = 0x3F;
-const _openParen = 0x28;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;
 const _lookahead = 128;

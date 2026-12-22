@@ -1,8 +1,10 @@
 /// Rust language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
+import '../kernel/lexer_common.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
 import '../kernel/token.dart';
@@ -57,8 +59,14 @@ final class _RustLexer extends Lexer {
       s.states.idOf(_lex(s, s.states[state], skip: false));
 
   @override
-  StateId skipLine(TokenScanner s, StateId state) =>
-      s.states.idOf(_lex(s, s.states[state], skip: true));
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanUntil2(chDoubleQuote, chSlash, 0) == s.length) {
+      return StateId.root;
+    }
+    return s.states.idOf(_lex(s, s.states[state], skip: true));
+  }
 
   LexStateNode? _lex(
     TokenScanner s,
@@ -88,19 +96,21 @@ final class _RustLexer extends Lexer {
       }
       final declares = declared;
       declared = null;
-      if (c == _slash && next == _slash) {
+      if (c == chSlash && next == chSlash) {
         final third = s.peek(2);
-        final doc = (third == _slash && s.peek(3) != _slash) || third == _bang;
+        final doc =
+            (third == chSlash && s.peek(3) != chSlash) || third == chBang;
         s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
-      } else if (c == _slash && next == _star) {
+      } else if (c == chSlash && next == chStar) {
         final third = s.peek(2);
-        final doc = (third == _star && s.peek(3) != _slash) || third == _bang;
+        final doc =
+            (third == chStar && s.peek(3) != chSlash) || third == chBang;
         s.emitLength(doc ? TokenKind.docComment : TokenKind.comment, 2);
         frame = s.states.node(_comment, flags: 2 | (doc ? 1 : 0));
-      } else if (c == _doubleQuote) {
+      } else if (c == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         frame = s.states.node(_string);
-      } else if (c == _quote) {
+      } else if (c == chQuote) {
         _character(s, 0);
       } else if (isDigitUnit(c)) {
         s.emit(TokenKind.number, s.numberEnd());
@@ -108,21 +118,21 @@ final class _RustLexer extends Lexer {
         final res = _name(s, declares, skip: skip);
         frame = res.$1;
         declared = res.$2;
-      } else if (c == _hash &&
-          (next == _openBracket ||
-              next == _bang && s.peek(2) == _openBracket)) {
+      } else if (c == chHash &&
+          (next == chOpenBracket ||
+              next == chBang && s.peek(2) == chOpenBracket)) {
         s.emit(
           TokenKind.annotation,
-          _scanAttrPath(s, s.pos + (next == _bang ? 3 : 2)),
+          _scanAttrPath(s, s.pos + (next == chBang ? 3 : 2)),
         );
-      } else if (c == _dollar && isIdentStartUnit(next)) {
+      } else if (c == chDollar && isIdentStartUnit(next)) {
         s.emit(TokenKind.variable, s.scanIdentifier(s.pos + 1));
-      } else if (c < 128 && ((asciiFlags[c] & charCOp) != 0 || c == _at)) {
+      } else if (c < 128 && ((asciiFlags[c] & charCOp) != 0 || c == chAt)) {
         s.emitLength(TokenKind.operator, 1);
       } else if (c < 128 &&
           ((asciiFlags[c] & charCPunct) != 0 ||
-              c == _openBrace ||
-              c == _closeBrace)) {
+              c == chOpenBrace ||
+              c == chCloseBrace)) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -144,8 +154,8 @@ final class _RustLexer extends Lexer {
         (s.isWord(start, end, 'r') ||
             s.isWord(start, end, 'br') ||
             s.isWord(start, end, 'cr'))) {
-      final hashes = s.scanRunOf(_hash, end) - end;
-      if (s.peek(len + hashes) == _doubleQuote) {
+      final hashes = s.scanRunOf(chHash, end) - end;
+      if (s.peek(len + hashes) == chDoubleQuote) {
         s.emitLength(TokenKind.string, len + hashes + 1);
         return (s.states.node(_raw, flags: hashes), null);
       }
@@ -159,11 +169,11 @@ final class _RustLexer extends Lexer {
     }
     if (len == 1 &&
         (s.unitAt(start) == 0x62 || s.unitAt(start) == 0x63) &&
-        after == _doubleQuote) {
+        after == chDoubleQuote) {
       s.emitLength(TokenKind.string, 2);
       return (s.states.node(_string), null);
     }
-    if (len == 1 && s.unitAt(start) == 0x62 && after == _quote) {
+    if (len == 1 && s.unitAt(start) == 0x62 && after == chQuote) {
       _character(s, 1);
       return (null, null);
     }
@@ -171,12 +181,12 @@ final class _RustLexer extends Lexer {
       s.emit(TokenKind.plain, end);
       return (null, null);
     }
-    if (after == _bang && s.peek(len + 1) != _equals) {
+    if (after == chBang && s.peek(len + 1) != chEquals) {
       s.emit(TokenKind.function, end + 1);
       return (null, null);
     }
-    final member = s.peek(-1) == _dot && s.peek(-2) != _dot;
-    final call = after == _openParen || _hasTurbofishCall(s, end);
+    final member = s.peek(-1) == chDot && s.peek(-2) != chDot;
+    final call = after == chOpenParen || _hasTurbofishCall(s, end);
     final tag = s.lookupLastWord(_words, start, end);
     final typeOrPlain = (s.wordFlags & wordStartsUpper) != 0
         ? TokenKind.type
@@ -211,10 +221,10 @@ final class _RustLexer extends Lexer {
 
   void _character(TokenScanner s, int prefix) {
     final open = s.pos + prefix;
-    if (s.peek(prefix + 1) == _backslash) {
+    if (s.peek(prefix + 1) == chBackslash) {
       s.emitLength(TokenKind.string, prefix + 1);
       final end = _escapeEnd(s);
-      if (end < s.length && s.unitAt(end) == _quote) {
+      if (end < s.length && s.unitAt(end) == chQuote) {
         s
           ..emit(TokenKind.escape, end)
           ..emitLength(TokenKind.string, 1);
@@ -223,7 +233,7 @@ final class _RustLexer extends Lexer {
     }
     final length = _characterLength(s, open + 1);
     final close = open + 1 + length;
-    if (length > 0 && close < s.length && s.unitAt(close) == _quote) {
+    if (length > 0 && close < s.length && s.unitAt(close) == chQuote) {
       s.emit(TokenKind.string, close + 1);
     } else if (prefix == 0 && isIdentStartUnit(s.peek(1))) {
       s.emit(TokenKind.type, s.scanIdentifier(open + 1));
@@ -234,8 +244,8 @@ final class _RustLexer extends Lexer {
 
   LexStateNode? _stringBody(TokenScanner s, LexStateNode frame) {
     while (!s.atEnd) {
-      s.emit(TokenKind.string, s.scanUntil2(_doubleQuote, _backslash));
-      if (s.current == _doubleQuote) {
+      s.emit(TokenKind.string, s.scanUntil2(chDoubleQuote, chBackslash));
+      if (s.current == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         return null;
       }
@@ -249,12 +259,12 @@ final class _RustLexer extends Lexer {
   LexStateNode? _rawBody(TokenScanner s, LexStateNode frame) {
     final hashes = frame.flags;
     for (
-      var i = s.indexOfChar(_doubleQuote);
+      var i = s.indexOfChar(chDoubleQuote);
       i >= 0;
-      i = s.indexOfChar(_doubleQuote, i + 1)
+      i = s.indexOfChar(chDoubleQuote, i + 1)
     ) {
       final end = i + 1 + hashes;
-      if (s.scanRunOf(_hash, i + 1) >= end) {
+      if (s.scanRunOf(chHash, i + 1) >= end) {
         s.emit(TokenKind.string, end);
         return null;
       }
@@ -263,37 +273,8 @@ final class _RustLexer extends Lexer {
     return frame;
   }
 
-  LexStateNode? _blockComment(TokenScanner s, LexStateNode frame) {
-    final doc = frame.flags & 1;
-    final kind = doc == 1 ? TokenKind.docComment : TokenKind.comment;
-    var depth = frame.flags >> 1;
-    final len = s.length;
-    var i = s.pos;
-    while (i < len) {
-      final at = s.scanUntil2(_slash, _star, i);
-      if (at >= len) {
-        i = len;
-        break;
-      }
-      final c = s.unitAt(at);
-      if (c == _slash && s.unitAt(at + 1) == _star) {
-        depth++;
-        i = at + 2;
-      } else if (c == _star && s.unitAt(at + 1) == _slash) {
-        depth--;
-        i = at + 2;
-        if (depth == 0) {
-          s.emit(kind, i);
-          return null;
-        }
-      } else {
-        i = at + 1;
-      }
-    }
-    s.emit(kind, i);
-    final clamped = depth > StateTable.maxDepth ? StateTable.maxDepth : depth;
-    return frame.withFlags((clamped << 1) | doc);
-  }
+  LexStateNode? _blockComment(TokenScanner s, LexStateNode frame) =>
+      scanNestedSlashStarComment(s, frame);
 }
 
 int _scanAttrPath(TokenScanner s, int from) {
@@ -301,7 +282,7 @@ int _scanAttrPath(TokenScanner s, int from) {
   final len = s.length;
   while (i < len) {
     final u = s.unitAt(i);
-    if (!isIdentPartUnit(u) && u != _colon) {
+    if (!isIdentPartUnit(u) && u != chColon) {
       break;
     }
     i++;
@@ -310,7 +291,7 @@ int _scanAttrPath(TokenScanner s, int from) {
 }
 
 int _characterLength(TokenScanner s, int i) {
-  if (i >= s.length || s.unitAt(i) == _quote) {
+  if (i >= s.length || s.unitAt(i) == chQuote) {
     return 0;
   }
   final unit = s.unitAt(i);
@@ -325,7 +306,7 @@ int _escapeEnd(TokenScanner s) {
     case 0x78: // x
       final end = s.scanFlags(charHex, start + 1);
       return end - start - 1 > 2 ? start + 3 : end;
-    case 0x75 when s.peek(2) == _openBrace: // u{
+    case 0x75 when s.peek(2) == chOpenBrace: // u{
       var count = 0;
       var value = 0;
       var i = start + 2;
@@ -350,7 +331,7 @@ int _escapeEnd(TokenScanner s) {
           count <= 6 &&
           value <= 0x10FFFF &&
           i < len &&
-          s.unitAt(i) == _closeBrace) {
+          s.unitAt(i) == chCloseBrace) {
         return i + 1;
       }
       return start + 1;
@@ -367,40 +348,22 @@ bool _hasTurbofishCall(TokenScanner s, int end) {
   final limit = end + _lookahead < len ? end + _lookahead : len;
   for (var i = end + 2; i < limit; i++) {
     final u = s.unitAt(i);
-    if (u == _less) {
+    if (u == chLess) {
       depth++;
-    } else if (u == _greater) {
+    } else if (u == chGreater) {
       if (--depth == 0) {
         final j = s.skipBlanks(i + 1);
-        return j < len && s.unitAt(j) == _openParen;
+        return j < len && s.unitAt(j) == chOpenParen;
       }
     } else if (u == 0x3B ||
-        u == _openBrace ||
-        u == _closeBrace ||
-        u == _doubleQuote ||
-        u == _quote) {
+        u == chOpenBrace ||
+        u == chCloseBrace ||
+        u == chDoubleQuote ||
+        u == chQuote) {
       return false;
     }
   }
   return false;
 }
 
-const _slash = 0x2F;
-const _star = 0x2A;
-const _quote = 0x27;
-const _doubleQuote = 0x22;
-const _backslash = 0x5C;
-const _dollar = 0x24;
-const _dot = 0x2E;
-const _at = 0x40;
-const _hash = 0x23;
-const _bang = 0x21;
-const _colon = 0x3A;
-const _equals = 0x3D;
-const _less = 0x3C;
-const _greater = 0x3E;
-const _openParen = 0x28;
-const _openBracket = 0x5B;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;
 const _lookahead = 128;

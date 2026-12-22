@@ -3,6 +3,7 @@ library;
 
 import 'dart:typed_data';
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -37,14 +38,14 @@ final Uint8List _mdSpecial = _buildMdSpecial();
 Uint8List _buildMdSpecial() {
   final table = Uint8List(128);
   for (final c in const [
-    _backslash,
-    _backtick,
-    _star,
-    _underscore,
-    _openBracket,
-    _bang,
-    _lt,
-    _pipe,
+    chBackslash,
+    chBacktick,
+    chStar,
+    chUnderscore,
+    chOpenBracket,
+    chBang,
+    chLess,
+    chBar,
   ]) {
     table[c] = 1;
   }
@@ -122,7 +123,7 @@ final class _FenceEnd extends RawEmbedExit {
 }
 
 bool _closesFence(TokenScanner s, int flags) {
-  final mark = flags & _tilde != 0 ? _tildeMark : _backtick;
+  final mark = flags & _tilde != 0 ? chTilde : chBacktick;
   final len = s.length;
   final start = s.skipBlanks(0);
   final end = s.scanRunOf(mark, start);
@@ -185,11 +186,11 @@ final class _Line {
     }
     var c = s.current;
     while (true) {
-      if (c == _gt) {
+      if (c == chGreater) {
         s
           ..emitLength(TokenKind.punctuation, 1)
           ..emit(TokenKind.plain, s.skipBlanks());
-      } else if ((c == _minus || c == _star || c == _plus) &&
+      } else if ((c == chMinus || c == chStar || c == chPlus) &&
           _isBlankOrEnd(s.peek(1))) {
         if (_isRule(s.pos)) {
           s.emitRest(TokenKind.punctuation);
@@ -213,30 +214,30 @@ final class _Line {
       }
       c = s.current;
     }
-    if (c == _backtick || c == _tildeMark) {
+    if (c == chBacktick || c == chTilde) {
       final fence = _openFence();
       if (fence != null) {
         return fence;
       }
     }
-    if (c == _hash) {
-      final end = s.scanRunOf(_hash);
+    if (c == chHash) {
+      final end = s.scanRunOf(chHash);
       if (end - s.pos <= 6 && (end == s.length || isBlankUnit(s.unitAt(end)))) {
         s.emitRest(TokenKind.markupHeading);
         return null;
       }
     }
-    if ((c == _equals || c == _minus) && _onlyOf(s.pos, c)) {
+    if ((c == chEquals || c == chMinus) && _onlyOf(s.pos, c)) {
       s.emitRest(
-        c == _equals ? TokenKind.markupHeading : TokenKind.punctuation,
+        c == chEquals ? TokenKind.markupHeading : TokenKind.punctuation,
       );
       return null;
     }
-    if ((c == _star || c == _underscore) && _isRule(s.pos)) {
+    if ((c == chStar || c == chUnderscore) && _isRule(s.pos)) {
       s.emitRest(TokenKind.punctuation);
       return null;
     }
-    if (c == _lt && s.startsWith('<!--')) {
+    if (c == chLess && s.startsWith('<!--')) {
       s.emitLength(TokenKind.comment, 4);
       final close = s.indexOf('-->');
       s.emit(TokenKind.comment, close < 0 ? s.length : close + 3);
@@ -248,10 +249,10 @@ final class _Line {
       s.advance(s.length - s.pos);
       return null;
     }
-    if (c == _openBracket && _definition()) {
+    if (c == chOpenBracket && _definition()) {
       return null;
     }
-    if (c == _pipe) {
+    if (c == chBar) {
       _table();
     } else {
       _inline();
@@ -287,14 +288,14 @@ final class _Line {
       return false;
     }
     final mark = end < s.length ? s.unitAt(end) : -1;
-    return (mark == _dot || mark == _closeParen) &&
+    return (mark == chDot || mark == chCloseParen) &&
         _isBlankOrEnd(end + 1 < s.length ? s.unitAt(end + 1) : -1);
   }
 
   void _taskBox() {
-    if (s.current == _openBracket &&
-        s.peek(2) == _closeBracket &&
-        (s.peek(1) == _space || foldAscii(s.peek(1)) == 0x78) &&
+    if (s.current == chOpenBracket &&
+        s.peek(2) == chCloseBracket &&
+        (s.peek(1) == chSpace || foldAscii(s.peek(1)) == 0x78) &&
         _isBlankOrEnd(s.peek(3))) {
       s.emitLength(TokenKind.punctuation, 3);
     }
@@ -307,7 +308,7 @@ final class _Line {
     if (length < 3) {
       return null;
     }
-    if (mark == _backtick && s.indexOfChar(_backtick, end) >= 0) {
+    if (mark == chBacktick && s.indexOfChar(chBacktick, end) >= 0) {
       return null;
     }
     final nameStart = s.skipBlanks(end);
@@ -315,7 +316,7 @@ final class _Line {
     var nameEnd = nameStart;
     while (nameEnd < len) {
       final u = s.unitAt(nameEnd);
-      if (isBlankUnit(u) || u == _openBrace || u == _comma) {
+      if (isBlankUnit(u) || u == chOpenBrace || u == chComma) {
         break;
       }
       nameEnd++;
@@ -332,14 +333,14 @@ final class _Line {
       _fence,
       flags:
           (length > _fenceLength ? _fenceLength : length) |
-          (mark == _tildeMark ? _tilde : 0),
+          (mark == chTilde ? _tilde : 0),
       lang: lang,
     );
   }
 
   bool _definition() {
     final close = _bracketEnd(s.pos);
-    if (close < 0 || close + 1 >= s.length || s.unitAt(close + 1) != _colon) {
+    if (close < 0 || close + 1 >= s.length || s.unitAt(close + 1) != chColon) {
       return false;
     }
     s.emit(TokenKind.markupLink, close + 2);
@@ -352,17 +353,17 @@ final class _Line {
     var rule = true;
     for (var i = s.pos; i < len && rule; i++) {
       final c = s.unitAt(i);
-      rule = c == _pipe || c == _minus || c == _colon || isBlankUnit(c);
+      rule = c == chBar || c == chMinus || c == chColon || isBlankUnit(c);
     }
     if (rule) {
       s.emitRest(TokenKind.punctuation);
       return;
     }
     while (!s.atEnd) {
-      if (s.current == _pipe) {
+      if (s.current == chBar) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
-        _inlineUntil(_pipe);
+        _inlineUntil(chBar);
       }
     }
   }
@@ -377,21 +378,21 @@ final class _Line {
         return;
       }
       switch (c) {
-        case _backslash:
+        case chBackslash:
           final esc = s.pos + 1 < len && _isEscapable(s.unitAt(s.pos + 1));
           s.emit(
             esc ? TokenKind.escape : TokenKind.plain,
             s.pos + (esc ? 2 : 1),
           );
-        case _backtick:
+        case chBacktick:
           _codeSpan();
-        case _star || _underscore:
+        case chStar || chUnderscore:
           _emphasis(c);
-        case _openBracket:
+        case chOpenBracket:
           _link(s.pos);
-        case _bang when s.peek(1) == _openBracket:
+        case chBang when s.peek(1) == chOpenBracket:
           _link(s.pos + 1);
-        case _lt:
+        case chLess:
           _angle();
         default:
           s.emit(TokenKind.plain, s.scanOutsideTable(_mdSpecial, s.pos + 1));
@@ -400,17 +401,17 @@ final class _Line {
   }
 
   void _codeSpan() {
-    final open = s.scanRunOf(_backtick);
+    final open = s.scanRunOf(chBacktick);
     final length = open - s.pos;
     if (length < 30 && _noCode & (1 << length) == 0) {
       var i = open;
       while (true) {
-        i = s.indexOfChar(_backtick, i);
+        i = s.indexOfChar(chBacktick, i);
         if (i < 0) {
           _noCode |= 1 << length;
           break;
         }
-        final end = s.scanRunOf(_backtick, i);
+        final end = s.scanRunOf(chBacktick, i);
         if (end - i == length) {
           s.emit(TokenKind.markupCode, end);
           return;
@@ -427,16 +428,16 @@ final class _Line {
     final length = open - s.pos;
     final kind = length == 1 ? TokenKind.markupItalic : TokenKind.markupBold;
     final bit = 1 << (length > 3 ? 3 : length);
-    final failed = mark == _star ? _noStar : _noUnderscore;
+    final failed = mark == chStar ? _noStar : _noUnderscore;
     final opens =
         open < len &&
         !isBlankUnit(s.unitAt(open)) &&
-        (mark == _star || !_isWordUnit(s.peek(-1)));
+        (mark == chStar || !_isWordUnit(s.peek(-1)));
     if (opens && failed & bit == 0) {
       var i = open;
       while (i < len) {
         final u = s.unitAt(i);
-        if (u == _backslash) {
+        if (u == chBackslash) {
           i += 2;
           continue;
         }
@@ -448,14 +449,14 @@ final class _Line {
         final closes =
             end - i == length &&
             !isBlankUnit(s.unitAt(i - 1)) &&
-            (mark == _star || end == len || !_isWordUnit(s.unitAt(end)));
+            (mark == chStar || end == len || !_isWordUnit(s.unitAt(end)));
         if (closes) {
           s.emit(kind, end);
           return;
         }
         i = end;
       }
-      if (mark == _star) {
+      if (mark == chStar) {
         _noStar |= bit;
       } else {
         _noUnderscore |= bit;
@@ -473,11 +474,11 @@ final class _Line {
     var depth = 0;
     for (var i = open; i < limit; i++) {
       final c = s.unitAt(i);
-      if (c == _backslash) {
+      if (c == chBackslash) {
         i++;
-      } else if (c == _openBracket) {
+      } else if (c == chOpenBracket) {
         depth++;
-      } else if (c == _closeBracket) {
+      } else if (c == chCloseBracket) {
         if (--depth == 0) {
           return i;
         }
@@ -491,23 +492,23 @@ final class _Line {
     final close = _bracketEnd(open);
     if (close >= 0 && close + 1 < len) {
       final after = s.unitAt(close + 1);
-      if (after == _openParen) {
+      if (after == chOpenParen) {
         final limit = close + 2 + _lookahead < len
             ? close + 2 + _lookahead
             : len;
         var depth = 1;
         for (var i = close + 2; i < limit; i++) {
           final c = s.unitAt(i);
-          if (c == _backslash) {
+          if (c == chBackslash) {
             i++;
-          } else if (c == _openParen) {
+          } else if (c == chOpenParen) {
             depth++;
-          } else if (c == _closeParen && --depth == 0) {
+          } else if (c == chCloseParen && --depth == 0) {
             s.emit(TokenKind.markupLink, i + 1);
             return;
           }
         }
-      } else if (after == _openBracket) {
+      } else if (after == chOpenBracket) {
         final end = _bracketEnd(close + 1);
         if (end >= 0) {
           s.emit(TokenKind.markupLink, end + 1);
@@ -524,22 +525,22 @@ final class _Line {
     final len = s.length;
     final limit = s.pos + _lookahead < len ? s.pos + _lookahead : len;
     final next = s.peek(1);
-    if (isAlphaUnit(next) || next == _slash) {
+    if (isAlphaUnit(next) || next == chSlash) {
       var hasColonOrAt = false;
       var hasSpace = false;
       for (var i = s.pos + 1; i < limit; i++) {
         final c = s.unitAt(i);
-        if (c == _gt) {
+        if (c == chGreater) {
           final link = hasColonOrAt && !hasSpace;
           s.emit(link ? TokenKind.markupLink : TokenKind.tag, i + 1);
           return;
         }
-        if (c == _lt) {
+        if (c == chLess) {
           break;
         }
-        if (c == _colon || c == _at) {
+        if (c == chColon || c == chAt) {
           hasColonOrAt = true;
-        } else if (c == _space) {
+        } else if (c == chSpace) {
           hasSpace = true;
         }
       }
@@ -553,28 +554,3 @@ bool _isEscapable(int unit) => switch (unit) {
   >= 0x5B && <= 0x60 || >= 0x7B && <= 0x7E => true,
   _ => false,
 };
-
-const _backtick = 0x60;
-const _tildeMark = 0x7E;
-const _hash = 0x23;
-const _star = 0x2A;
-const _underscore = 0x5F;
-const _minus = 0x2D;
-const _plus = 0x2B;
-const _equals = 0x3D;
-const _gt = 0x3E;
-const _lt = 0x3C;
-const _pipe = 0x7C;
-const _bang = 0x21;
-const _dot = 0x2E;
-const _colon = 0x3A;
-const _at = 0x40;
-const _space = 0x20;
-const _backslash = 0x5C;
-const _slash = 0x2F;
-const _comma = 0x2C;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;
-const _openParen = 0x28;
-const _closeParen = 0x29;
-const _openBrace = 0x7B;

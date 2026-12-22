@@ -4,7 +4,9 @@ library;
 
 import 'dart:typed_data';
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/lexer_common.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
 import '../kernel/token.dart';
@@ -62,24 +64,30 @@ const _interpolates = 16;
 const _hashesShift = 8;
 const _dollarsShift = 12;
 
-const _braces = BalancedEmbedExit(openChar: _openBrace, closeChar: _closeBrace);
-const _parens = BalancedEmbedExit(openChar: _openParen, closeChar: _closeParen);
+const _braces = BalancedEmbedExit(
+  openChar: chOpenBrace,
+  closeChar: chCloseBrace,
+);
+const _parens = BalancedEmbedExit(
+  openChar: chOpenParen,
+  closeChar: chCloseParen,
+);
 
 final Uint8List _cFamilySkipStop = _buildCFamilySkipStop();
 
 Uint8List _buildCFamilySkipStop() {
   final table = Uint8List(128);
   for (final c in const [
-    _quote,
-    _doubleQuote,
-    _slash,
-    _hash,
-    _at,
-    _dollar,
-    _openBrace,
-    _closeBrace,
-    _openParen,
-    _closeParen,
+    chQuote,
+    chDoubleQuote,
+    chSlash,
+    chHash,
+    chAt,
+    chDollar,
+    chOpenBrace,
+    chCloseBrace,
+    chOpenParen,
+    chCloseParen,
   ]) {
     table[c] = 1;
   }
@@ -195,8 +203,8 @@ abstract base class CFamilyLexer extends Lexer {
     if (frame == null &&
         s.pos == 0 &&
         shebang &&
-        s.current == _hash &&
-        s.peek(1) == _bang) {
+        s.current == chHash &&
+        s.peek(1) == chBang) {
       s.emitRest(TokenKind.comment);
       return null;
     }
@@ -254,13 +262,12 @@ abstract base class CFamilyLexer extends Lexer {
 
   LexStateNode? _continuedComment(TokenScanner s, LexStateNode frame) {
     s.emitRest(frame.flags == 1 ? TokenKind.docComment : TokenKind.comment);
-    return s.unitAt(s.length - 1) == _backslash ? frame : frame.parent;
+    return s.unitAt(s.length - 1) == chBackslash ? frame : frame.parent;
   }
 
   LexStateNode? _blockComment(TokenScanner s, LexStateNode frame) {
     final doc = frame.flags & 1;
     final kind = doc == 1 ? TokenKind.docComment : TokenKind.comment;
-    var depth = frame.flags >> 1;
     if (!nestedComments) {
       final close = s.indexOf('*/');
       if (close < 0) {
@@ -270,32 +277,7 @@ abstract base class CFamilyLexer extends Lexer {
       s.emit(kind, close + 2);
       return frame.parent;
     }
-    final len = s.length;
-    var i = s.pos;
-    while (i < len) {
-      final at = s.scanUntil2(_slash, _star, i);
-      if (at >= len) {
-        i = len;
-        break;
-      }
-      final c = s.unitAt(at);
-      if (c == _slash && s.unitAt(at + 1) == _star) {
-        depth++;
-        i = at + 2;
-      } else if (c == _star && s.unitAt(at + 1) == _slash) {
-        depth--;
-        i = at + 2;
-        if (depth == 0) {
-          s.emit(kind, i);
-          return frame.parent;
-        }
-      } else {
-        i = at + 1;
-      }
-    }
-    s.emit(kind, i);
-    final clamped = depth > StateTable.maxDepth ? StateTable.maxDepth : depth;
-    return frame.withFlags((clamped << 1) | doc);
+    return scanNestedSlashStarComment(s, frame);
   }
 
   LexStateNode? _rawBody(TokenScanner s, LexStateNode frame) {
@@ -330,29 +312,29 @@ abstract base class CFamilyLexer extends Lexer {
           return raw;
         }
         typeNext = raw == true;
-      } else if (c == _openBrace ||
-          c == _closeBrace ||
-          c == _openParen ||
-          c == _closeParen) {
+      } else if (c == chOpenBrace ||
+          c == chCloseBrace ||
+          c == chOpenParen ||
+          c == chCloseParen) {
         if (s.balance()) {
           return null;
         }
         s.emitLength(TokenKind.punctuation, 1);
       } else if (c < 128 &&
           (asciiFlags[c] & charCPunct) != 0 &&
-          c != _dot &&
-          !(cppAttributes && c == _openBracket)) {
+          c != chDot &&
+          !(cppAttributes && c == chOpenBracket)) {
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (c == _doubleQuote) {
+      } else if (c == chDoubleQuote) {
         if (interpolation == Interpolation.none && !tripleQuotes) {
-          final stop = s.scanUntil2(_doubleQuote, _backslash, s.pos + 1);
-          if (stop < s.length && s.unitAt(stop) == _doubleQuote) {
+          final stop = s.scanUntil2(chDoubleQuote, chBackslash, s.pos + 1);
+          if (stop < s.length && s.unitAt(stop) == chDoubleQuote) {
             s.emit(TokenKind.string, stop + 1);
             continue;
           }
         }
         return _openString(s, s.pos);
-      } else if (c == _quote) {
+      } else if (c == chQuote) {
         if (singleQuoteIsString) {
           return _openString(s, s.pos);
         } else if (charLiterals) {
@@ -360,16 +342,16 @@ abstract base class CFamilyLexer extends Lexer {
         } else {
           s.emitLength(TokenKind.plain, 1);
         }
-      } else if (c == _slash) {
+      } else if (c == chSlash) {
         final next = s.peek(1);
-        if (next == _slash) {
-          final doc = s.peek(2) == _slash && s.peek(3) != _slash;
+        if (next == chSlash) {
+          final doc = s.peek(2) == chSlash && s.peek(3) != chSlash;
           s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
-          if (lineContinuation && s.unitAt(s.length - 1) == _backslash) {
+          if (lineContinuation && s.unitAt(s.length - 1) == chBackslash) {
             return s.states.node(_lineComment, flags: doc ? 1 : 0);
           }
-        } else if (next == _star) {
-          final doc = s.peek(2) == _star && s.peek(3) != _slash;
+        } else if (next == chStar) {
+          final doc = s.peek(2) == chStar && s.peek(3) != chSlash;
           final kind = doc ? TokenKind.docComment : TokenKind.comment;
           final close = s.indexFrom('*/', s.pos + 2);
           if (close >= 0) {
@@ -388,18 +370,18 @@ abstract base class CFamilyLexer extends Lexer {
         } else {
           s.emitLength(TokenKind.operator, 1);
         }
-      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(s.peek(1))) {
+      } else if (isDigitUnit(c) || c == chDot && isDigitUnit(s.peek(1))) {
         s.emit(TokenKind.number, s.numberEnd());
-      } else if (c == _at) {
+      } else if (c == chAt) {
         if (objcLiterals) {
           final next = s.peek(1);
-          if (next == _doubleQuote) {
+          if (next == chDoubleQuote) {
             return _openString(s, s.pos + 1);
           }
-          if (next == _quote ||
-              next == _openParen ||
-              next == _openBracket ||
-              next == _openBrace ||
+          if (next == chQuote ||
+              next == chOpenParen ||
+              next == chOpenBracket ||
+              next == chOpenBrace ||
               isDigitUnit(next)) {
             s.emitLength(TokenKind.operator, 1);
             continue;
@@ -410,20 +392,20 @@ abstract base class CFamilyLexer extends Lexer {
           return string;
         }
         _annotation(s, skip: skip);
-      } else if (c == _dollar && csharpStrings) {
+      } else if (c == chDollar && csharpStrings) {
         final string = _csharpString(s);
         if (string != null) {
           return string;
         }
         s.emitLength(TokenKind.plain, 1);
-      } else if (c == _hash) {
+      } else if (c == chHash) {
         final string = _hashToken(s, skip: skip);
         if (string != null) {
           return string;
         }
-      } else if (c == _openBracket &&
+      } else if (c == chOpenBracket &&
           cppAttributes &&
-          s.peek(1) == _openBracket) {
+          s.peek(1) == chOpenBracket) {
         if (skip) {
           s.emitLength(TokenKind.punctuation, 2);
           continue;
@@ -451,8 +433,8 @@ abstract base class CFamilyLexer extends Lexer {
 
   LexStateNode? _hashToken(TokenScanner s, {required bool skip}) {
     if (hashStrings) {
-      final quote = s.scanRunOf(_hash);
-      if (quote < s.length && s.unitAt(quote) == _doubleQuote) {
+      final quote = s.scanRunOf(chHash);
+      if (quote < s.length && s.unitAt(quote) == chDoubleQuote) {
         return _openString(s, quote, hashes: quote - s.pos);
       }
     }
@@ -467,14 +449,14 @@ abstract base class CFamilyLexer extends Lexer {
       s.emit(TokenKind.macro, end);
       if (isInclude) {
         s.emit(TokenKind.plain, s.skipBlanks());
-        if (s.current == _less) {
-          final close = s.indexOfChar(_greater);
+        if (s.current == chLess) {
+          final close = s.indexOfChar(chGreater);
           s.emit(TokenKind.string, close < 0 ? s.length : close + 1);
         }
       }
     } else if (hashMacros && isIdentStartUnit(s.peek(1))) {
       s.emit(TokenKind.macro, s.scanIdentifier(s.pos + 1));
-    } else if (hashMacros && s.pos == 0 && s.peek(1) == _bang) {
+    } else if (hashMacros && s.pos == 0 && s.peek(1) == chBang) {
       s.emitRest(TokenKind.comment);
     } else {
       s.emitLength(TokenKind.punctuation, 1);
@@ -489,16 +471,16 @@ abstract base class CFamilyLexer extends Lexer {
     final limit = s.length;
     while (i < limit && i - s.pos < 16) {
       final u = s.unitAt(i);
-      if (u == _dollar) {
+      if (u == chDollar) {
         dollars++;
-      } else if (u == _at) {
+      } else if (u == chAt) {
         verbatim = true;
       } else {
         break;
       }
       i++;
     }
-    if (i < limit && s.unitAt(i) == _doubleQuote) {
+    if (i < limit && s.unitAt(i) == chDoubleQuote) {
       return _openString(s, i, dollars: dollars, verbatim: verbatim);
     }
     return null;
@@ -527,12 +509,12 @@ abstract base class CFamilyLexer extends Lexer {
         s.unitAt(quoteAt + 2) == quote;
     final interpolates = switch (interpolation) {
       Interpolation.none => false,
-      Interpolation.dollar => quote == _doubleQuote,
+      Interpolation.dollar => quote == chDoubleQuote,
       Interpolation.brace => dollars > 0,
       Interpolation.paren => true,
     };
     final flags =
-        (quote == _doubleQuote ? _double : 0) |
+        (quote == chDoubleQuote ? _double : 0) |
         (triple ? _triple : 0) |
         (verbatim ? _verbatim | _noEscape : 0) |
         (triple && rawTriples ? _noEscape : 0) |
@@ -549,7 +531,7 @@ abstract base class CFamilyLexer extends Lexer {
     required bool skip,
   }) {
     final f = frame.flags;
-    final quote = f & _double != 0 ? _doubleQuote : _quote;
+    final quote = f & _double != 0 ? chDoubleQuote : chQuote;
     final triple = f & _triple != 0;
     final verbatim = f & _verbatim != 0;
     final escapes = f & _noEscape == 0;
@@ -565,14 +547,14 @@ abstract base class CFamilyLexer extends Lexer {
       int end;
       if (dollar) {
         end = escapes
-            ? s.scanUntil3(quote, _backslash, _dollar)
-            : s.scanUntil2(quote, _dollar);
+            ? s.scanUntil3(quote, chBackslash, chDollar)
+            : s.scanUntil2(quote, chDollar);
       } else if (brace) {
         end = escapes
-            ? s.scanUntil4(quote, _backslash, _openBrace, _closeBrace)
-            : s.scanUntil3(quote, _openBrace, _closeBrace);
+            ? s.scanUntil4(quote, chBackslash, chOpenBrace, chCloseBrace)
+            : s.scanUntil3(quote, chOpenBrace, chCloseBrace);
       } else if (escapes || paren) {
-        end = s.scanUntil2(quote, _backslash);
+        end = s.scanUntil2(quote, chBackslash);
       } else {
         end = s.indexOfChar(quote);
         if (end < 0) {
@@ -600,10 +582,10 @@ abstract base class CFamilyLexer extends Lexer {
           return frame.parent;
         }
         s.emitLength(TokenKind.string, 1);
-      } else if (c == _backslash) {
+      } else if (c == chBackslash) {
         if (hashes > 0 && !_hashesAt(s, 1, hashes)) {
           s.emitLength(TokenKind.string, 1);
-        } else if (paren && s.peek(1 + hashes) == _openParen) {
+        } else if (paren && s.peek(1 + hashes) == chOpenParen) {
           s.emitLength(TokenKind.interpolation, 2 + hashes);
           if (s.embedBalanced(this, _parens, skip: skip)) {
             s.emitLength(TokenKind.interpolation, 1);
@@ -618,9 +600,9 @@ abstract base class CFamilyLexer extends Lexer {
         } else {
           s.emit(TokenKind.escape, _escapeEnd(s, s.pos + 1 + hashes));
         }
-      } else if (c == _dollar) {
+      } else if (c == chDollar) {
         final next = s.peek(1);
-        if (next == _openBrace) {
+        if (next == chOpenBrace) {
           s.emitLength(TokenKind.interpolation, 2);
           if (s.embedBalanced(this, _braces, skip: skip)) {
             s.emitLength(TokenKind.interpolation, 1);
@@ -637,7 +619,7 @@ abstract base class CFamilyLexer extends Lexer {
           var idEnd = _scanAsciiIdentPart(s, s.pos + 1);
           while (dottedTemplates &&
               idEnd + 1 < len &&
-              s.unitAt(idEnd) == _dot &&
+              s.unitAt(idEnd) == chDot &&
               isAsciiIdentStartUnit(s.unitAt(idEnd + 1))) {
             idEnd = _scanAsciiIdentPart(s, idEnd + 1);
           }
@@ -645,11 +627,11 @@ abstract base class CFamilyLexer extends Lexer {
         } else {
           s.emitLength(TokenKind.string, 1);
         }
-      } else if (c == _openBrace) {
-        if (doubled && s.peek(1) == _openBrace) {
+      } else if (c == chOpenBrace) {
+        if (doubled && s.peek(1) == chOpenBrace) {
           s.emitLength(TokenKind.escape, 2);
         } else {
-          final run = s.scanRunOf(_openBrace) - s.pos;
+          final run = s.scanRunOf(chOpenBrace) - s.pos;
           if (run < dollars) {
             s.emitLength(TokenKind.string, run);
           } else {
@@ -670,7 +652,7 @@ abstract base class CFamilyLexer extends Lexer {
           }
         }
       } else {
-        if (doubled && s.peek(1) == _closeBrace) {
+        if (doubled && s.peek(1) == chCloseBrace) {
           s.emitLength(TokenKind.escape, 2);
         } else {
           s.emitLength(TokenKind.string, 1);
@@ -682,7 +664,7 @@ abstract base class CFamilyLexer extends Lexer {
 
   static bool _hashesAt(TokenScanner s, int offset, int count) {
     for (var i = 0; i < count; i++) {
-      if (s.peek(offset + i) != _hash) {
+      if (s.peek(offset + i) != chHash) {
         return false;
       }
     }
@@ -691,12 +673,12 @@ abstract base class CFamilyLexer extends Lexer {
 
   void _char(TokenScanner s) {
     s.emitLength(TokenKind.string, 1);
-    if (s.current == _backslash) {
+    if (s.current == chBackslash) {
       s.emit(TokenKind.escape, _escapeEnd(s, s.pos + 1));
-    } else if (!s.atEnd && s.current != _quote) {
+    } else if (!s.atEnd && s.current != chQuote) {
       s.emit(TokenKind.string, s.characterEnd(s.pos));
     }
-    if (s.current == _quote) {
+    if (s.current == chQuote) {
       s.emitLength(TokenKind.string, 1);
     }
   }
@@ -716,7 +698,7 @@ abstract base class CFamilyLexer extends Lexer {
     }
     final len = s.length;
     while (end + 1 < len &&
-        s.unitAt(end) == _dot &&
+        s.unitAt(end) == chDot &&
         isIdentStartUnit(s.unitAt(end + 1))) {
       end = s.scanIdentifier(end + 1);
     }
@@ -727,7 +709,7 @@ abstract base class CFamilyLexer extends Lexer {
     final start = s.pos;
     final end = s.scanIdentifier();
     final after = end < s.length ? s.unitAt(end) : -1;
-    if (cppRawStrings && after == _doubleQuote) {
+    if (cppRawStrings && after == chDoubleQuote) {
       final tag = s.lookupRange(words, start, end);
       if ((tag & wordRawPrefix) != 0) {
         final raw = _openRaw(s, end);
@@ -744,14 +726,14 @@ abstract base class CFamilyLexer extends Lexer {
     final start = s.pos;
     final end = s.scanWord();
     final after = end < s.length ? s.unitAt(end) : -1;
-    final member = s.peek(-1) == _dot && s.peek(-2) != _dot;
+    final member = s.peek(-1) == chDot && s.peek(-2) != chDot;
     final call =
-        after == _openParen || after == _less && _hasGenericCall(s, end);
+        after == chOpenParen || after == chLess && _hasGenericCall(s, end);
     final wf = s.wordFlags;
     final capitalCase =
         (wf & (wordStartsUpper | wordHasLower)) ==
         (wordStartsUpper | wordHasLower);
-    if (member && after != _doubleQuote && after != _quote) {
+    if (member && after != chDoubleQuote && after != chQuote) {
       s.emit(
         call
             ? TokenKind.function
@@ -761,9 +743,9 @@ abstract base class CFamilyLexer extends Lexer {
       return false;
     }
     final tag = s.lookupLastWord(words, start, end);
-    if (after == _doubleQuote || after == _quote) {
+    if (after == chDoubleQuote || after == chQuote) {
       if (cppRawStrings &&
-          after == _doubleQuote &&
+          after == chDoubleQuote &&
           (tag & wordRawPrefix) != 0) {
         final raw = _openRaw(s, end);
         if (raw != null) {
@@ -776,7 +758,7 @@ abstract base class CFamilyLexer extends Lexer {
       }
     }
     final scope =
-        scopes && after == _colon && s.peek(end - start + 1) == _colon;
+        scopes && after == chColon && s.peek(end - start + 1) == chColon;
     final TokenKind kind;
     if (member) {
       kind = call
@@ -810,15 +792,15 @@ abstract base class CFamilyLexer extends Lexer {
     var i = quote + 1;
     while (i < len && i - quote <= 17) {
       final u = s.unitAt(i);
-      if (u == _openParen) {
+      if (u == chOpenParen) {
         final delimiter = s.substring(quote + 1, i);
         s.emit(TokenKind.string, i + 1);
         return s.states.node(_rawString, text: ')$delimiter"');
       }
       if (u == 0x20 ||
-          u == _closeParen ||
-          u == _backslash ||
-          u == _doubleQuote) {
+          u == chCloseParen ||
+          u == chBackslash ||
+          u == chDoubleQuote) {
         return null;
       }
       i++;
@@ -868,52 +850,24 @@ int _escapeEnd(TokenScanner s, int from) {
   final unit = s.unitAt(from);
   switch (unit) {
     case 0x78: // x
-      return _hexUpTo(s, from + 1, 4);
+      return scanHexUpTo(s, from + 1, 4);
     case 0x55: // U
-      return _hexUpTo(s, from + 1, 8);
+      return scanHexUpTo(s, from + 1, 8);
     case 0x75: // u
-      if (from + 1 < len && s.unitAt(from + 1) == _openBrace) {
+      if (from + 1 < len && s.unitAt(from + 1) == chOpenBrace) {
         final digits = s.scanFlags(charHex, from + 2);
-        return digits < len && s.unitAt(digits) == _closeBrace
+        return digits < len && s.unitAt(digits) == chCloseBrace
             ? digits + 1
             : from + 1;
       }
-      return _hexUpTo(s, from + 1, 4);
+      return scanHexUpTo(s, from + 1, 4);
     case >= 0x30 && <= 0x37:
-      final end = s.scanFlags(charOctal, from);
-      return end - from > 3 ? from + 3 : end;
+      return scanOctalUpTo(s, from, 3);
   }
   return s.characterEnd(from);
 }
 
-int _hexUpTo(TokenScanner s, int from, int count) {
-  final end = s.scanFlags(charHex, from);
-  return end - from > count ? from + count : end;
-}
-
-bool _hasGenericCall(TokenScanner s, int open) {
-  var depth = 0;
-  final len = s.length;
-  final limit = open + _lookahead < len ? open + _lookahead : len;
-  for (var i = open; i < limit; i++) {
-    final u = s.unitAt(i);
-    if (u == _less) {
-      depth++;
-    } else if (u == _greater) {
-      if (--depth == 0) {
-        final j = s.skipBlanks(i + 1);
-        return j < len && s.unitAt(j) == _openParen;
-      }
-    } else if (u == 0x3B ||
-        u == _openBrace ||
-        u == _closeBrace ||
-        u == 0x22 ||
-        u == 0x27) {
-      return false;
-    }
-  }
-  return false;
-}
+bool _hasGenericCall(TokenScanner s, int open) => hasGenericAngleCall(s, open);
 
 final _objcDirectives = WordSet.split(
   'interface implementation protocol property synthesize dynamic end selector '
@@ -921,23 +875,3 @@ final _objcDirectives = WordSet.split(
   'required class public private protected package compatibility_alias defs '
   'available',
 );
-
-const _slash = 0x2F;
-const _star = 0x2A;
-const _quote = 0x27;
-const _doubleQuote = 0x22;
-const _backslash = 0x5C;
-const _dollar = 0x24;
-const _dot = 0x2E;
-const _at = 0x40;
-const _hash = 0x23;
-const _bang = 0x21;
-const _colon = 0x3A;
-const _less = 0x3C;
-const _greater = 0x3E;
-const _openParen = 0x28;
-const _closeParen = 0x29;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;
-const _openBracket = 0x5B;
-const _lookahead = 128;

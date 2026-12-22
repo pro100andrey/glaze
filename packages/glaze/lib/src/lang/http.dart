@@ -1,6 +1,7 @@
 /// HTTP request and response file language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -46,9 +47,9 @@ final class _HttpLexer extends Lexer {
         return StateId.root;
       }
       final c = s.unitAt(first);
-      if (c == _hash ||
-          c == _at ||
-          (c == _slash && s.unitAt(first + 1) == _slash)) {
+      if (c == chHash ||
+          c == chAt ||
+          (c == chSlash && s.unitAt(first + 1) == chSlash)) {
         return StateId.root;
       }
     }
@@ -78,16 +79,16 @@ final class _HttpLexer extends Lexer {
       return null;
     }
     final c = s.unitAt(first);
-    if (c == _hash || (c == _slash && s.unitAt(first + 1) == _slash)) {
+    if (c == chHash || (c == chSlash && s.unitAt(first + 1) == chSlash)) {
       s.emitRest(TokenKind.comment);
       return null;
     }
-    if (c == _at && isIdentStartUnit(s.unitAt(first + 1))) {
+    if (c == chAt && isIdentStartUnit(s.unitAt(first + 1))) {
       s
         ..emit(TokenKind.plain, first)
         ..emit(TokenKind.variable, s.scanIdentifier(first + 1));
       final eq = s.skipBlanks();
-      if (eq < len && s.unitAt(eq) == _eq) {
+      if (eq < len && s.unitAt(eq) == chEquals) {
         s
           ..emit(TokenKind.plain, eq)
           ..emitLength(TokenKind.operator, 1);
@@ -147,11 +148,11 @@ final class _HttpLexer extends Lexer {
       return s.states.node(_body, flags: frame.flags);
     }
     final c = s.unitAt(first);
-    if (c == _hash || (c == _slash && s.unitAt(first + 1) == _slash)) {
+    if (c == chHash || (c == chSlash && s.unitAt(first + 1) == chSlash)) {
       s.emitRest(TokenKind.comment);
       return frame;
     }
-    final colon = s.indexOfChar(_colon, first);
+    final colon = s.indexOfChar(chColon, first);
     if (colon > first) {
       final isContentType = _eqLower(s, first, colon, 'content-type');
       s
@@ -255,9 +256,3 @@ bool _containsLower(TokenScanner s, int from, int to, String needle) {
   }
   return false;
 }
-
-const _hash = 0x23;
-const _slash = 0x2F;
-const _at = 0x40;
-const _eq = 0x3D;
-const _colon = 0x3A;

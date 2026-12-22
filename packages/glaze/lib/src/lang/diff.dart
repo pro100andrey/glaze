@@ -1,6 +1,7 @@
 /// Unified diff language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -41,7 +42,7 @@ const _counterMask = 0x7FFF;
     return null;
   }
   var oldCount = 1;
-  if (i < len && s.unitAt(i) == _comma) {
+  if (i < len && s.unitAt(i) == chComma) {
     final parsed = _parseDigits(s, i + 1, 9);
     if (parsed == null) {
       return null;
@@ -57,7 +58,7 @@ const _counterMask = 0x7FFF;
     return null;
   }
   var newCount = 1;
-  if (i < len && s.unitAt(i) == _comma) {
+  if (i < len && s.unitAt(i) == chComma) {
     final parsed = _parseDigits(s, i + 1, 9);
     if (parsed == null) {
       return null;
@@ -94,18 +95,18 @@ int _skipDigits(TokenScanner s, int from, int maxDigits) {
 int _rangeEnd(TokenScanner s) {
   final len = s.length;
   var n = 0;
-  while (n < len && s.unitAt(n) == _at) {
+  while (n < len && s.unitAt(n) == chAt) {
     n++;
   }
   if (n < 2) {
     return -1;
   }
   var j = n;
-  while (j < len && s.unitAt(j) != _at) {
+  while (j < len && s.unitAt(j) != chAt) {
     j++;
   }
   var count = 0;
-  while (j + count < len && count < n && s.unitAt(j + count) == _at) {
+  while (j + count < len && count < n && s.unitAt(j + count) == chAt) {
     count++;
   }
   if (count == n) {
@@ -130,10 +131,10 @@ final class _DiffLexer extends Lexer {
       final old = (node.flags >>> 15) & _counterMask;
       final now = node.flags & _counterMask;
       final left = switch (c) {
-        _space || -1 when old > 0 && now > 0 => (old - 1, now - 1),
-        _minus when old > 0 => (old - 1, now),
-        _plus when now > 0 => (old, now - 1),
-        _backslash => (old, now),
+        chSpace || -1 when old > 0 && now > 0 => (old - 1, now - 1),
+        chMinus when old > 0 => (old - 1, now),
+        chPlus when now > 0 => (old, now - 1),
+        chBackslash => (old, now),
         _ => null,
       };
       if (left != null) {
@@ -142,7 +143,7 @@ final class _DiffLexer extends Lexer {
             : _hunk(s, left.$1, left.$2);
       }
     }
-    if (c == _at) {
+    if (c == chAt) {
       final counted = _parseCountedHunk(s);
       if (counted != null) {
         final old = counted.$2;
@@ -161,10 +162,10 @@ final class _DiffLexer extends Lexer {
       final old = (node.flags >>> 15) & _counterMask;
       final now = node.flags & _counterMask;
       final left = switch (c) {
-        _space || -1 when old > 0 && now > 0 => (old - 1, now - 1),
-        _minus when old > 0 => (old - 1, now),
-        _plus when now > 0 => (old, now - 1),
-        _backslash => (old, now),
+        chSpace || -1 when old > 0 && now > 0 => (old - 1, now - 1),
+        chMinus when old > 0 => (old - 1, now),
+        chPlus when now > 0 => (old, now - 1),
+        chBackslash => (old, now),
         _ => null,
       };
       if (left != null) {
@@ -174,7 +175,7 @@ final class _DiffLexer extends Lexer {
             : _hunk(s, left.$1, left.$2);
       }
     }
-    if (c == _at) {
+    if (c == chAt) {
       final counted = _parseCountedHunk(s);
       final end = counted != null ? counted.$1 : _rangeEnd(s);
       s
@@ -206,15 +207,8 @@ final class _DiffLexer extends Lexer {
 }
 
 TokenKind _kindOf(int unit) => switch (unit) {
-  _minus => TokenKind.deleted,
-  _plus => TokenKind.inserted,
-  _backslash => TokenKind.comment,
+  chMinus => TokenKind.deleted,
+  chPlus => TokenKind.inserted,
+  chBackslash => TokenKind.comment,
   _ => TokenKind.plain,
 };
-
-const _space = 0x20;
-const _minus = 0x2D;
-const _plus = 0x2B;
-const _comma = 0x2C;
-const _backslash = 0x5C;
-const _at = 0x40;

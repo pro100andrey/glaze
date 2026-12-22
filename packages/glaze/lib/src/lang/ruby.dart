@@ -1,6 +1,7 @@
 /// Ruby language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -70,7 +71,10 @@ final _words = WordTable.combine([
   ),
 ]);
 
-const _braces = BalancedEmbedExit(openChar: _openBrace, closeChar: _closeBrace);
+const _braces = BalancedEmbedExit(
+  openChar: chOpenBrace,
+  closeChar: chCloseBrace,
+);
 
 final class _Heredocs {
   final labels = <(String, int)>[];
@@ -202,9 +206,9 @@ final class _RubyLexer extends Lexer {
       while (i < len) {
         final u = s.unitAt(i);
         if (u == close ||
-            u == _backslash ||
+            u == chBackslash ||
             u == open ||
-            (interpolates && u == _hash)) {
+            (interpolates && u == chHash)) {
           break;
         }
         i++;
@@ -233,14 +237,14 @@ final class _RubyLexer extends Lexer {
       } else if (c == open) {
         current = current.withFlags(current.flags + (1 << _depthShift));
         s.emitLength(kind, 1);
-      } else if (c == _backslash) {
+      } else if (c == chBackslash) {
         final next = s.peek(1);
-        if (single && next != _backslash && next != close && next != open) {
+        if (single && next != chBackslash && next != close && next != open) {
           s.emitLength(kind, 1);
         } else {
           s.emit(TokenKind.escape, _escapeEnd(s));
         }
-      } else if (s.peek(1) == _openBrace) {
+      } else if (s.peek(1) == chOpenBrace) {
         s.emitLength(TokenKind.interpolation, 2);
         return s.states.node(_interpolation, parent: current);
       } else {
@@ -264,29 +268,29 @@ final class _RubyLexer extends Lexer {
       }
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _hash) {
+      } else if (c == chHash) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _doubleQuote || c == _backtick) {
+      } else if (c == chDoubleQuote || c == chBacktick) {
         s.emitLength(TokenKind.string, 1);
-        return _open(s, frame, c == _doubleQuote ? '"' : '`', _interpolates);
-      } else if (c == _quote) {
+        return _open(s, frame, c == chDoubleQuote ? '"' : '`', _interpolates);
+      } else if (c == chQuote) {
         s.emitLength(TokenKind.string, 1);
         return _open(s, frame, "'", _singleQuoted);
-      } else if (c == _slash && _valueExpected(s)) {
+      } else if (c == chSlash && _valueExpected(s)) {
         s.emitLength(TokenKind.regex, 1);
         return _open(s, frame, '/', _interpolates | _regex);
-      } else if (c == _percent) {
+      } else if (c == chPercent) {
         final literal = _percentLiteral(s);
         if (literal != null) {
           return _percentOpen(s, frame, literal);
         }
         s.emitLength(TokenKind.operator, 1);
-      } else if (c == _less && next == _less && _heredocStart(s)) {
+      } else if (c == chLess && next == chLess && _heredocStart(s)) {
         // Heredoc start emitted and queued.
-      } else if (c == _colon && next == _doubleQuote) {
+      } else if (c == chColon && next == chDoubleQuote) {
         s.emitLength(TokenKind.constant, 2);
         return _open(s, frame, '"', _interpolates);
-      } else if (c == _colon && next == _colon) {
+      } else if (c == chColon && next == chColon) {
         s.emitLength(TokenKind.punctuation, 2);
         if (isIdentStartUnit(s.current)) {
           final end = s.scanIdentifier();
@@ -295,24 +299,24 @@ final class _RubyLexer extends Lexer {
             end,
           );
         }
-      } else if (c == _colon && isIdentStartUnit(next)) {
+      } else if (c == chColon && isIdentStartUnit(next)) {
         s.emit(TokenKind.constant, _nameEnd(s, s.pos + 1));
       } else if (isDigitUnit(c)) {
         s.emit(TokenKind.number, s.numberEnd());
-      } else if (c == _at || c == _dollar && next != -1) {
+      } else if (c == chAt || c == chDollar && next != -1) {
         var from = s.pos + 1;
-        if (c == _at && next == _at) {
+        if (c == chAt && next == chAt) {
           from++;
         }
         final end = from < s.length && isIdentStartUnit(s.unitAt(from))
             ? s.scanIdentifier(from)
-            : from + (c == _dollar ? 1 : 0);
+            : from + (c == chDollar ? 1 : 0);
         s.emit(TokenKind.variable, end);
       } else if (isIdentStartUnit(c)) {
         final r = _name(s, declares, isType);
         declaring = r == 1 || r == 3;
         typeNext = r == 2;
-      } else if (c == _openBrace || c == _closeBrace) {
+      } else if (c == chOpenBrace || c == chCloseBrace) {
         if (s.balance()) {
           return null;
         }
@@ -410,9 +414,9 @@ final class _RubyLexer extends Lexer {
     }
     var quote = 0;
     if (i < len &&
-        (s.unitAt(i) == _quote ||
-            s.unitAt(i) == _doubleQuote ||
-            s.unitAt(i) == _backtick)) {
+        (s.unitAt(i) == chQuote ||
+            s.unitAt(i) == chDoubleQuote ||
+            s.unitAt(i) == chBacktick)) {
       quote = s.unitAt(i);
       i++;
     }
@@ -432,7 +436,7 @@ final class _RubyLexer extends Lexer {
         return false;
       }
       i++;
-      if (quote == _quote) {
+      if (quote == chQuote) {
         flags |= _raw;
       }
     }
@@ -477,8 +481,8 @@ final class _RubyLexer extends Lexer {
     return u != 0x29 &&
         u != 0x5D &&
         u != 0x7D &&
-        u != _quote &&
-        u != _doubleQuote;
+        u != chQuote &&
+        u != chDoubleQuote;
   }
 
   int _name(TokenScanner s, bool declares, bool typeNext) {
@@ -502,12 +506,12 @@ final class _RubyLexer extends Lexer {
       }
     }
     final after = end < s.length ? s.unitAt(end) : -1;
-    final member = s.peek(-1) == _dot;
-    final scoped = s.peek(-1) == _colon && s.peek(-2) == _colon;
-    final call = after == _openParen;
+    final member = s.peek(-1) == chDot;
+    final scoped = s.peek(-1) == chColon && s.peek(-2) == chColon;
+    final call = after == chOpenParen;
     final label =
-        after == _colon &&
-        s.peek(end - start + 1) != _colon &&
+        after == chColon &&
+        s.peek(end - start + 1) != chColon &&
         !member &&
         !scoped &&
         (end + 1 >= s.length || isBlankUnit(s.unitAt(end + 1)));
@@ -522,10 +526,10 @@ final class _RubyLexer extends Lexer {
     } else if (member) {
       kind = call ? TokenKind.function : TokenKind.plain;
     } else if (declares) {
-      kind = after == _dot && s.isWord(start, end, 'self')
+      kind = after == chDot && s.isWord(start, end, 'self')
           ? TokenKind.keyword
           : TokenKind.function;
-      if (after == _dot) {
+      if (after == chDot) {
         result = 3;
       }
     } else if (typeNext) {
@@ -601,12 +605,12 @@ int _escapeEnd(TokenScanner s) {
     return end - from > 2 ? from + 3 : end;
   }
   if (u == 0x75) {
-    if (from + 1 < len && s.unitAt(from + 1) == _openBrace) {
+    if (from + 1 < len && s.unitAt(from + 1) == chOpenBrace) {
       var end = from + 2;
       while (end < len && (isHexUnit(s.unitAt(end)) || s.unitAt(end) == 0x20)) {
         end++;
       }
-      return end < len && s.unitAt(end) == _closeBrace ? end + 1 : from + 1;
+      return end < len && s.unitAt(end) == chCloseBrace ? end + 1 : from + 1;
     }
     final end = s.scanFlags(charHex, from + 1);
     return end - from > 4 ? from + 5 : end;
@@ -617,19 +621,3 @@ int _escapeEnd(TokenScanner s) {
   }
   return s.characterEnd(from);
 }
-
-const _hash = 0x23;
-const _slash = 0x2F;
-const _percent = 0x25;
-const _quote = 0x27;
-const _doubleQuote = 0x22;
-const _backtick = 0x60;
-const _backslash = 0x5C;
-const _dollar = 0x24;
-const _at = 0x40;
-const _dot = 0x2E;
-const _colon = 0x3A;
-const _less = 0x3C;
-const _openParen = 0x28;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

@@ -1,6 +1,7 @@
 /// Zig and ZON language definition and stateless lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -57,19 +58,20 @@ final class _ZigLexer extends Lexer {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _slash && s.peek(1) == _slash) {
+      } else if (c == chSlash && s.peek(1) == chSlash) {
         final third = s.peek(2);
-        final doc = (third == _slash && s.peek(3) != _slash) || third == _bang;
+        final doc =
+            (third == chSlash && s.peek(3) != chSlash) || third == chBang;
         s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
-      } else if (c == _backslash && s.peek(1) == _backslash) {
+      } else if (c == chBackslash && s.peek(1) == chBackslash) {
         s.emitRest(TokenKind.string);
-      } else if (c == _doubleQuote || c == _quote) {
+      } else if (c == chDoubleQuote || c == chQuote) {
         _string(s, c);
-      } else if (c == _at) {
-        if (s.peek(1) == _doubleQuote) {
+      } else if (c == chAt) {
+        if (s.peek(1) == chDoubleQuote) {
           var i = s.pos + 2;
-          while (i < len && s.unitAt(i) != _doubleQuote) {
-            i += s.unitAt(i) == _backslash ? 2 : 1;
+          while (i < len && s.unitAt(i) != chDoubleQuote) {
+            i += s.unitAt(i) == chBackslash ? 2 : 1;
           }
           s.emit(TokenKind.plain, i < len ? i + 1 : len);
         } else if (isIdentStartUnit(s.peek(1))) {
@@ -81,7 +83,7 @@ final class _ZigLexer extends Lexer {
         final start = s.pos;
         final end = s.scanWord();
         final after = end < len ? s.unitAt(end) : -1;
-        final member = s.peek(-1) == _dot && s.peek(-2) != _dot;
+        final member = s.peek(-1) == chDot && s.peek(-2) != chDot;
         final tag = member ? 0 : s.lookupLastWord(_words, start, end);
         final TokenKind kind;
         if ((tag & _kwBit) != 0) {
@@ -91,7 +93,7 @@ final class _ZigLexer extends Lexer {
         } else if ((tag & _typeBit) != 0 ||
             (!member && _isZigIntType(s, start, end))) {
           kind = TokenKind.type;
-        } else if (after == _openParen) {
+        } else if (after == chOpenParen) {
           kind = TokenKind.function;
         } else if ((s.wordFlags & wordStartsUpper) != 0) {
           kind = TokenKind.type;
@@ -104,8 +106,8 @@ final class _ZigLexer extends Lexer {
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
         s.emitLength(TokenKind.operator, 1);
       } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 ||
-          c == _openBrace ||
-          c == _closeBrace) {
+          c == chOpenBrace ||
+          c == chCloseBrace) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -118,7 +120,7 @@ final class _ZigLexer extends Lexer {
     final len = s.length;
     s.emitLength(TokenKind.string, 1);
     while (!s.atEnd) {
-      final stop = s.scanUntil2(quote, _backslash);
+      final stop = s.scanUntil2(quote, chBackslash);
       s.emit(TokenKind.string, stop);
       if (s.atEnd) {
         return;
@@ -152,14 +154,3 @@ bool _isZigIntType(TokenScanner s, int from, int to) {
   }
   return value >= 1 && value <= 65535;
 }
-
-const _slash = 0x2F;
-const _bang = 0x21;
-const _backslash = 0x5C;
-const _doubleQuote = 0x22;
-const _quote = 0x27;
-const _at = 0x40;
-const _dot = 0x2E;
-const _openParen = 0x28;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

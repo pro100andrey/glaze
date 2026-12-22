@@ -4,8 +4,10 @@ library;
 
 import 'dart:typed_data';
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
+import '../kernel/lexer_common.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
 import '../kernel/token.dart';
@@ -86,7 +88,22 @@ final _tsTypes = WordSet.split(
   'any bigint boolean never number object string symbol unknown void',
 );
 
-const _braces = BalancedEmbedExit(openChar: _openBrace, closeChar: _closeBrace);
+const _braces = BalancedEmbedExit(
+  openChar: chOpenBrace,
+  closeChar: chCloseBrace,
+);
+
+final _jsRootUnsafe = Uint8List(128)
+  ..[chQuote] = 1
+  ..[chDoubleQuote] = 1
+  ..[chBacktick] = 1
+  ..[chSlash] = 1
+  ..[chLess] = 1;
+
+final _jsQuoteBacktickStop = Uint8List(128)
+  ..[chQuote] = 1
+  ..[chDoubleQuote] = 1
+  ..[chBacktick] = 1;
 
 final class _ScriptLexer extends Lexer {
   const _ScriptLexer({required this.typescript});
@@ -97,7 +114,14 @@ final class _ScriptLexer extends Lexer {
   StateId lexLine(TokenScanner s, StateId state) => _run(s, state, skip: false);
 
   @override
-  StateId skipLine(TokenScanner s, StateId state) => _run(s, state, skip: true);
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot &&
+        !s.isBalancedGuest &&
+        s.scanOutsideTable(_jsRootUnsafe, 0) == s.length) {
+      return StateId.root;
+    }
+    return _run(s, state, skip: true);
+  }
 
   StateId _run(TokenScanner s, StateId state, {required bool skip}) {
     final outer = s.scratch;
@@ -128,7 +152,7 @@ final class _ScriptLexer extends Lexer {
     var frame = start;
     if (frame == null &&
         s.pos == 0 &&
-        s.current == _hash &&
+        s.current == chHash &&
         s.peek(1) == 0x21) {
       s.emitRest(TokenKind.comment);
       return null;
@@ -155,7 +179,7 @@ final class _ScriptLexer extends Lexer {
 
 bool _continues(TokenScanner s) {
   var i = s.length;
-  while (i > 0 && s.unitAt(i - 1) == _backslash) {
+  while (i > 0 && s.unitAt(i - 1) == chBackslash) {
     i--;
   }
   return (s.length - i).isOdd;
@@ -172,7 +196,9 @@ final class _Line {
   var regex = true;
   var _tagEnd = 0;
   var _tagDotted = false;
-  Int32List? _regexEnds;
+  var _hasRegexEnds = false;
+  Int32List? _regexOut;
+  Int32List? _regexInside;
 
   void reset(
     TokenScanner scanner,
@@ -185,7 +211,7 @@ final class _Line {
     regex = true;
     _tagEnd = 0;
     _tagDotted = false;
-    _regexEnds = null;
+    _hasRegexEnds = false;
   }
 
   LexStateNode? interpolation(LexStateNode frame) {
@@ -210,6 +236,35 @@ final class _Line {
   }
 
   LexStateNode? code() {
+    if (skip &&
+        !s.isBalancedGuest &&
+        s.indexOfChar(chSlash, s.pos) < 0 &&
+        s.indexOfChar(chLess, s.pos) < 0) {
+      while (!s.atEnd) {
+        s.emit(TokenKind.plain, s.scanOutsideTable(_jsQuoteBacktickStop));
+        if (s.atEnd) {
+          return null;
+        }
+        final c = s.current;
+        if (c == chQuote || c == chDoubleQuote) {
+          final stop = s.scanUntil2(c, chBackslash, s.pos + 1);
+          if (stop < s.length && s.unitAt(stop) == c) {
+            s.emit(TokenKind.string, stop + 1);
+          } else {
+            s.emit(TokenKind.string, stop);
+            regex = false;
+            return s.states.node(_string, flags: c);
+          }
+        } else {
+          s.emitLength(TokenKind.string, 1);
+          final next = _templateBody(null);
+          if (next != null) {
+            return next;
+          }
+        }
+      }
+      return null;
+    }
     while (!s.atEnd) {
       final c = s.current;
       if (c == 0x20 || c == 0x09) {
@@ -220,17 +275,17 @@ final class _Line {
       var regexEnd = -1;
       if (_isNameStart(c)) {
         value = _name();
-      } else if (c == _openBrace || c == _closeBrace) {
+      } else if (c == chOpenBrace || c == chCloseBrace) {
         if (s.balance()) {
           return null;
         }
         s.emitLength(TokenKind.punctuation, 1);
-        value = c == _closeBrace;
-      } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 && c != _dot) {
+        value = c == chCloseBrace;
+      } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 && c != chDot) {
         s.emitLength(TokenKind.punctuation, 1);
-        value = c == _closeParen || c == _closeBracket;
-      } else if (c == _quote || c == _doubleQuote) {
-        final stop = s.scanUntil2(c, _backslash, s.pos + 1);
+        value = c == chCloseParen || c == chCloseBracket;
+      } else if (c == chQuote || c == chDoubleQuote) {
+        final stop = s.scanUntil2(c, chBackslash, s.pos + 1);
         if (stop < s.length && s.unitAt(stop) == c) {
           s.emit(TokenKind.string, stop + 1);
           value = true;
@@ -239,20 +294,20 @@ final class _Line {
           regex = false;
           return s.states.node(_string, flags: c);
         }
-      } else if (c == _backtick) {
+      } else if (c == chBacktick) {
         s.emitLength(TokenKind.string, 1);
         final next = _templateBody(null);
         if (next != null) {
           return next;
         }
         continue;
-      } else if (c == _slash) {
+      } else if (c == chSlash) {
         final next = s.peek(1);
-        if (next == _slash) {
+        if (next == chSlash) {
           s.emitRest(TokenKind.comment);
           return null;
-        } else if (next == _star) {
-          final doc = s.peek(2) == _star && s.peek(3) != _slash;
+        } else if (next == chStar) {
+          final doc = s.peek(2) == chStar && s.peek(3) != chSlash;
           final kind = doc ? TokenKind.docComment : TokenKind.comment;
           final close = s.indexFrom('*/', s.pos + 2);
           if (close >= 0) {
@@ -267,32 +322,35 @@ final class _Line {
         } else {
           s.emitLength(TokenKind.operator, 1);
         }
-      } else if (c == _equals || c == _greater) {
+      } else if (c == chEquals || c == chGreater) {
         s.emitLength(TokenKind.operator, 1);
-      } else if (c == _less && regex && _startsTag()) {
+      } else if (c == chLess && regex && _startsTag()) {
         final first = s.peek(1);
-        if (first == _greater) {
+        if (first == chGreater) {
           s.emitLength(TokenKind.punctuation, 2);
-          return s.states.node(_jsxChildren);
+          return _jsxChildrenInline(null);
         }
         s.emitLength(TokenKind.punctuation, 1);
         s.emit(
           isLowerUnit(first) && !_tagDotted ? TokenKind.tag : TokenKind.type,
           _tagEnd,
         );
-        return s.states.node(_jsxTag, flags: _named);
-      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(s.peek(1))) {
+        return _jsxTagInline(null, _named);
+      } else if (isDigitUnit(c) || c == chDot && isDigitUnit(s.peek(1))) {
         s.emit(TokenKind.number, s.numberEnd());
         value = true;
-      } else if (c == _dot) {
+      } else if (c == chDot) {
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (c == _hash && _isNameStart(s.peek(1))) {
+      } else if (c == chHash && _isNameStart(s.peek(1))) {
         s.emit(TokenKind.plain, s.scanDollarIdentifier(s.pos + 1));
         value = true;
-      } else if (c == _at && _isNameStart(s.peek(1))) {
-        s.emit(TokenKind.annotation, _dottedNameEnd(s.pos + 1));
+      } else if (c == chAt && _isNameStart(s.peek(1))) {
+        s.emit(
+          TokenKind.annotation,
+          scanDottedIdent(s, s.pos + 1, allowDollar: true),
+        );
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
-        if ((c == _plus || c == _minus) && s.peek(1) == c) {
+        if ((c == chPlus || c == chMinus) && s.peek(1) == c) {
           s.emitLength(TokenKind.operator, 2);
           value = !regex;
         } else {
@@ -308,7 +366,7 @@ final class _Line {
 
   bool _startsTag() {
     final next = s.peek(1);
-    if (next == _greater) {
+    if (next == chGreater) {
       return true;
     }
     if (!_isNameStart(next)) {
@@ -318,8 +376,8 @@ final class _Line {
     final end = _scanTagName(from);
     final after = end < s.length ? s.unitAt(end) : -1;
     if (after != -1 &&
-        after != _greater &&
-        after != _slash &&
+        after != chGreater &&
+        after != chSlash &&
         !isBlankUnit(after)) {
       return false;
     }
@@ -327,7 +385,7 @@ final class _Line {
       if (s.hasWord(_tsTypes, from, end) ||
           end - from == 1 &&
               isUpperUnit(s.unitAt(from)) &&
-              (after == _greater || after == _comma)) {
+              (after == chGreater || after == chComma)) {
         return false;
       }
     }
@@ -340,9 +398,9 @@ final class _Line {
     final len = s.length;
     while (i < len) {
       final u = s.unitAt(i);
-      if (u == _minus || u == _colon) {
+      if (u == chMinus || u == chColon) {
         i = s.scanDollarIdentifier(i + 1);
-      } else if (u == _dot) {
+      } else if (u == chDot) {
         dotted = true;
         i = s.scanDollarIdentifier(i + 1);
       } else {
@@ -360,73 +418,96 @@ final class _Line {
     return frame;
   }
 
-  LexStateNode? jsxTag(LexStateNode frame) {
-    var current = frame;
-    final closing = frame.flags & _closing != 0;
+  LexStateNode? jsxTag(LexStateNode frame) =>
+      _jsxTagInline(frame.parent, frame.flags, frame);
+
+  LexStateNode? _jsxTagInline(
+    LexStateNode? parent,
+    int initialFlags, [
+    LexStateNode? existingFrame,
+  ]) {
+    var flags = initialFlags;
+    final closing = (flags & _closing) != 0;
     while (!s.atEnd) {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _slash && s.peek(1) == _greater) {
+      } else if (c == chSlash && s.peek(1) == chGreater) {
         s.emitLength(TokenKind.punctuation, 2);
-        return _endElement(frame.parent);
-      } else if (c == _greater) {
+        return _endElement(parent);
+      } else if (c == chGreater) {
         s.emitLength(TokenKind.punctuation, 1);
         if (closing) {
-          return _endElement(frame.parent?.parent);
+          return _endElement(parent?.parent);
         }
-        return s.states.node(_jsxChildren, parent: frame.parent);
-      } else if (c == _openBrace) {
+        return _jsxChildrenInline(parent);
+      } else if (c == chOpenBrace) {
         s.emitLength(TokenKind.punctuation, 1);
         if (s.embedBalanced(lexer, _braces, skip: skip)) {
           s.emitLength(TokenKind.punctuation, 1);
         } else {
+          final cur = existingFrame != null && existingFrame.flags == flags
+              ? existingFrame
+              : s.states.node(_jsxTag, flags: flags, parent: parent);
           return s.states.node(
             _jsxExpression,
             flags: s.embedBalance,
-            parent: current,
+            parent: cur,
             inner: s.states[s.embedGuest],
           );
         }
-      } else if (c == _quote || c == _doubleQuote) {
+      } else if (c == chQuote || c == chDoubleQuote) {
         final close = s.indexOfChar(c, s.pos + 1);
         if (close >= 0) {
           s.emit(TokenKind.string, close + 1);
         } else {
+          final cur = existingFrame != null && existingFrame.flags == flags
+              ? existingFrame
+              : s.states.node(_jsxTag, flags: flags, parent: parent);
           s.emitRest(TokenKind.string);
-          return s.states.node(_jsxString, flags: c, parent: current);
+          return s.states.node(_jsxString, flags: c, parent: cur);
         }
       } else if (_isNameStart(c)) {
         final end = _scanTagName(s.pos);
-        if (current.flags & _named == 0) {
+        if ((flags & _named) == 0) {
           final lower = isLowerUnit(c);
           s.emit(lower && !_tagDotted ? TokenKind.tag : TokenKind.type, end);
-          current = current.withFlags(current.flags | _named);
+          flags |= _named;
         } else {
           s.emit(TokenKind.attribute, end);
         }
-      } else if (c == _equals) {
+      } else if (c == chEquals) {
         s.emitLength(TokenKind.operator, 1);
       } else {
         s.emitLength(TokenKind.punctuation, 1);
       }
     }
-    return current;
+    return existingFrame != null && existingFrame.flags == flags
+        ? existingFrame
+        : s.states.node(_jsxTag, flags: flags, parent: parent);
   }
 
-  LexStateNode? jsxChildren(LexStateNode frame) {
+  LexStateNode? jsxChildren(LexStateNode frame) =>
+      _jsxChildrenInline(frame.parent, frame);
+
+  LexStateNode? _jsxChildrenInline(
+    LexStateNode? parent, [
+    LexStateNode? existingFrame,
+  ]) {
     while (!s.atEnd) {
-      s.emit(TokenKind.plain, s.scanUntil2(_less, _openBrace));
+      s.emit(TokenKind.plain, s.scanUntil2(chLess, chOpenBrace));
       if (s.atEnd) {
         break;
       }
       final next = s.peek(1);
-      if (s.current == _openBrace) {
+      if (s.current == chOpenBrace) {
         s.emitLength(TokenKind.punctuation, 1);
         if (s.embedBalanced(lexer, _braces, skip: skip)) {
           s.emitLength(TokenKind.punctuation, 1);
           continue;
         }
+        final frame =
+            existingFrame ?? s.states.node(_jsxChildren, parent: parent);
         return s.states.node(
           _jsxExpression,
           flags: s.embedBalance,
@@ -434,15 +515,15 @@ final class _Line {
           inner: s.states[s.embedGuest],
         );
       }
-      if (next == _slash) {
+      if (next == chSlash) {
         final third = s.peek(2);
-        if (third == _greater) {
+        if (third == chGreater) {
           s.emitLength(TokenKind.punctuation, 3);
-          return _endElement(frame.parent);
+          return _endElement(parent);
         }
         if (_isNameStart(third)) {
           final nameEnd = _scanTagName(s.pos + 2);
-          if (nameEnd < s.length && s.unitAt(nameEnd) == _greater) {
+          if (nameEnd < s.length && s.unitAt(nameEnd) == chGreater) {
             s.emitLength(TokenKind.punctuation, 2);
             s.emit(
               isLowerUnit(third) && !_tagDotted
@@ -451,19 +532,23 @@ final class _Line {
               nameEnd,
             );
             s.emitLength(TokenKind.punctuation, 1);
-            return _endElement(frame.parent);
+            return _endElement(parent);
           }
         }
+        final frame =
+            existingFrame ?? s.states.node(_jsxChildren, parent: parent);
         s.emitLength(TokenKind.punctuation, 2);
         return s.states.node(_jsxTag, flags: _closing, parent: frame);
       }
-      if (next == _greater || _isNameStart(next)) {
+      if (next == chGreater || _isNameStart(next)) {
+        final frame =
+            existingFrame ?? s.states.node(_jsxChildren, parent: parent);
         s.emitLength(TokenKind.punctuation, 1);
         return s.states.node(_jsxTag, parent: frame);
       }
       s.emitLength(TokenKind.plain, 1);
     }
-    return frame;
+    return existingFrame ?? s.states.node(_jsxChildren, parent: parent);
   }
 
   LexStateNode? jsxExpression(LexStateNode frame) {
@@ -495,7 +580,7 @@ final class _Line {
   bool _name() {
     final start = s.pos;
     final end = s.scanWord(allowDollar: true);
-    final member = s.peek(-1) == _dot && s.peek(-2) != _dot;
+    final member = s.peek(-1) == chDot && s.peek(-2) != chDot;
     if (skip) {
       s.emit(TokenKind.plain, end);
       if (member) {
@@ -512,7 +597,7 @@ final class _Line {
     }
     final after = end < s.length ? s.unitAt(end) : -1;
     final call =
-        after == _openParen || after == _less && _hasGenericCall(s, end);
+        after == chOpenParen || after == chLess && hasGenericAngleCall(s, end);
     final typeOrPlain = (s.wordFlags & wordStartsUpper) != 0
         ? TokenKind.type
         : TokenKind.plain;
@@ -544,16 +629,16 @@ final class _Line {
   }
 
   int _regexEnd() {
-    final ends = _regexEnds;
-    if (ends == null) {
+    if (!_hasRegexEnds) {
       final close = _scanRegex(s, s.pos + 1);
       if (close >= 0) {
         return s.scanIdentifier(close + 1);
       }
-      _regexEnds = _regexTable(s);
+      _buildRegexTable();
+      _hasRegexEnds = true;
       return -1;
     }
-    final close = ends[s.pos + 1];
+    final close = _regexOut![s.pos + 1];
     return close < 0 ? -1 : s.scanIdentifier(close + 1);
   }
 
@@ -562,35 +647,44 @@ final class _Line {
     final len = s.length;
     for (var i = from; i < len; i++) {
       switch (s.unitAt(i)) {
-        case _backslash:
+        case chBackslash:
           i++;
-        case _openBracket:
+        case chOpenBracket:
           inClass = true;
-        case _closeBracket:
+        case chCloseBracket:
           inClass = false;
-        case _slash when !inClass:
+        case chSlash when !inClass:
           return i;
       }
     }
     return -1;
   }
 
-  static Int32List _regexTable(TokenScanner s) {
+  void _buildRegexTable() {
     final n = s.length;
-    final out = Int32List(n + 2)..fillRange(0, n + 2, -1);
-    final inside = Int32List(n + 2)..fillRange(0, n + 2, -1);
+    final needed = n + 2;
+    var out = _regexOut;
+    var inside = _regexInside;
+    if (out == null || out.length < needed) {
+      out = Int32List(needed);
+      inside = Int32List(needed);
+      _regexOut = out;
+      _regexInside = inside;
+    }
+    out.fillRange(0, needed, -1);
+    inside!.fillRange(0, needed, -1);
     for (var i = n - 1; i >= 0; i--) {
       switch (s.unitAt(i)) {
-        case _backslash:
+        case chBackslash:
           out[i] = out[i + 2];
           inside[i] = inside[i + 2];
-        case _openBracket:
+        case chOpenBracket:
           out[i] = inside[i + 1];
           inside[i] = inside[i + 1];
-        case _closeBracket:
+        case chCloseBracket:
           out[i] = out[i + 1];
           inside[i] = out[i + 1];
-        case _slash:
+        case chSlash:
           out[i] = i;
           inside[i] = inside[i + 1];
         default:
@@ -598,13 +692,12 @@ final class _Line {
           inside[i] = inside[i + 1];
       }
     }
-    return out;
   }
 
   LexStateNode? string(LexStateNode frame) {
     final quote = frame.flags;
     while (!s.atEnd) {
-      s.emit(TokenKind.string, s.scanUntil2(quote, _backslash));
+      s.emit(TokenKind.string, s.scanUntil2(quote, chBackslash));
       if (s.current == quote) {
         s.emitLength(TokenKind.string, 1);
         regex = false;
@@ -621,15 +714,15 @@ final class _Line {
 
   LexStateNode? _templateBody(LexStateNode? frame) {
     while (!s.atEnd) {
-      s.emit(TokenKind.string, s.scanUntil3(_backtick, _backslash, _dollar));
+      s.emit(TokenKind.string, s.scanUntil3(chBacktick, chBackslash, chDollar));
       final c = s.current;
-      if (c == _backtick) {
+      if (c == chBacktick) {
         s.emitLength(TokenKind.string, 1);
         regex = false;
         return frame?.parent;
-      } else if (c == _backslash) {
+      } else if (c == chBackslash) {
         s.emit(TokenKind.escape, _escapeEnd(s));
-      } else if (c == _dollar && s.peek(1) == _openBrace) {
+      } else if (c == chDollar && s.peek(1) == chOpenBrace) {
         s.emitLength(TokenKind.interpolation, 2);
         regex = true;
         if (s.embedBalanced(lexer, _braces, skip: skip)) {
@@ -643,7 +736,7 @@ final class _Line {
             inner: s.states[s.embedGuest],
           );
         }
-      } else if (c == _dollar) {
+      } else if (c == chDollar) {
         s.emitLength(TokenKind.string, 1);
       }
     }
@@ -656,16 +749,6 @@ final class _Line {
     s.emit(kind, close < 0 ? s.length : close + 2);
     return close < 0 ? frame : frame.parent;
   }
-
-  int _dottedNameEnd(int from) {
-    var end = s.scanDollarIdentifier(from);
-    while (end + 1 < s.length &&
-        s.unitAt(end) == _dot &&
-        _isNameStart(s.unitAt(end + 1))) {
-      end = s.scanDollarIdentifier(end + 1);
-    }
-    return end;
-  }
 }
 
 int _escapeEnd(TokenScanner s) {
@@ -674,14 +757,14 @@ int _escapeEnd(TokenScanner s) {
     case -1:
       return start;
     case _x:
-      return _hexEnd(s, start + 1, 2);
-    case _u when s.peek(2) == _openBrace:
+      return scanHexUpTo(s, start + 1, 2);
+    case _u when s.peek(2) == chOpenBrace:
       final digits = s.scanFlags(charHex, start + 2);
       final count = digits - (start + 2);
       if (count >= 1 &&
           count <= 6 &&
           digits < s.length &&
-          s.unitAt(digits) == _closeBrace) {
+          s.unitAt(digits) == chCloseBrace) {
         var value = 0;
         for (var i = start + 2; i < digits; i++) {
           final u = s.unitAt(i);
@@ -699,63 +782,10 @@ int _escapeEnd(TokenScanner s) {
   return s.characterEnd(start);
 }
 
-bool _hasGenericCall(TokenScanner s, int open) {
-  var depth = 0;
-  final len = s.length;
-  final limit = open + _lookahead < len ? open + _lookahead : len;
-  for (var i = open; i < limit; i++) {
-    final u = s.unitAt(i);
-    if (u == _less) {
-      depth++;
-    } else if (u == _greater) {
-      if (--depth == 0) {
-        final j = s.skipBlanks(i + 1);
-        return j < len && s.unitAt(j) == _openParen;
-      }
-    } else if (u == 0x3B ||
-        u == _openBrace ||
-        u == _closeBrace ||
-        u == _doubleQuote ||
-        u == _quote) {
-      return false;
-    }
-  }
-  return false;
-}
-
-int _hexEnd(TokenScanner s, int from, int count) {
-  final end = s.scanFlags(charHex, from);
-  return end - from > count ? from + count : end;
-}
-
 @pragma('vm:prefer-inline')
 bool _isNameStart(int unit) => unit >= 0 && unit < 128
     ? (asciiFlags[unit] & charDollarIdentStart) != 0
     : unit >= 0x80;
 
-const _slash = 0x2F;
-const _plus = 0x2B;
-const _minus = 0x2D;
-const _star = 0x2A;
-const _quote = 0x27;
-const _doubleQuote = 0x22;
-const _backtick = 0x60;
-const _backslash = 0x5C;
-const _dollar = 0x24;
-const _dot = 0x2E;
-const _at = 0x40;
-const _hash = 0x23;
-const _colon = 0x3A;
-const _equals = 0x3D;
-const _less = 0x3C;
-const _greater = 0x3E;
-const _comma = 0x2C;
-const _openParen = 0x28;
-const _closeParen = 0x29;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;
 const _u = 0x75;
 const _x = 0x78;
-const _lookahead = 128;

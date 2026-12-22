@@ -90,6 +90,40 @@ int add(int a, int b) => a + b;
 ```
 ''';
 
+const _pyChunk = '''
+from dataclasses import dataclass
+
+@dataclass
+class UserRecord:
+    """Represents a user record."""
+    user_id: int
+    name: str
+
+def format_user(record: UserRecord, active: bool = True) -> str:
+    tag = "on" if active else "off"
+    return f"{record.user_id}:{record.name}:{tag}"
+''';
+
+const _rustChunk = '''
+/// Computes the next hash bucket for `key`.
+pub fn hash_bucket(key: u64, capacity: usize) -> usize {
+    let mixed = key.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    (mixed as usize) % capacity.max(1)
+}
+
+pub struct Bucket<T> {
+    pub items: Vec<T>,
+}
+''';
+
+const _htmlChunk = '''
+<section class="card" data-id="42">
+  <h2 class="title">Summary</h2>
+  <p>Render <a href="https://example.com" class="link">fast code</a> cleanly.</p>
+  <div class="badge" data-state="ok">ready</div>
+</section>
+''';
+
 double _median(List<double> values) {
   values.sort();
   return values[values.length ~/ 2];
@@ -129,11 +163,24 @@ void main() {
   final dartText = _repeatToLines(_dartChunk, _targetLines);
   final dartBytes = utf8.encode(dartText);
   final tsText = _repeatToLines(_tsChunk, _targetLines);
+  final tsBytes = utf8.encode(tsText);
+  final pyText = _repeatToLines(_pyChunk, _targetLines);
+  final pyBytes = utf8.encode(pyText);
+  final rustText = _repeatToLines(_rustChunk, _targetLines);
+  final rustBytes = utf8.encode(rustText);
   final jsonText = _repeatToLines(_jsonChunk, _targetLines);
+  final jsonBytes = utf8.encode(jsonText);
+  final htmlText = _repeatToLines(_htmlChunk, _targetLines);
+  final htmlBytes = utf8.encode(htmlText);
   final mdText = _repeatToLines(_mdChunk, _targetLines);
 
   final dartDoc = SourceDocument.fromString(dartText);
   final dartUtf8Doc = SourceDocument.fromUtf8(dartBytes);
+  final tsUtf8Doc = SourceDocument.fromUtf8(tsBytes);
+  final pyUtf8Doc = SourceDocument.fromUtf8(pyBytes);
+  final rustUtf8Doc = SourceDocument.fromUtf8(rustBytes);
+  final jsonUtf8Doc = SourceDocument.fromUtf8(jsonBytes);
+  final htmlUtf8Doc = SourceDocument.fromUtf8(htmlBytes);
   final editableDoc = EditableSourceDocument(dartText);
   final editableH = Highlighter(dartLanguage, editableDoc)..catchUp(1000);
   final scrollH = Highlighter(dartLanguage, dartDoc)..catchUp(1000);
@@ -180,6 +227,12 @@ void main() {
       () => jsonLanguage.highlight(jsonText).runCount,
     ),
     _measure(
+      'html batch highlight',
+      _targetLines,
+      htmlText.length,
+      () => htmlLanguage.highlight(htmlText).runCount,
+    ),
+    _measure(
       'markdown+fences batch highlight',
       _targetLines,
       mdText.length,
@@ -191,6 +244,51 @@ void main() {
       dartBytes.length,
       () {
         final h = Highlighter(dartLanguage, dartUtf8Doc)..catchUp(1000);
+        return h.isCaughtUp ? 1 : 0;
+      },
+    ),
+    _measure(
+      'ts/jsx catchUp skipLine (ASCII UTF-8)',
+      _targetLines,
+      tsBytes.length,
+      () {
+        final h = Highlighter(typescriptLanguage, tsUtf8Doc)..catchUp(1000);
+        return h.isCaughtUp ? 1 : 0;
+      },
+    ),
+    _measure(
+      'python catchUp skipLine (ASCII UTF-8)',
+      _targetLines,
+      pyBytes.length,
+      () {
+        final h = Highlighter(pythonLanguage, pyUtf8Doc)..catchUp(1000);
+        return h.isCaughtUp ? 1 : 0;
+      },
+    ),
+    _measure(
+      'rust catchUp skipLine (ASCII UTF-8)',
+      _targetLines,
+      rustBytes.length,
+      () {
+        final h = Highlighter(rustLanguage, rustUtf8Doc)..catchUp(1000);
+        return h.isCaughtUp ? 1 : 0;
+      },
+    ),
+    _measure(
+      'json catchUp skipLine (ASCII UTF-8)',
+      _targetLines,
+      jsonBytes.length,
+      () {
+        final h = Highlighter(jsonLanguage, jsonUtf8Doc)..catchUp(1000);
+        return h.isCaughtUp ? 1 : 0;
+      },
+    ),
+    _measure(
+      'html catchUp skipLine (ASCII UTF-8)',
+      _targetLines,
+      htmlBytes.length,
+      () {
+        final h = Highlighter(htmlLanguage, htmlUtf8Doc)..catchUp(1000);
         return h.isCaughtUp ? 1 : 0;
       },
     ),

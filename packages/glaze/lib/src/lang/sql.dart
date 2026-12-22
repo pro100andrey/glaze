@@ -1,6 +1,7 @@
 /// SQL language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -156,10 +157,10 @@ final class _Line {
     final len = s.length;
     while (i < len && d > 0) {
       final c = s.unitAt(i);
-      if (c == _star && i + 1 < len && s.unitAt(i + 1) == _slash) {
+      if (c == chStar && i + 1 < len && s.unitAt(i + 1) == chSlash) {
         d--;
         i += 2;
-      } else if (c == _slash && i + 1 < len && s.unitAt(i + 1) == _star) {
+      } else if (c == chSlash && i + 1 < len && s.unitAt(i + 1) == chStar) {
         d++;
         i += 2;
       } else {
@@ -199,43 +200,43 @@ final class _Line {
         if (frame != null) {
           return frame;
         }
-      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(next) && !value) {
+      } else if (isDigitUnit(c) || c == chDot && isDigitUnit(next) && !value) {
         _number();
         value = true;
-      } else if (c == _squote) {
+      } else if (c == chQuote) {
         if (!_stringFrom(s.pos + 1, escapes: false)) {
           return s.states.node(_string);
         }
         value = true;
-      } else if (c == _dquote || c == _backtick) {
+      } else if (c == chDoubleQuote || c == chBacktick) {
         _quotedName(c);
-      } else if (c == _openBracket) {
+      } else if (c == chOpenBracket) {
         _bracket();
-      } else if (c == _minus && next == _minus) {
+      } else if (c == chMinus && next == chMinus) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _slash && next == _star) {
+      } else if (c == chSlash && next == chStar) {
         final depth = _commentFrom(s.pos + 2, 1);
         if (depth > 0) {
           return s.states.node(_comment, flags: depth);
         }
-      } else if (c == _dollar) {
+      } else if (c == chDollar) {
         final frame = _dollarAt();
         if (frame != null) {
           return frame;
         }
-      } else if (c == _colon) {
+      } else if (c == chColon) {
         _colonAt();
-      } else if (c == _at) {
+      } else if (c == chAt) {
         _atSign();
-      } else if (c == _question) {
-        if (next == _pipe || next == _amp) {
+      } else if (c == chQuestion) {
+        if (next == chBar || next == chAmp) {
           s.emitLength(TokenKind.punctuation, 1);
           value = false;
         } else {
           s.emitLength(TokenKind.variable, 1);
           value = true;
         }
-      } else if (c == _closeParen || c == _closeBracket) {
+      } else if (c == chCloseParen || c == chCloseBracket) {
         s.emitLength(TokenKind.plain, 1);
         value = true;
       } else if (_isOperator(c)) {
@@ -260,7 +261,7 @@ final class _Line {
     final end = s.scanWord(allowDollar: true);
     final length = end - start;
     final after = end < s.length ? s.unitAt(end) : -1;
-    if (after == _squote && length == 1) {
+    if (after == chQuote && length == 1) {
       final p = foldAscii(s.unitAt(start));
       if (p == 0x65 || p == 0x6E || p == 0x62 || p == 0x78) {
         s.emit(TokenKind.string, end + 1);
@@ -269,14 +270,14 @@ final class _Line {
     }
     if (length == 1 &&
         foldAscii(s.unitAt(start)) == 0x75 &&
-        after == _amp &&
+        after == chAmp &&
         end + 1 < s.length &&
-        s.unitAt(end + 1) == _squote) {
+        s.unitAt(end + 1) == chQuote) {
       s.emit(TokenKind.string, end + 2);
       return _prefixed(false);
     }
     value = true;
-    if (start > 0 && s.unitAt(start - 1) == _dot) {
+    if (start > 0 && s.unitAt(start - 1) == chDot) {
       s.emit(TokenKind.plain, end);
       return null;
     }
@@ -286,7 +287,7 @@ final class _Line {
     }
     final tag = s.lookupLastWord(_words, start, end);
     if ((tag & _kwBit) != 0) {
-      if ((after == _openParen && (tag & _fnBit) != 0) ||
+      if ((after == chOpenParen && (tag & _fnBit) != 0) ||
           ((tag & _keyBit) != 0 && !_keyIsKeyword(start))) {
         s.emit(TokenKind.plain, end);
         return null;
@@ -339,14 +340,14 @@ final class _Line {
       i = s.scanFlags(charHex | charDigitSep, i + 2);
     } else {
       i = _digits(i);
-      if (s.unitAt(i) == _dot) {
+      if (s.unitAt(i) == chDot) {
         final next = s.unitAt(i + 1);
-        if (isDigitUnit(next) || !isIdentPartUnit(next) && next != _dot) {
+        if (isDigitUnit(next) || !isIdentPartUnit(next) && next != chDot) {
           i = _digits(i + 1);
         }
       }
       if (foldAscii(s.unitAt(i)) == 0x65) {
-        final sign = s.unitAt(i + 1) == _plus || s.unitAt(i + 1) == _minus
+        final sign = s.unitAt(i + 1) == chPlus || s.unitAt(i + 1) == chMinus
             ? 1
             : 0;
         if (isDigitUnit(s.unitAt(i + 1 + sign))) {
@@ -363,7 +364,7 @@ final class _Line {
     while (i < len) {
       final c = s.unitAt(i);
       if (!isDigitUnit(c) &&
-          !(c == _underscore && i + 1 < len && isDigitUnit(s.unitAt(i + 1)))) {
+          !(c == chUnderscore && i + 1 < len && isDigitUnit(s.unitAt(i + 1)))) {
         return i;
       }
       i++;
@@ -376,8 +377,8 @@ final class _Line {
     var i = from;
     while (i < len) {
       final c = s.unitAt(i);
-      if (c == _squote) {
-        if (i + 1 < len && s.unitAt(i + 1) == _squote) {
+      if (c == chQuote) {
+        if (i + 1 < len && s.unitAt(i + 1) == chQuote) {
           s
             ..emit(TokenKind.string, i)
             ..emit(TokenKind.escape, i + 2);
@@ -387,7 +388,7 @@ final class _Line {
         s.emit(TokenKind.string, i + 1);
         return true;
       }
-      if (c == _backslash && escapes) {
+      if (c == chBackslash && escapes) {
         s.emit(TokenKind.string, i);
         i = _escapeEnd(i + 1);
         s.emit(TokenKind.escape, i);
@@ -451,8 +452,8 @@ final class _Line {
         isIdentStartUnit(s.unitAt(s.pos + 1))) {
       var j = s.pos + 1;
       while (j < len) {
-        if (s.unitAt(j) == _closeBracket) {
-          if (j + 1 < len && s.unitAt(j + 1) == _closeBracket) {
+        if (s.unitAt(j) == chCloseBracket) {
+          if (j + 1 < len && s.unitAt(j + 1) == chCloseBracket) {
             j += 2;
             continue;
           }
@@ -479,7 +480,7 @@ final class _Line {
     if (j < s.length && isIdentStartUnit(s.unitAt(j))) {
       j = s.scanIdentifier(j);
     }
-    if (j < s.length && s.unitAt(j) == _dollar) {
+    if (j < s.length && s.unitAt(j) == chDollar) {
       final tag = s.substring(start, j + 1);
       final close = s.indexFrom(tag, j + 1);
       value = true;
@@ -496,7 +497,7 @@ final class _Line {
   }
 
   void _colonAt() {
-    if (s.peek(1) == _colon) {
+    if (s.peek(1) == chColon) {
       s.emitLength(TokenKind.punctuation, 2);
       value = false;
       return;
@@ -504,9 +505,9 @@ final class _Line {
     final before = s.peek(-1);
     if (isIdentStartUnit(s.peek(1)) &&
         !isIdentPartUnit(before) &&
-        before != _closeParen &&
-        before != _closeBracket &&
-        before != _colon) {
+        before != chCloseParen &&
+        before != chCloseBracket &&
+        before != chColon) {
       s.emit(TokenKind.variable, s.scanIdentifier(s.pos + 1));
       value = true;
       return;
@@ -517,7 +518,7 @@ final class _Line {
 
   void _atSign() {
     var j = s.pos + 1;
-    if (s.peek(1) == _at) {
+    if (s.peek(1) == chAt) {
       j++;
     }
     if (j < s.length && isIdentStartUnit(s.unitAt(j))) {
@@ -529,24 +530,3 @@ final class _Line {
     value = false;
   }
 }
-
-const _squote = 0x27;
-const _dquote = 0x22;
-const _backtick = 0x60;
-const _slash = 0x2F;
-const _star = 0x2A;
-const _minus = 0x2D;
-const _plus = 0x2B;
-const _dot = 0x2E;
-const _dollar = 0x24;
-const _colon = 0x3A;
-const _at = 0x40;
-const _question = 0x3F;
-const _pipe = 0x7C;
-const _amp = 0x26;
-const _backslash = 0x5C;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;
-const _closeParen = 0x29;
-const _openParen = 0x28;
-const _underscore = 0x5F;

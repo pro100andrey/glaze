@@ -1,6 +1,7 @@
 /// Makefile language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -60,8 +61,8 @@ final class _MakeLexer extends Lexer {
     if (state.isRoot &&
         !s.isBalancedGuest &&
         (s.atEnd ||
-            (s.current != _tab &&
-                s.unitAt(s.length - 1) != _backslash &&
+            (s.current != chTab &&
+                s.unitAt(s.length - 1) != chBackslash &&
                 s.indexFrom('define', 0) < 0))) {
       return StateId.root;
     }
@@ -107,7 +108,7 @@ final class _Line {
 
   bool _carriedOn() {
     var i = s.length;
-    while (i > 0 && s.unitAt(i - 1) == _backslash) {
+    while (i > 0 && s.unitAt(i - 1) == chBackslash) {
       i--;
     }
     return (s.length - i).isOdd;
@@ -115,14 +116,14 @@ final class _Line {
 
   LexStateNode? start() {
     final len = s.length;
-    if (len > 0 && s.unitAt(0) == _tab) {
+    if (len > 0 && s.unitAt(0) == chTab) {
       return recipe(1);
     }
     var p = s.skipBlanks();
     if (p >= len) {
       return null;
     }
-    if (s.unitAt(p) == _hash) {
+    if (s.unitAt(p) == chHash) {
       s.put(TokenKind.comment, p, len);
       _commented = true;
       return _more(_commentKind);
@@ -134,7 +135,7 @@ final class _Line {
           isBlankUnit(s.unitAt(word)) &&
           (s.lookupRange(_words, p, word) & _modBit) != 0) {
         final next = s.skipBlanks(word);
-        if (next < len && s.unitAt(next) != _hash) {
+        if (next < len && s.unitAt(next) != chHash) {
           s.put(TokenKind.keyword, p, word);
           p = next;
           continue;
@@ -199,7 +200,7 @@ final class _Line {
   int _wordEnd(int from) {
     final len = s.length;
     var j = from;
-    if (j < len && s.unitAt(j) == _minus) {
+    if (j < len && s.unitAt(j) == chMinus) {
       j++;
     }
     while (j < len && isAlphaUnit(s.unitAt(j))) {
@@ -239,11 +240,11 @@ final class _Line {
     var j = from;
     while (j < len) {
       final c = s.unitAt(j);
-      if (c == _dollar) {
+      if (c == chDollar) {
         j = _refEnd(j, len);
-      } else if (c == _colon) {
+      } else if (c == chColon) {
         return j;
-      } else if (c == _hash || c == _semicolon) {
+      } else if (c == chHash || c == chSemicolon) {
         return -1;
       } else {
         j++;
@@ -254,8 +255,8 @@ final class _Line {
 
   int _refEnd(int at, int to) {
     final open = at + 1 < to ? s.unitAt(at + 1) : -1;
-    if (open == _openParen || open == _openBrace) {
-      final close = open == _openParen ? _closeParen : _closeBrace;
+    if (open == chOpenParen || open == chOpenBrace) {
+      final close = open == chOpenParen ? chCloseParen : chCloseBrace;
       var depth = 1;
       var j = at + 2;
       while (j < to && depth > 0) {
@@ -279,28 +280,28 @@ final class _Line {
     var operatorEnd = -1;
     while (j < to && operator == -1) {
       final c = s.unitAt(j);
-      if (c == _dollar) {
+      if (c == chDollar) {
         j = _refEnd(j, to);
-      } else if (c == _equals) {
+      } else if (c == chEquals) {
         operator = j;
         operatorEnd = j + 1;
-      } else if ((c == _plus || c == _question || c == _bang) &&
+      } else if ((c == chPlus || c == chQuestion || c == chBang) &&
           j + 1 < to &&
-          s.unitAt(j + 1) == _equals) {
+          s.unitAt(j + 1) == chEquals) {
         operator = j;
         operatorEnd = j + 2;
-      } else if (c == _colon) {
+      } else if (c == chColon) {
         var k = j;
-        while (k < to && s.unitAt(k) == _colon) {
+        while (k < to && s.unitAt(k) == chColon) {
           k++;
         }
-        if (k < to && s.unitAt(k) == _equals && k - j <= 3) {
+        if (k < to && s.unitAt(k) == chEquals && k - j <= 3) {
           operator = j;
           operatorEnd = k + 1;
         } else {
           return false;
         }
-      } else if (c == _hash || c == _semicolon) {
+      } else if (c == chHash || c == chSemicolon) {
         return false;
       } else {
         j++;
@@ -327,7 +328,7 @@ final class _Line {
     var run = -1;
     while (j < to) {
       final c = s.unitAt(j);
-      if (c == _dollar) {
+      if (c == chDollar) {
         if (run >= 0) {
           s.put(kind, run, j);
           run = -1;
@@ -354,7 +355,7 @@ final class _Line {
   }
 
   void _reference(int from, int to) {
-    if (to - from == 2 && s.unitAt(from + 1) == _dollar) {
+    if (to - from == 2 && s.unitAt(from + 1) == chDollar) {
       s.put(TokenKind.escape, from, to);
     } else if (to - from > 1) {
       s.put(TokenKind.variable, from, to);
@@ -364,7 +365,7 @@ final class _Line {
   LexStateNode? _rule(int from, int colon) {
     _targets(from, colon);
     var after = colon + 1;
-    if (after < s.length && s.unitAt(after) == _colon) {
+    if (after < s.length && s.unitAt(after) == chColon) {
       after++;
     }
     s.put(TokenKind.punctuation, colon, after);
@@ -393,7 +394,7 @@ final class _Line {
       }
       var stop = j;
       while (stop < to && !isBlankUnit(s.unitAt(stop))) {
-        stop = s.unitAt(stop) == _dollar ? _refEnd(stop, to) : stop + 1;
+        stop = s.unitAt(stop) == chDollar ? _refEnd(stop, to) : stop + 1;
       }
       if (_isSpecialTarget(j, stop)) {
         s.put(TokenKind.keyword, j, stop);
@@ -405,12 +406,12 @@ final class _Line {
   }
 
   bool _isSpecialTarget(int from, int to) {
-    if (to - from < 2 || s.unitAt(from) != _dot) {
+    if (to - from < 2 || s.unitAt(from) != chDot) {
       return false;
     }
     for (var j = from + 1; j < to; j++) {
       final c = s.unitAt(j);
-      if (!isUpperUnit(c) && c != _underscore) {
+      if (!isUpperUnit(c) && c != chUnderscore) {
         return false;
       }
     }
@@ -422,7 +423,7 @@ final class _Line {
     var p = from;
     while (p < len) {
       final c = s.unitAt(p);
-      if (c == _at || c == _minus || c == _plus) {
+      if (c == chAt || c == chMinus || c == chPlus) {
         s.put(TokenKind.punctuation, p, p + 1);
       } else if (!isBlankUnit(c)) {
         break;
@@ -450,19 +451,19 @@ final class _Line {
     var j = from;
     while (j < to) {
       final c = s.unitAt(j);
-      if (c == _dollar) {
+      if (c == chDollar) {
         final stop = _refEnd(j, to);
         _reference(j, stop);
         j = stop;
-      } else if (c == _backslash) {
+      } else if (c == chBackslash) {
         j += 2;
-      } else if (c == _hash) {
+      } else if (c == chHash) {
         s.put(TokenKind.comment, j, to);
         _commented = true;
         return to;
-      } else if (prerequisites && c == _semicolon) {
+      } else if (prerequisites && c == chSemicolon) {
         return j;
-      } else if (prerequisites && c == _pipe) {
+      } else if (prerequisites && c == chBar) {
         s.put(TokenKind.punctuation, j, j + 1);
         j++;
       } else {
@@ -472,23 +473,3 @@ final class _Line {
     return to;
   }
 }
-
-const _tab = 0x09;
-const _hash = 0x23;
-const _dollar = 0x24;
-const _backslash = 0x5C;
-const _colon = 0x3A;
-const _semicolon = 0x3B;
-const _equals = 0x3D;
-const _plus = 0x2B;
-const _minus = 0x2D;
-const _question = 0x3F;
-const _bang = 0x21;
-const _at = 0x40;
-const _pipe = 0x7C;
-const _dot = 0x2E;
-const _underscore = 0x5F;
-const _openParen = 0x28;
-const _closeParen = 0x29;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

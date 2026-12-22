@@ -1,6 +1,7 @@
 /// Perl language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -52,7 +53,7 @@ final class _PerlLexer extends Lexer {
     if (state.isRoot &&
         !s.isBalancedGuest &&
         (s.atEnd || s.current != 0x3D) &&
-        s.scanUntil4(_doubleQuote, _quote, _backtick, _less) == s.length) {
+        s.scanUntil4(chDoubleQuote, chQuote, chBacktick, chLess) == s.length) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -107,16 +108,16 @@ final class _PerlLexer extends Lexer {
         continue;
       }
       var value = false;
-      if (c == _hash) {
+      if (c == chHash) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _doubleQuote || c == _quote || c == _backtick) {
+      } else if (c == chDoubleQuote || c == chQuote || c == chBacktick) {
         s.emitLength(TokenKind.string, 1);
         final next = _stringBody(s, s.states.node(_string, flags: c));
         if (next != null) {
           return next;
         }
         value = true;
-      } else if (c == _slash && regexOk) {
+      } else if (c == chSlash && regexOk) {
         final close = _scanRegexClose(s, s.pos + 1);
         if (close >= 0) {
           s.emit(TokenKind.regex, s.scanFlags(charLower, close + 1));
@@ -124,13 +125,13 @@ final class _PerlLexer extends Lexer {
         } else {
           s.emitLength(TokenKind.operator, 1);
         }
-      } else if (c == _less && s.peek(1) == _less) {
+      } else if (c == chLess && s.peek(1) == chLess) {
         final res = _openHeredoc(s);
         if (res != null) {
           return res;
         }
         s.emitLength(TokenKind.operator, 2);
-      } else if (c == _dollar || c == _at || c == _percent) {
+      } else if (c == chDollar || c == chAt || c == chPercent) {
         final end = _scanVar(s);
         if (end > s.pos + 1) {
           s.emit(TokenKind.variable, end);
@@ -153,13 +154,13 @@ final class _PerlLexer extends Lexer {
           s.emit(kind, stop);
           value = true;
         } else if (end + 1 < len &&
-            s.unitAt(end) == _colon &&
-            s.unitAt(end + 1) == _colon) {
+            s.unitAt(end) == chColon &&
+            s.unitAt(end + 1) == chColon) {
           s.emit(TokenKind.namespace, end);
         } else if ((tag & _kwBit) != 0) {
           s.emit(TokenKind.keyword, end);
           value = false;
-        } else if (end < len && s.unitAt(end) == _openParen) {
+        } else if (end < len && s.unitAt(end) == chOpenParen) {
           s.emit(TokenKind.function, end);
           value = true;
         } else {
@@ -172,10 +173,10 @@ final class _PerlLexer extends Lexer {
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
         s.emitLength(TokenKind.operator, 1);
       } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 ||
-          c == _openBrace ||
-          c == _closeBrace) {
+          c == chOpenBrace ||
+          c == chCloseBrace) {
         s.emitLength(TokenKind.punctuation, 1);
-        value = c == _closeParen || c == _closeBracket || c == _closeBrace;
+        value = c == chCloseParen || c == chCloseBracket || c == chCloseBrace;
       } else {
         s.emitLength(TokenKind.plain, 1);
       }
@@ -187,7 +188,7 @@ final class _PerlLexer extends Lexer {
   LexStateNode? _openHeredoc(TokenScanner s) {
     final len = s.length;
     final i = s.pos + 2;
-    if (i < len && (s.unitAt(i) == _quote || s.unitAt(i) == _doubleQuote)) {
+    if (i < len && (s.unitAt(i) == chQuote || s.unitAt(i) == chDoubleQuote)) {
       final q = s.unitAt(i);
       final close = s.indexOfChar(q, i + 1);
       if (close > i + 1) {
@@ -208,12 +209,12 @@ final class _PerlLexer extends Lexer {
 
   LexStateNode? _stringBody(TokenScanner s, LexStateNode frame) {
     final quote = frame.flags;
-    final interp = quote != _quote;
+    final interp = quote != chQuote;
     final len = s.length;
     while (!s.atEnd) {
       final stop = interp
-          ? s.scanUntil3(quote, _backslash, _dollar)
-          : s.scanUntil2(quote, _backslash);
+          ? s.scanUntil3(quote, chBackslash, chDollar)
+          : s.scanUntil2(quote, chBackslash);
       s.emit(TokenKind.string, stop);
       if (s.atEnd) {
         break;
@@ -223,10 +224,10 @@ final class _PerlLexer extends Lexer {
         s.emitLength(TokenKind.string, 1);
         return frame.parent;
       }
-      if (c == _backslash) {
+      if (c == chBackslash) {
         final next = s.pos + 1;
         s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
-      } else if (interp && c == _dollar) {
+      } else if (interp && c == chDollar) {
         final end = _scanVar(s);
         if (end > s.pos + 1) {
           s.emit(TokenKind.variable, end);
@@ -241,7 +242,7 @@ final class _PerlLexer extends Lexer {
   }
 
   static bool _startsPod(TokenScanner s) {
-    if (s.length < 2 || s.current != _equals) {
+    if (s.length < 2 || s.current != chEquals) {
       return false;
     }
     final end = s.scanFlags(charIdentPart, 1);
@@ -251,11 +252,11 @@ final class _PerlLexer extends Lexer {
   static int _scanVar(TokenScanner s) {
     final len = s.length;
     var i = s.pos + 1;
-    if (i < len && s.unitAt(i) == _hash) {
+    if (i < len && s.unitAt(i) == chHash) {
       i++;
     }
-    if (i < len && s.unitAt(i) == _openBrace) {
-      final close = s.indexOfChar(_closeBrace, i + 1);
+    if (i < len && s.unitAt(i) == chOpenBrace) {
+      final close = s.indexOfChar(chCloseBrace, i + 1);
       return close >= 0 ? close + 1 : len;
     }
     if (i < len && isIdentStartUnit(s.unitAt(i))) {
@@ -269,13 +270,13 @@ final class _PerlLexer extends Lexer {
     var inClass = false;
     for (var i = from; i < len; i++) {
       final u = s.unitAt(i);
-      if (u == _backslash) {
+      if (u == chBackslash) {
         i++;
-      } else if (u == _openBracket) {
+      } else if (u == chOpenBracket) {
         inClass = true;
-      } else if (u == _closeBracket) {
+      } else if (u == chCloseBracket) {
         inClass = false;
-      } else if (u == _slash && !inClass) {
+      } else if (u == chSlash && !inClass) {
         return i;
       }
     }
@@ -295,7 +296,7 @@ final class _PerlLexer extends Lexer {
     final len = s.length;
     for (var i = from; i < len; i++) {
       final u = s.unitAt(i);
-      if (u == _backslash) {
+      if (u == chBackslash) {
         i++;
       } else if (u == close) {
         return i + 1;
@@ -304,22 +305,3 @@ final class _PerlLexer extends Lexer {
     return len;
   }
 }
-
-const _hash = 0x23;
-const _slash = 0x2F;
-const _less = 0x3C;
-const _equals = 0x3D;
-const _colon = 0x3A;
-const _dollar = 0x24;
-const _at = 0x40;
-const _percent = 0x25;
-const _doubleQuote = 0x22;
-const _quote = 0x27;
-const _backtick = 0x60;
-const _backslash = 0x5C;
-const _openParen = 0x28;
-const _closeParen = 0x29;
-const _openBracket = 0x5B;
-const _closeBracket = 0x5D;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

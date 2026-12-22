@@ -1,6 +1,7 @@
 /// CMake language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -153,12 +154,12 @@ final class _Line {
   );
 
   int _bracketLevel(int at) {
-    if (at >= s.length || s.unitAt(at) != _openBracket) {
+    if (at >= s.length || s.unitAt(at) != chOpenBracket) {
       return -1;
     }
-    final j = s.scanRunOf(_equals, at + 1);
+    final j = s.scanRunOf(chEquals, at + 1);
     return j < s.length &&
-            s.unitAt(j) == _openBracket &&
+            s.unitAt(j) == chOpenBracket &&
             j - at - 1 <= _maxLevel
         ? j - at - 1
         : -1;
@@ -171,7 +172,7 @@ final class _Line {
 
   LexStateNode? top() {
     final c = s.current;
-    if (c == _hash) {
+    if (c == chHash) {
       final open = _comment();
       return open < 0 ? null : s.states.node(_bracketComment, flags: open);
     }
@@ -197,7 +198,7 @@ final class _Line {
     final start = s.pos;
     final nameEnd = s.scanIdentifier();
     final j = s.skipBlanks(nameEnd);
-    if (j >= s.length || s.unitAt(j) != _openParen) {
+    if (j >= s.length || s.unitAt(j) != chOpenParen) {
       s.emit(TokenKind.plain, nameEnd);
       return null;
     }
@@ -216,7 +217,7 @@ final class _Line {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _hash) {
+      } else if (c == chHash) {
         final open = _comment();
         if (open >= 0) {
           return s.states.node(
@@ -225,15 +226,15 @@ final class _Line {
             parent: _args(depth, defines, started),
           );
         }
-      } else if (c == _openParen) {
+      } else if (c == chOpenParen) {
         depth++;
         s.emitLength(TokenKind.plain, 1);
-      } else if (c == _closeParen) {
+      } else if (c == chCloseParen) {
         s.emitLength(TokenKind.plain, 1);
         if (--depth == 0) {
           return null;
         }
-      } else if (c == _doubleQuote) {
+      } else if (c == chDoubleQuote) {
         started = true;
         if (!_quoted(continuing: false)) {
           return s.states.node(
@@ -278,17 +279,17 @@ final class _Line {
     var j = continuing ? s.pos : s.pos + 1;
     while (j < len) {
       final c = s.unitAt(j);
-      if (c == _doubleQuote) {
+      if (c == chDoubleQuote) {
         s.emit(TokenKind.string, j + 1);
         return true;
       }
-      if (c == _backslash) {
+      if (c == chBackslash) {
         s.emit(TokenKind.string, j);
         j = s.characterEnd(j + 1);
         s.emit(TokenKind.escape, j);
         continue;
       }
-      final stop = c == _dollar || c == _at ? _referenceEnd(j) : j + 1;
+      final stop = c == chDollar || c == chAt ? _referenceEnd(j) : j + 1;
       if (stop > j + 1) {
         s
           ..emit(TokenKind.string, j)
@@ -308,17 +309,17 @@ final class _Line {
     while (j < len) {
       final c = s.unitAt(j);
       if (isBlankUnit(c) ||
-          c == _openParen ||
-          c == _closeParen ||
-          c == _hash ||
-          c == _doubleQuote) {
+          c == chOpenParen ||
+          c == chCloseParen ||
+          c == chHash ||
+          c == chDoubleQuote) {
         break;
       }
-      if (c == _backslash) {
+      if (c == chBackslash) {
         j = s.characterEnd(j + 1);
         continue;
       }
-      final stop = c == _dollar || c == _at ? _referenceEnd(j) : j + 1;
+      final stop = c == chDollar || c == chAt ? _referenceEnd(j) : j + 1;
       if (stop > j + 1) {
         s.put(TokenKind.variable, j, stop);
         references = true;
@@ -350,7 +351,7 @@ final class _Line {
       final c = s.unitAt(j);
       if (isDigitUnit(c)) {
         digits = true;
-      } else if (c != _dot) {
+      } else if (c != chDot) {
         return TokenKind.plain;
       }
     }
@@ -361,22 +362,22 @@ final class _Line {
     final len = s.length;
     final limit = at + _reach < len ? at + _reach : len;
     final next = at + 1 < len ? s.unitAt(at + 1) : -1;
-    if (s.unitAt(at) == _at) {
+    if (s.unitAt(at) == chAt) {
       if (!isIdentStartUnit(next)) {
         return at + 1;
       }
       final j = s.scanIdentifier(at + 2);
-      return j < len && s.unitAt(j) == _at ? j + 1 : at + 1;
+      return j < len && s.unitAt(j) == chAt ? j + 1 : at + 1;
     }
-    if (next == _less) {
+    if (next == chLess) {
       var depth = 1;
       var j = at + 2;
       while (j < limit && depth > 0) {
         final c = s.unitAt(j);
-        if (c == _dollar && j + 1 < limit && s.unitAt(j + 1) == _less) {
+        if (c == chDollar && j + 1 < limit && s.unitAt(j + 1) == chLess) {
           depth++;
           j++;
-        } else if (c == _greater) {
+        } else if (c == chGreater) {
           depth--;
         }
         j++;
@@ -387,16 +388,16 @@ final class _Line {
     while (open < limit && isUpperUnit(s.unitAt(open))) {
       open++;
     }
-    if (open >= limit || s.unitAt(open) != _openBrace) {
+    if (open >= limit || s.unitAt(open) != chOpenBrace) {
       return at + 1;
     }
     var depth = 1;
     var j = open + 1;
     while (j < limit && depth > 0) {
       final c = s.unitAt(j);
-      if (c == _openBrace) {
+      if (c == chOpenBrace) {
         depth++;
-      } else if (c == _closeBrace) {
+      } else if (c == chCloseBrace) {
         depth--;
       }
       j++;
@@ -404,18 +405,3 @@ final class _Line {
     return j;
   }
 }
-
-const _hash = 0x23;
-const _dollar = 0x24;
-const _at = 0x40;
-const _backslash = 0x5C;
-const _openBracket = 0x5B;
-const _equals = 0x3D;
-const _openParen = 0x28;
-const _closeParen = 0x29;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;
-const _less = 0x3C;
-const _greater = 0x3E;
-const _doubleQuote = 0x22;
-const _dot = 0x2E;

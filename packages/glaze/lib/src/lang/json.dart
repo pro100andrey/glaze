@@ -1,6 +1,7 @@
 /// JSON, JSONC, JSON5, ARB, and JSON Lines language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -30,7 +31,12 @@ final class _JsonLexer extends Lexer {
   StateId lexLine(TokenScanner s, StateId state) => _lex(s, state, skip: false);
 
   @override
-  StateId skipLine(TokenScanner s, StateId state) => _lex(s, state, skip: true);
+  StateId skipLine(TokenScanner s, StateId state) {
+    if (state.isRoot && !s.isBalancedGuest && s.indexOfChar(chSlash) < 0) {
+      return StateId.root;
+    }
+    return _lex(s, state, skip: true);
+  }
 
   StateId _lex(TokenScanner s, StateId state, {required bool skip}) {
     var inComment = !state.isRoot;
@@ -48,7 +54,7 @@ final class _JsonLexer extends Lexer {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _quote) {
+      } else if (c == chDoubleQuote) {
         if (skip) {
           s.emit(TokenKind.plain, _stringEnd(s));
         } else {
@@ -56,18 +62,18 @@ final class _JsonLexer extends Lexer {
         }
       } else if (_isPunctuation(c)) {
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (c == _slash && s.peek(1) == _slash) {
+      } else if (c == chSlash && s.peek(1) == chSlash) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _slash && s.peek(1) == _star) {
+      } else if (c == chSlash && s.peek(1) == chStar) {
         s.emitLength(TokenKind.comment, 2);
         inComment = true;
       } else if (skip) {
-        final next = s.scanUntil2(_quote, _slash, s.pos + 1);
+        final next = s.scanUntil2(chDoubleQuote, chSlash, s.pos + 1);
         s.emit(TokenKind.plain, next);
-      } else if (c == _minus ||
-          c == _plus ||
+      } else if (c == chMinus ||
+          c == chPlus ||
           isDigitUnit(c) ||
-          (c == _dot && isDigitUnit(s.peek(1)))) {
+          (c == chDot && isDigitUnit(s.peek(1)))) {
         final end = _jsonNumberEnd(s);
         if (end > s.pos) {
           s.emit(TokenKind.number, end);
@@ -94,11 +100,11 @@ final class _JsonLexer extends Lexer {
     final len = s.length;
     var end = s.pos + 1;
     while (end < len) {
-      end = s.scanUntil2(_quote, _backslash, end);
+      end = s.scanUntil2(chDoubleQuote, chBackslash, end);
       if (end >= len) {
         return len;
       }
-      if (s.unitAt(end) == _quote) {
+      if (s.unitAt(end) == chDoubleQuote) {
         return end + 1;
       }
       end += 2;
@@ -108,11 +114,11 @@ final class _JsonLexer extends Lexer {
 
   void _string(TokenScanner s) {
     final len = s.length;
-    final firstStop = s.scanUntil2(_quote, _backslash, s.pos + 1);
-    if (firstStop < len && s.unitAt(firstStop) == _quote) {
+    final firstStop = s.scanUntil2(chDoubleQuote, chBackslash, s.pos + 1);
+    if (firstStop < len && s.unitAt(firstStop) == chDoubleQuote) {
       final end = firstStop + 1;
       final after = s.skipBlanks(end);
-      final kind = after < len && s.unitAt(after) == _colon
+      final kind = after < len && s.unitAt(after) == chColon
           ? TokenKind.key
           : TokenKind.string;
       s.emit(kind, end);
@@ -120,12 +126,12 @@ final class _JsonLexer extends Lexer {
     }
     final end = _stringEnd(s);
     final after = s.skipBlanks(end);
-    final kind = after < len && s.unitAt(after) == _colon
+    final kind = after < len && s.unitAt(after) == chColon
         ? TokenKind.key
         : TokenKind.string;
     while (s.pos < end) {
       var escape = s.pos;
-      while (escape < end && s.unitAt(escape) != _backslash) {
+      while (escape < end && s.unitAt(escape) != chBackslash) {
         escape++;
       }
       if (escape >= end) {
@@ -148,7 +154,7 @@ int _jsonNumberEnd(TokenScanner s) {
   final start = s.pos;
   final len = s.length;
   var i = start;
-  if (i < len && (s.unitAt(i) == _minus || s.unitAt(i) == _plus)) {
+  if (i < len && (s.unitAt(i) == chMinus || s.unitAt(i) == chPlus)) {
     i++;
   }
   if (i >= len) {
@@ -162,7 +168,7 @@ int _jsonNumberEnd(TokenScanner s) {
   final hasIntDigits = intEnd > i;
   i = intEnd;
   var hasFracDigits = false;
-  if (i < len && s.unitAt(i) == _dot) {
+  if (i < len && s.unitAt(i) == chDot) {
     if (i + 1 < len && isDigitUnit(s.unitAt(i + 1))) {
       i = s.scanFlags(charDigit, i + 1);
       hasFracDigits = true;
@@ -178,7 +184,7 @@ int _jsonNumberEnd(TokenScanner s) {
   }
   if (i < len && (s.unitAt(i) | 0x20) == 0x65) {
     var j = i + 1;
-    if (j < len && (s.unitAt(j) == _plus || s.unitAt(j) == _minus)) {
+    if (j < len && (s.unitAt(j) == chPlus || s.unitAt(j) == chMinus)) {
       j++;
     }
     if (j < len && isDigitUnit(s.unitAt(j))) {
@@ -199,12 +205,4 @@ bool _isPunctuation(int unit) => switch (unit) {
   _ => false,
 };
 
-const _quote = 0x22;
-const _backslash = 0x5C;
-const _slash = 0x2F;
-const _star = 0x2A;
-const _minus = 0x2D;
-const _plus = 0x2B;
-const _dot = 0x2E;
-const _colon = 0x3A;
 const _u = 0x75;

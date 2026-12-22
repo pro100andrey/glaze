@@ -2,6 +2,7 @@
 /// and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -72,25 +73,27 @@ final class _HtmlLexer extends Lexer {
 
   @override
   StateId skipLine(TokenScanner s, StateId state) {
-    if (state.isRoot && !s.isBalancedGuest && s.indexOfChar(_lt) < 0) {
+    if (state.isRoot && !s.isBalancedGuest && s.indexOfChar(chLess) < 0) {
       return StateId.root;
     }
-    return lexLine(s, state);
+    return _lex(s, state, skip: true);
   }
 
   @override
-  StateId lexLine(TokenScanner s, StateId state) {
+  StateId lexLine(TokenScanner s, StateId state) => _lex(s, state, skip: false);
+
+  StateId _lex(TokenScanner s, StateId state, {required bool skip}) {
     var frame = s.states[state];
     while (!s.atEnd) {
       frame = switch (frame?.mode) {
         _comment => _until(s, frame!, '-->', TokenKind.comment),
         _cdata => _until(s, frame!, ']]>', TokenKind.string),
         _declaration => _until(s, frame!, '>', TokenKind.annotation),
-        _tag => _inTag(s, frame!),
+        _tag => _inTagInline(s, frame!.flags, frame, skip: skip),
         _quoted => _quotedValue(s, frame!),
         _style => _styleValue(s, frame!),
         _content => _rawText(s, frame!),
-        _ => _text(s),
+        _ => _text(s, skip: skip),
       };
     }
     return s.states.idOf(frame);
@@ -107,11 +110,11 @@ final class _HtmlLexer extends Lexer {
     return at < 0 ? frame : frame.parent;
   }
 
-  LexStateNode? _text(TokenScanner s) {
+  LexStateNode? _text(TokenScanner s, {required bool skip}) {
     while (!s.atEnd) {
       final c = s.current;
       final next = s.peek(1);
-      if (c == _lt) {
+      if (c == chLess) {
         if (s.startsWith('<!--')) {
           s.emitLength(TokenKind.comment, 4);
           final at = s.indexOf('-->');
@@ -126,20 +129,23 @@ final class _HtmlLexer extends Lexer {
           if (at < 0) {
             return s.states.node(_cdata);
           }
-        } else if (next == _bang || next == _question) {
+        } else if (next == chBang || next == chQuestion) {
           s.emitLength(TokenKind.annotation, 2);
-          final at = s.indexOfChar(_gt);
+          final at = s.indexOfChar(chGreater);
           s.emit(TokenKind.annotation, at < 0 ? s.length : at + 1);
           if (at < 0) {
             return s.states.node(_declaration);
           }
         } else if (_isNameStart(next) ||
-            next == _slash && _isNameStart(s.peek(2))) {
-          return _openTag(s);
+            next == chSlash && _isNameStart(s.peek(2))) {
+          final nextFrame = _openTag(s, skip: skip);
+          if (nextFrame != null) {
+            return nextFrame;
+          }
         } else {
           s.emitLength(TokenKind.plain, 1);
         }
-      } else if (c == _amp) {
+      } else if (!skip && c == chAmp) {
         final end = _referenceEnd(s, s.pos);
         if (end > 0) {
           s.emit(TokenKind.escape, end);
@@ -147,41 +153,54 @@ final class _HtmlLexer extends Lexer {
           s.emitLength(TokenKind.plain, 1);
         }
       } else {
-        s.emit(TokenKind.plain, s.scanUntil2(_lt, _amp));
+        final int end;
+        if (skip) {
+          final at = s.indexOfChar(chLess);
+          end = at < 0 ? s.length : at;
+        } else {
+          end = s.scanUntil2(chLess, chAmp);
+        }
+        s.emit(TokenKind.plain, end);
       }
     }
     return null;
   }
 
-  LexStateNode _openTag(TokenScanner s) {
-    final closing = s.peek(1) == _slash;
+  LexStateNode? _openTag(TokenScanner s, {required bool skip}) {
+    final closing = s.peek(1) == chSlash;
     s.emitLength(TokenKind.punctuation, closing ? 2 : 1);
     final start = s.pos;
     final end = _scanNamePart(s, start);
     s.emit(TokenKind.tag, end);
     var flags = closing ? _closing : 0;
     if (!closing) {
-      final element = _is(s, start, end, 'script')
+      final len = end - start;
+      final element = len == 6 && _is(s, start, end, 'script')
           ? _script
-          : _is(s, start, end, 'style')
+          : len == 5 && _is(s, start, end, 'style')
           ? _styleElement
-          : _is(s, start, end, 'textarea')
+          : len == 8 && _is(s, start, end, 'textarea')
           ? _textarea
-          : _is(s, start, end, 'title')
+          : len == 5 && _is(s, start, end, 'title')
           ? _title
           : 0;
       flags |= element << _elementShift;
     }
-    return s.states.node(_tag, flags: flags);
+    return _inTagInline(s, flags, null, skip: skip);
   }
 
-  LexStateNode? _inTag(TokenScanner s, LexStateNode frame) {
-    var flags = frame.flags;
+  LexStateNode? _inTagInline(
+    TokenScanner s,
+    int initialFlags,
+    LexStateNode? existing, {
+    required bool skip,
+  }) {
+    var flags = initialFlags;
     while (!s.atEnd) {
       final c = s.current;
       if (_isBlank(c)) {
         s.emit(TokenKind.plain, _scanBlank(s, s.pos));
-      } else if (c == _gt) {
+      } else if (c == chGreater) {
         s.emitLength(TokenKind.punctuation, 1);
         final element = (flags >> _elementShift) & 7;
         if (flags & _closing != 0 || element == 0) {
@@ -197,25 +216,58 @@ final class _HtmlLexer extends Lexer {
             _ => 'title',
           },
         );
-      } else if (c == _slash && s.peek(1) == _gt) {
+      } else if (c == chSlash && s.peek(1) == chGreater) {
         s.emitLength(TokenKind.punctuation, 2);
         return null;
-      } else if (c == _lt) {
+      } else if (c == chLess) {
         return null;
-      } else if (c == _eq) {
+      } else if (c == chEquals) {
         s.emitLength(TokenKind.punctuation, 1);
         flags |= _pendingValue;
       } else if (flags & _pendingValue != 0 &&
-          (c == _quote || c == _doubleQuote)) {
+          (c == chQuote || c == chDoubleQuote)) {
         flags &= ~_pendingValue;
         final attribute = (flags >> _attributeShift) & 3;
+        final close = s.indexOfChar(c, s.pos + 1);
         if (attribute == _typeAttribute) {
-          final close = s.indexOfChar(c, s.pos + 1);
           final kind = _scriptType(s, s.pos + 1, close < 0 ? s.length : close);
           flags = flags & ~(3 << _scriptShift) | kind << _scriptShift;
         }
+        if (attribute != _styleAttribute && close >= 0) {
+          // Same-line quoted attribute: emit inline with zero LexStateNode.
+          if (skip) {
+            s.emit(TokenKind.string, close + 1);
+          } else {
+            final firstAmp = s.indexOfChar(chAmp, s.pos + 1);
+            if (firstAmp < 0 || firstAmp >= close) {
+              s.emit(TokenKind.string, close + 1);
+              continue;
+            }
+            s.emit(TokenKind.string, firstAmp);
+            while (s.pos < close) {
+              if (s.current == chAmp) {
+                final refEnd = _referenceEnd(s, s.pos);
+                if (refEnd > 0 && refEnd <= close) {
+                  s.emit(TokenKind.escape, refEnd);
+                } else {
+                  s.emitLength(TokenKind.string, 1);
+                }
+              } else {
+                final nextAmp = s.indexOfChar(chAmp, s.pos + 1);
+                s.emit(
+                  TokenKind.string,
+                  nextAmp >= 0 && nextAmp < close ? nextAmp : close,
+                );
+              }
+            }
+            s.emitLength(TokenKind.string, 1);
+          }
+          continue;
+        }
         s.emitLength(TokenKind.string, 1);
-        final tag = s.states.node(_tag, flags: flags);
+        final tag = existing != null && flags == existing.flags
+            ? existing
+            : s.states.node(_tag, flags: flags);
         return s.states.node(
           attribute == _styleAttribute ? _style : _quoted,
           flags: c,
@@ -231,10 +283,12 @@ final class _HtmlLexer extends Lexer {
         s.emit(TokenKind.string, end);
         flags &= ~_pendingValue;
       } else if (_isNameStart(c)) {
-        final end = _scanNamePart(s, s.pos);
-        final attribute = _is(s, s.pos, end, 'type')
+        final start = s.pos;
+        final end = _scanNamePart(s, start);
+        final len = end - start;
+        final attribute = len == 4 && _is(s, start, end, 'type')
             ? _typeAttribute
-            : _is(s, s.pos, end, 'style')
+            : len == 5 && _is(s, start, end, 'style')
             ? _styleAttribute
             : 0;
         flags =
@@ -245,7 +299,9 @@ final class _HtmlLexer extends Lexer {
         s.emitLength(TokenKind.plain, 1);
       }
     }
-    return flags == frame.flags ? frame : frame.withFlags(flags);
+    return existing != null && flags == existing.flags
+        ? existing
+        : s.states.node(_tag, flags: flags);
   }
 
   LexStateNode? _quotedValue(TokenScanner s, LexStateNode frame) {
@@ -255,7 +311,7 @@ final class _HtmlLexer extends Lexer {
       if (c == quote) {
         s.emitLength(TokenKind.string, 1);
         return frame.parent;
-      } else if (c == _amp) {
+      } else if (c == chAmp) {
         final end = _referenceEnd(s, s.pos);
         if (end > 0) {
           s.emit(TokenKind.escape, end);
@@ -263,7 +319,7 @@ final class _HtmlLexer extends Lexer {
           s.emitLength(TokenKind.string, 1);
         }
       } else {
-        s.emit(TokenKind.string, s.scanUntil2(quote, _amp, s.pos + 1));
+        s.emit(TokenKind.string, s.scanUntil2(quote, chAmp, s.pos + 1));
       }
     }
     return frame;
@@ -330,14 +386,14 @@ final class _Text extends Lexer {
   @override
   StateId lexLine(TokenScanner s, StateId state) {
     while (!s.atEnd) {
-      if (s.current == _amp) {
+      if (s.current == chAmp) {
         final end = _referenceEnd(s, s.pos);
         s.emit(
           end > 0 ? TokenKind.escape : TokenKind.plain,
           end > 0 ? end : s.pos + 1,
         );
       } else {
-        final at = s.indexOfChar(_amp, s.pos + 1);
+        final at = s.indexOfChar(chAmp, s.pos + 1);
         s.emit(TokenKind.plain, at < 0 ? s.length : at);
       }
     }
@@ -391,7 +447,7 @@ bool _is(TokenScanner s, int from, int to, String lower) =>
 
 int _referenceEnd(TokenScanner s, int at) {
   var i = at + 1;
-  if (s.unitAt(i) == _hash) {
+  if (s.unitAt(i) == chHash) {
     i++;
     final hex = foldAscii(s.unitAt(i)) == 0x78;
     if (hex) {
@@ -404,13 +460,13 @@ int _referenceEnd(TokenScanner s, int at) {
     if (i == digits) {
       return 0;
     }
-    return s.unitAt(i) == _semicolon ? i + 1 : i;
+    return s.unitAt(i) == chSemicolon ? i + 1 : i;
   }
   final name = i;
   while (isAlphaUnit(s.unitAt(i)) || isDigitUnit(s.unitAt(i))) {
     i++;
   }
-  return i > name && s.unitAt(i) == _semicolon ? i + 1 : 0;
+  return i > name && s.unitAt(i) == chSemicolon ? i + 1 : 0;
 }
 
 int _scanBlank(TokenScanner s, int from) {
@@ -459,21 +515,9 @@ bool _isNamePart(int unit) =>
 
 bool _isUnquoted(int unit) =>
     !_isBlank(unit) &&
-    unit != _gt &&
-    unit != _lt &&
-    unit != _quote &&
-    unit != _doubleQuote &&
-    unit != _eq &&
+    unit != chGreater &&
+    unit != chLess &&
+    unit != chQuote &&
+    unit != chDoubleQuote &&
+    unit != chEquals &&
     unit != 0x60;
-
-const _lt = 0x3C;
-const _gt = 0x3E;
-const _eq = 0x3D;
-const _slash = 0x2F;
-const _bang = 0x21;
-const _question = 0x3F;
-const _amp = 0x26;
-const _hash = 0x23;
-const _semicolon = 0x3B;
-const _quote = 0x27;
-const _doubleQuote = 0x22;

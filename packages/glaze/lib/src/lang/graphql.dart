@@ -1,6 +1,7 @@
 /// GraphQL query and SDL language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -57,7 +58,7 @@ final class _GraphqlLexer extends Lexer {
           s.emitRest(TokenKind.string);
           return s.states.state(_blockString);
         }
-        if (close > s.pos && s.unitAt(close - 1) == _backslash) {
+        if (close > s.pos && s.unitAt(close - 1) == chBackslash) {
           s.emit(TokenKind.string, close + 1);
           continue;
         }
@@ -66,22 +67,22 @@ final class _GraphqlLexer extends Lexer {
         continue;
       }
       final c = s.current;
-      if (isBlankUnit(c) || c == _comma) {
+      if (isBlankUnit(c) || c == chComma) {
         s.emit(TokenKind.plain, s.pos + 1);
-      } else if (c == _hash) {
+      } else if (c == chHash) {
         s.emitRest(TokenKind.comment);
-      } else if (c == _doubleQuote) {
-        if (s.peek(1) == _doubleQuote && s.peek(2) == _doubleQuote) {
+      } else if (c == chDoubleQuote) {
+        if (s.peek(1) == chDoubleQuote && s.peek(2) == chDoubleQuote) {
           s.emitLength(TokenKind.string, 3);
           inBlock = true;
         } else {
           _string(s);
         }
-      } else if (c == _at && isIdentStartUnit(s.peek(1))) {
+      } else if (c == chAt && isIdentStartUnit(s.peek(1))) {
         s.emit(TokenKind.annotation, s.scanIdentifier(s.pos + 1));
-      } else if (c == _dollar && isIdentStartUnit(s.peek(1))) {
+      } else if (c == chDollar && isIdentStartUnit(s.peek(1))) {
         s.emit(TokenKind.variable, s.scanIdentifier(s.pos + 1));
-      } else if (c == _dot && s.peek(1) == _dot && s.peek(2) == _dot) {
+      } else if (c == chDot && s.peek(1) == chDot && s.peek(2) == chDot) {
         s.emitLength(TokenKind.operator, 3);
       } else if (isIdentStartUnit(c)) {
         final start = s.pos;
@@ -96,23 +97,23 @@ final class _GraphqlLexer extends Lexer {
         } else if ((tag & _typeBit) != 0 ||
             (s.wordFlags & wordStartsUpper) != 0) {
           kind = TokenKind.type;
-        } else if (after < len && s.unitAt(after) == _colon) {
+        } else if (after < len && s.unitAt(after) == chColon) {
           kind = TokenKind.key;
         } else {
           kind = TokenKind.plain;
         }
         s.emit(kind, end);
-      } else if (c == _minus && isDigitUnit(s.peek(1))) {
+      } else if (c == chMinus && isDigitUnit(s.peek(1))) {
         s
           ..emitLength(TokenKind.number, 1)
           ..emit(TokenKind.number, s.numberEnd());
       } else if (isDigitUnit(c)) {
         s.emit(TokenKind.number, s.numberEnd());
-      } else if (c == _equals || c == _pipe || c == _amp || c == _bang) {
+      } else if (c == chEquals || c == chBar || c == chAmp || c == chBang) {
         s.emitLength(TokenKind.operator, 1);
       } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 ||
-          c == _openBrace ||
-          c == _closeBrace) {
+          c == chOpenBrace ||
+          c == chCloseBrace) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -125,11 +126,11 @@ final class _GraphqlLexer extends Lexer {
     final len = s.length;
     s.emitLength(TokenKind.string, 1);
     while (!s.atEnd) {
-      s.emit(TokenKind.string, s.scanUntil2(_doubleQuote, _backslash));
+      s.emit(TokenKind.string, s.scanUntil2(chDoubleQuote, chBackslash));
       if (s.atEnd) {
         return;
       }
-      if (s.current == _doubleQuote) {
+      if (s.current == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         return;
       }
@@ -138,19 +139,3 @@ final class _GraphqlLexer extends Lexer {
     }
   }
 }
-
-const _hash = 0x23;
-const _doubleQuote = 0x22;
-const _backslash = 0x5C;
-const _at = 0x40;
-const _dollar = 0x24;
-const _dot = 0x2E;
-const _comma = 0x2C;
-const _colon = 0x3A;
-const _minus = 0x2D;
-const _equals = 0x3D;
-const _pipe = 0x7C;
-const _amp = 0x26;
-const _bang = 0x21;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;

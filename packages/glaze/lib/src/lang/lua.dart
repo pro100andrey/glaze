@@ -1,6 +1,7 @@
 /// Lua language definition and lexer.
 library;
 
+import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -80,7 +81,7 @@ final class _LuaLexer extends Lexer {
       }
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == _minus && next == _minus) {
+      } else if (c == chMinus && next == chMinus) {
         final level = _longLevel(s, s.pos + 2);
         if (level >= 0) {
           s.emitLength(TokenKind.comment, 4 + level);
@@ -90,13 +91,13 @@ final class _LuaLexer extends Lexer {
         } else {
           s.emitRest(TokenKind.comment);
         }
-      } else if (c == _openBracket && _longLevel(s, s.pos) >= 0) {
+      } else if (c == chOpenBracket && _longLevel(s, s.pos) >= 0) {
         final level = _longLevel(s, s.pos);
         s.emitLength(TokenKind.string, 2 + level);
         if (!_closeLong(s, level, false)) {
           return s.states.state(_longString, flags: level);
         }
-      } else if (c == _doubleQuote || c == _quote) {
+      } else if (c == chDoubleQuote || c == chQuote) {
         s.emitLength(TokenKind.string, 1);
         if (!_stringBody(s, c)) {
           return s.states.state(_quoted, flags: c);
@@ -104,13 +105,19 @@ final class _LuaLexer extends Lexer {
       } else if (skip) {
         s.emit(
           TokenKind.plain,
-          s.scanUntil4(_minus, _openBracket, _doubleQuote, _quote, s.pos + 1),
+          s.scanUntil4(
+            chMinus,
+            chOpenBracket,
+            chDoubleQuote,
+            chQuote,
+            s.pos + 1,
+          ),
         );
-      } else if (isDigitUnit(c) || c == _dot && isDigitUnit(next)) {
+      } else if (isDigitUnit(c) || c == chDot && isDigitUnit(next)) {
         s.emit(TokenKind.number, _numberEnd(s));
       } else if (isIdentStartUnit(c)) {
         declares = _name(s, declaring);
-      } else if (c == _colon && next == _colon) {
+      } else if (c == chColon && next == chColon) {
         final end = s.scanIdentifier(s.pos + 2);
         if (end > s.pos + 2 && s.startsWithAt('::', end)) {
           s.emit(TokenKind.constant, end + 2);
@@ -119,14 +126,14 @@ final class _LuaLexer extends Lexer {
         }
       } else if ((c < 128 &&
               (asciiFlags[c] & charCOp) != 0 &&
-              c != _bang &&
-              c != _question) ||
-          c == _dot && next == _dot) {
+              c != chBang &&
+              c != chQuestion) ||
+          c == chDot && next == chDot) {
         s.emit(TokenKind.operator, _operatorEnd(s));
       } else if (c < 128 &&
           ((asciiFlags[c] & charCPunct) != 0 ||
-              c == _openBrace ||
-              c == _closeBrace)) {
+              c == chOpenBrace ||
+              c == chCloseBrace)) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -140,12 +147,12 @@ final class _LuaLexer extends Lexer {
     final end = s.scanWord();
     final after = end < s.length ? s.unitAt(end) : -1;
     final member =
-        s.peek(-1) == _dot || s.peek(-1) == _colon && s.peek(-2) != _colon;
+        s.peek(-1) == chDot || s.peek(-1) == chColon && s.peek(-2) != chColon;
     final call =
-        after == _openParen ||
-        after == _doubleQuote ||
-        after == _quote ||
-        after == _openBrace ||
+        after == chOpenParen ||
+        after == chDoubleQuote ||
+        after == chQuote ||
+        after == chOpenBrace ||
         after == 0x20 && _callsWithBlank(s, end);
     final tag = s.lookupLastWord(_words, start, end);
     final TokenKind kind;
@@ -170,7 +177,7 @@ final class _LuaLexer extends Lexer {
     }
     if (declared && end < s.length) {
       final u = s.unitAt(end);
-      return u == _dot || u == _colon;
+      return u == chDot || u == chColon;
     }
     return false;
   }
@@ -181,7 +188,7 @@ final class _LuaLexer extends Lexer {
       return false;
     }
     final u = s.unitAt(i);
-    return u == _doubleQuote || u == _quote || u == _openBrace;
+    return u == chDoubleQuote || u == chQuote || u == chOpenBrace;
   }
 
   static int _numberEnd(TokenScanner s) {
@@ -190,14 +197,14 @@ final class _LuaLexer extends Lexer {
       var i = s.pos + 2;
       while (i < len) {
         final u = s.unitAt(i);
-        if (!isHexUnit(u) && u != _dot && u != 0x5F) {
+        if (!isHexUnit(u) && u != chDot && u != 0x5F) {
           break;
         }
         i++;
       }
       if (i < len && (s.unitAt(i) | 0x20) == 0x70) {
         i++;
-        if (i < len && (s.unitAt(i) == 0x2B || s.unitAt(i) == _minus)) {
+        if (i < len && (s.unitAt(i) == 0x2B || s.unitAt(i) == chMinus)) {
           i++;
         }
         i = s.scanFlags(charDigit, i);
@@ -210,8 +217,8 @@ final class _LuaLexer extends Lexer {
   static int _operatorEnd(TokenScanner s) {
     final c = s.current;
     final next = s.peek(1);
-    if (c == _dot && next == _dot) {
-      return s.peek(2) == _dot ? s.pos + 3 : s.pos + 2;
+    if (c == chDot && next == chDot) {
+      return s.peek(2) == chDot ? s.pos + 3 : s.pos + 2;
     }
     if (next == 0x3D && (c == 0x3D || c == 0x7E || c == 0x3C || c == 0x3E)) {
       return s.pos + 2;
@@ -226,12 +233,12 @@ final class _LuaLexer extends Lexer {
 }
 
 int _longLevel(TokenScanner s, int at) {
-  if (at >= s.length || s.unitAt(at) != _openBracket) {
+  if (at >= s.length || s.unitAt(at) != chOpenBracket) {
     return -1;
   }
   final end = s.scanRunOf(0x3D, at + 1);
   return end < s.length &&
-          s.unitAt(end) == _openBracket &&
+          s.unitAt(end) == chOpenBracket &&
           end - at - 1 <= _maxLevel
       ? end - at - 1
       : -1;
@@ -248,12 +255,12 @@ bool _closeLong(TokenScanner s, int level, bool comment) {
 
 bool _stringBody(TokenScanner s, int quote) {
   while (!s.atEnd) {
-    s.emit(TokenKind.string, s.scanUntil2(quote, _backslash));
+    s.emit(TokenKind.string, s.scanUntil2(quote, chBackslash));
     if (s.current == quote) {
       s.emitLength(TokenKind.string, 1);
       return true;
     }
-    if (s.current == _backslash) {
+    if (s.current == chBackslash) {
       if (s.pos + 1 >= s.length) {
         s.emitLength(TokenKind.escape, 1);
         return false;
@@ -277,9 +284,9 @@ int _escapeEnd(TokenScanner s) {
     final end = s.scanFlags(charHex, from + 1);
     return end - from > 2 ? from + 3 : end;
   }
-  if (u == 0x75 && from + 1 < len && s.unitAt(from + 1) == _openBrace) {
+  if (u == 0x75 && from + 1 < len && s.unitAt(from + 1) == chOpenBrace) {
     final end = s.scanFlags(charHex, from + 2);
-    return end < len && s.unitAt(end) == _closeBrace ? end + 1 : from + 1;
+    return end < len && s.unitAt(end) == chCloseBrace ? end + 1 : from + 1;
   }
   if (isDigitUnit(u)) {
     final end = s.scanFlags(charDigit, from);
@@ -289,15 +296,3 @@ int _escapeEnd(TokenScanner s) {
 }
 
 const _maxLevel = 255;
-const _minus = 0x2D;
-const _quote = 0x27;
-const _doubleQuote = 0x22;
-const _backslash = 0x5C;
-const _dot = 0x2E;
-const _colon = 0x3A;
-const _bang = 0x21;
-const _question = 0x3F;
-const _openParen = 0x28;
-const _openBracket = 0x5B;
-const _openBrace = 0x7B;
-const _closeBrace = 0x7D;
