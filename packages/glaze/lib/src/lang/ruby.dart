@@ -268,6 +268,16 @@ final class _RubyLexer extends Lexer {
       }
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
+      } else if (declares && c == chDot) {
+        // `def self./(x)`: the name still follows.
+        declaring = true;
+        s.emitLength(TokenKind.punctuation, 1);
+      } else if (declares && _isOperatorName(c)) {
+        var end = s.pos + 1;
+        while (end < s.length && _isOperatorName(s.unitAt(end))) {
+          end++;
+        }
+        s.emit(TokenKind.function, end);
       } else if (c == chHash) {
         s.emitRest(TokenKind.comment);
       } else if (c == chDoubleQuote || c == chBacktick) {
@@ -290,6 +300,8 @@ final class _RubyLexer extends Lexer {
       } else if (c == chColon && next == chDoubleQuote) {
         s.emitLength(TokenKind.constant, 2);
         return _open(s, frame, '"', _interpolates);
+      } else if (c == chQuestion && _characterEnd(s) > 0) {
+        s.emit(TokenKind.string, _characterEnd(s));
       } else if (c == chColon && next == chColon) {
         s.emitLength(TokenKind.punctuation, 2);
         if (isIdentStartUnit(s.current)) {
@@ -326,7 +338,10 @@ final class _RubyLexer extends Lexer {
         final limit = s.pos + 3 < s.length ? s.pos + 3 : s.length;
         while (end < limit) {
           final next = s.unitAt(end);
-          if (next < 0 || next >= 128 || (asciiFlags[next] & charCOp) == 0) {
+          if (next < 0 ||
+              next >= 128 ||
+              (asciiFlags[next] & charCOp) == 0 ||
+              next == chSlash && _precedesRegex(s.unitAt(end - 1))) {
             break;
           }
           end++;
@@ -464,7 +479,9 @@ final class _RubyLexer extends Lexer {
     if (isBlankUnit(u)) {
       return false;
     }
-    if (isIdentPartUnit(u) || u == 0x3F || u == 0x21) {
+    // A `!` or `?` with no name before it is an operator, not a suffix.
+    if (isIdentPartUnit(u) ||
+        (u == 0x3F || u == 0x21) && isIdentPartUnit(s.unitAt(i - 1))) {
       var from = i;
       while (from > 0 && i - from < 40 && isIdentPartUnit(s.unitAt(from - 1))) {
         from--;
@@ -483,6 +500,48 @@ final class _RubyLexer extends Lexer {
         u != 0x7D &&
         u != chQuote &&
         u != chDoubleQuote;
+  }
+
+  /// End of a `?x` character literal at [TokenScanner.pos], or `-1`.
+  ///
+  /// Only quotes and escapes matter, and only where no value precedes, so a
+  /// ternary is never taken for a literal.
+  int _characterEnd(TokenScanner s) {
+    final next = s.peek(1);
+    if (next != chQuote && next != chDoubleQuote && next != chBackslash) {
+      return -1;
+    }
+    var i = s.pos - 1;
+    while (i >= 0 && isBlankUnit(s.unitAt(i))) {
+      i--;
+    }
+    if (i >= 0) {
+      final u = s.unitAt(i);
+      if (u == chCloseParen ||
+          u == chCloseBracket ||
+          u == chCloseBrace ||
+          u == chQuote ||
+          u == chDoubleQuote) {
+        return -1;
+      }
+      if (isIdentPartUnit(u)) {
+        var from = i;
+        while (from > 0 && isIdentPartUnit(s.unitAt(from - 1))) {
+          from--;
+        }
+        if ((s.lookupRange(_words, from, i + 1) & _valueAfterBit) == 0) {
+          return -1;
+        }
+      }
+    }
+    var end = s.pos + 2;
+    if (next == chBackslash) {
+      end = s.characterEnd(end);
+      if (end == s.pos + 2) {
+        return -1;
+      }
+    }
+    return isIdentPartUnit(s.unitAt(end)) ? -1 : end;
   }
 
   int _name(TokenScanner s, bool declares, bool typeNext) {
@@ -573,6 +632,17 @@ final class _RubyLexer extends Lexer {
     return end;
   }
 }
+
+/// Whether a `/` after [u] starts a regex rather than joining the operator.
+bool _precedesRegex(int u) =>
+    u == chBang || u == chEquals || u == chTilde || u == chAmp || u == chBar;
+
+bool _isOperatorName(int u) => switch (u) {
+  0x21 || 0x25 || 0x26 || 0x2A || 0x2B || 0x2D || 0x2F || 0x3C => true,
+  0x3D || 0x3E || 0x40 || 0x5B || 0x5D || 0x5E || 0x60 || 0x7C => true,
+  0x7E => true,
+  _ => false,
+};
 
 bool _hasLower(TokenScanner s, int from, int to) {
   for (var i = from; i < to; i++) {

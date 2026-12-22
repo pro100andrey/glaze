@@ -266,9 +266,12 @@ bool _stringBody(TokenScanner s, int quote) {
         return false;
       }
       final end = _escapeEnd(s);
-      final skips = s.startsWithAt('z', s.pos + 1) && end >= s.length;
+      // `\z` skips blanks, so trailing ones still continue the string.
+      final skips =
+          s.startsWithAt('z', s.pos + 1) && s.skipBlanks(end) >= s.length;
       s.emit(TokenKind.escape, end);
       if (skips) {
+        s.emitRest(TokenKind.string);
         return false;
       }
     }

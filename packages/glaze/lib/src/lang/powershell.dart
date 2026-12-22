@@ -140,6 +140,13 @@ final class _PowerShellLexer extends Lexer {
         return s.states.node(_comment);
       } else if (c == chHash) {
         s.emitRest(TokenKind.comment);
+      } else if (c == chBacktick) {
+        // Outside a string: an escaped character, or a line continuation.
+        if (s.pos + 1 < len) {
+          s.emit(TokenKind.escape, s.characterEnd(s.pos + 1));
+        } else {
+          s.emitLength(TokenKind.punctuation, 1);
+        }
       } else if (c == chAt &&
           (s.peek(1) == chDoubleQuote || s.peek(1) == chQuote) &&
           s.skipBlanks(s.pos + 2) == len) {
@@ -182,8 +189,8 @@ final class _PowerShellLexer extends Lexer {
         }
         s.emitLength(TokenKind.punctuation, 1);
       } else if (c == chOpenBracket) {
-        final close = s.indexOfChar(chCloseBracket, s.pos + 1);
-        if (close > s.pos + 1 && isAlphaUnit(s.peek(1))) {
+        final close = isAlphaUnit(s.peek(1)) ? _typeClose(s) : -1;
+        if (close > 0) {
           s.emit(TokenKind.type, close + 1);
         } else {
           s.emitLength(TokenKind.punctuation, 1);
@@ -280,6 +287,17 @@ final class _PowerShellLexer extends Lexer {
     }
     return frame ?? s.states.node(_stringSingle);
   }
+}
+
+/// Offset of the `]` ending a type literal, or `-1`. The bounded look-ahead
+/// keeps a run of `[` linear.
+int _typeClose(TokenScanner s) {
+  for (var i = s.pos + 1; i <= s.pos + 256 && i < s.length; i++) {
+    if (s.unitAt(i) == chCloseBracket) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 int _scanCmdlet(TokenScanner s, int from) {

@@ -179,6 +179,11 @@ final class _NixLexer extends Lexer {
         s.emitLength(TokenKind.string, 1);
         return frame?.parent;
       }
+      // `$${` is literal text.
+      if (c == chDollar && s.peek(1) == chDollar) {
+        s.emitLength(TokenKind.string, 2);
+        continue;
+      }
       if (c == chBackslash) {
         final next = s.pos + 1;
         s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
@@ -209,7 +214,9 @@ final class _NixLexer extends Lexer {
         break;
       }
       final c = s.current;
-      if (c == chQuote && s.peek(1) == chQuote) {
+      if (c == chDollar && s.peek(1) == chDollar) {
+        s.emitLength(TokenKind.string, 2);
+      } else if (c == chQuote && s.peek(1) == chQuote) {
         final third = s.peek(2);
         if (third == chQuote || third == chDollar) {
           s.emitLength(TokenKind.escape, 3);

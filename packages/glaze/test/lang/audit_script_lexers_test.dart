@@ -1,0 +1,376 @@
+/// Regression tests for the scripting and data lexer audit.
+library;
+
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:glaze/lexer.dart';
+import 'package:test/test.dart';
+
+Language _lang(String name) => LanguageRegistry.standard.byName(name)!;
+
+/// Lexes [source] line by line, checking that `skipLine` and the ASCII byte
+/// path agree with `lexLine`, and returns `(kind, text)` pairs per line.
+List<List<(TokenKind, String)>> _lex(String name, String source) {
+  final lexer = _lang(name).lexer;
+  final states = StateTable();
+  final full = TokenScanner('', states);
+  final skip = TokenScanner('', states)..skipTokens = true;
+  final bytes = TokenScanner('', states);
+  var state = StateId.root;
+  final out = <List<(TokenKind, String)>>[];
+  final lines = source.split('\n');
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    full.reset(line, first: i == 0);
+    skip.reset(line, first: i == 0);
+    final next = lexer.lexLine(full, state);
+    expect(lexer.skipLine(skip, state), next, reason: '$name skipLine: $line');
+    final tokens = [for (final t in full.tokens()) (t.kind, t.text)];
+    if (line.codeUnits.every((c) => c < 128)) {
+      final encoded = utf8.encode(line);
+      bytes.resetAsciiBytes(encoded, 0, encoded.length, first: i == 0);
+      expect(lexer.lexLine(bytes, state), next, reason: '$name bytes: $line');
+      expect(
+        [for (final t in bytes.packed.toTokens(line)) (t.kind, t.text)],
+        tokens,
+        reason: '$name bytes: $line',
+      );
+    }
+    out.add(tokens);
+    state = next;
+  }
+  return out;
+}
+
+/// Kind of the first token on [line] of [source] whose text contains [text].
+TokenKind _kind(String name, String source, int line, String text) => _lex(
+  name,
+  source,
+)[line].firstWhere((t) => t.$2.contains(text), orElse: () => fail(text)).$1;
+
+/// Checks that the last line of [source] is lexed as code again.
+void _expectCode(String name, String source, {String word = 'zz'}) {
+  final line = _lex(name, '$source\n$word = 1').last;
+  expect(
+    line.map((t) => t.$1),
+    isNot(contains(TokenKind.string)),
+    reason: source,
+  );
+  expect(line.map((t) => t.$1), contains(TokenKind.number), reason: source);
+}
+
+void main() {
+  group('justfile', () {
+    test('many triple strings on one line do not overflow the stack', () {
+      for (final quotes in ['""""""', "''''''"]) {
+        _lang('just').highlight('x := ${quotes * 10000}');
+      }
+    });
+  });
+
+  group('bash', () {
+    test('unclosed (( is carried by skipLine too', () {
+      _lex('bash', '((\n x++\n))');
+      _lex('bash', 'if (( a ||\n b )); then');
+    });
+
+    test('case patterns inside a multi-line substitution', () {
+      final lines = _lex(
+        'bash',
+        'x=\$(case \$y in\n  a) echo 1;;\n  b) echo 2;;\nesac)\necho',
+      );
+      expect(lines[3], contains((TokenKind.punctuation, ')')));
+      expect(lines[2], contains((TokenKind.function, 'echo')));
+      expect(lines[4], [(TokenKind.function, 'echo')]);
+      expect(
+        _kind('bash', r'x=$(case $y in a) echo 1;; esac)', 0, 'echo'),
+        TokenKind.function,
+      );
+    });
+
+    test('continuation and array lines are not commands', () {
+      final run = _lex('bash', 'docker run \\\n  --rm \\\n  img\nls');
+      expect(run[1].any((t) => t.$1 == TokenKind.function), isFalse);
+      expect(run[2].any((t) => t.$1 == TokenKind.function), isFalse);
+      expect(run[3], [(TokenKind.function, 'ls')]);
+      expect(_kind('bash', 'a && \\\n  make', 1, 'make'), TokenKind.function);
+      final array = _lex('bash', 'arr=(\n  foo\n  "b" \$(cmd)\n)\nls');
+      expect(array[1].any((t) => t.$1 == TokenKind.function), isFalse);
+      expect(array[2], contains((TokenKind.function, 'cmd')));
+      expect(array[4], [(TokenKind.function, 'ls')]);
+    });
+
+    test(r'deprecated $[...] does not open a heredoc', () {
+      expect(_lex('bash', 'echo \$[1<<2]\nls')[1], [
+        (TokenKind.function, 'ls'),
+      ]);
+    });
+  });
+
+  group('quadratic', () {
+    test('a long run of [ is linear', () {
+      for (final name in ['log', 'powershell', 'gitignore']) {
+        final line = '[' * 65000;
+        final clock = Stopwatch()..start();
+        _lang(name).highlight(line);
+        // Quadratic scanning takes seconds here.
+        expect(clock.elapsedMilliseconds, lessThan(1500), reason: name);
+      }
+    });
+
+    test('repeated case patterns and SQL strings are linear', () {
+      for (final (name, unit) in [('bash', '(*)'), ('sql', "?'")]) {
+        final line = unit * (65000 ~/ unit.length);
+        final clock = Stopwatch()..start();
+        for (var i = 0; i < 4; i++) {
+          _lang(name).highlight(line);
+        }
+        expect(clock.elapsedMilliseconds, lessThan(1500), reason: name);
+      }
+    });
+  });
+
+  group('perl', () {
+    test('quote operators do not leak a quote', () {
+      for (final source in [
+        r'$x =~ s/"//g;',
+        r"s/'/\\'/g;",
+        r'$s =~ tr/"//d;',
+        'y/"/x/;',
+        r'$x =~ m{"};',
+        's{"}{x}g;',
+        "s{'}\n {x}ge;",
+        's#"##g;',
+        's;";;g;',
+        'my \$q = qq{\n  it\'s {nested} "\n};',
+        "my \$w = qw(\n  don't\n);",
+        'my \$r = qr[\n "\n]i;',
+        "f(q!it's!, q|\"|, m<'>);",
+      ]) {
+        _expectCode('perl', source, word: r'my $zz');
+      }
+      expect(_kind('perl', r'$x =~ s/"//g;', 0, '"'), TokenKind.regex);
+      expect(_kind('perl', 'qw(\n a b\n)', 1, 'a b'), TokenKind.string);
+    });
+
+    test('words that only look like quote operators stay words', () {
+      for (final source in [
+        "my %h = (y => 1, s => 'a');",
+        r'$h{s} = $h{y} + $o->y + $o->s;',
+        'sub y { return 1 }',
+        r'if (-s $file) { }',
+        'my @v = @h{q,w};',
+        'Foo::m(1);',
+        'if (1) { y; }',
+        'y: for (@a) { last y; }',
+        'f(s, q);',
+      ]) {
+        _expectCode('perl', source, word: r'my $zz');
+        expect(
+          _lex('perl', source).first.any((t) => t.$1 == TokenKind.regex),
+          isFalse,
+          reason: source,
+        );
+      }
+    });
+
+    test('punctuation variables', () {
+      for (final source in [
+        r'local $" = ",";',
+        r"my $p = $';",
+        r'local $/;',
+        r'my $n = $#{$a} + $#b + $$c;',
+      ]) {
+        _expectCode('perl', source, word: r'my $zz');
+      }
+      expect(_kind('perl', r'local $" = 1;', 0, r'$"'), TokenKind.variable);
+    });
+
+    test('heredocs', () {
+      _expectCode('perl', r'my $x = 1<<4;', word: r'my $zz');
+      _expectCode('perl', 'print << "EOF";\nit\'s\nEOF', word: r'my $zz');
+      _expectCode('perl', "print <<~END;\n  it's\n  END", word: r'my $zz');
+      _expectCode('perl', 'f(<<A, <<B);\n\'\nA\n"\nB', word: r'my $zz');
+      _expectCode('perl', "print \$fh <<EOF;\n'\nEOF", word: r'my $zz');
+      final lines = _lex('perl', 'print <<EOF . f(1);\nhi\nEOF');
+      expect(lines[0], contains((TokenKind.function, 'f')));
+      expect(lines[1], [(TokenKind.string, 'hi')]);
+    });
+  });
+
+  test('log: an apostrophe inside a word is not a string', () {
+    final line = _lex('log', "ERROR Couldn't connect, code=500")[0];
+    expect(line, contains((TokenKind.key, 'code')));
+    expect(_kind('log', "msg='a b'", 0, 'a b'), TokenKind.string);
+  });
+
+  test('r: R Markdown is not lexed as R', () {
+    expect(_lang('r').extensions, isNot(contains('rmd')));
+  });
+
+  group('ocaml', () {
+    test('(*) is an operator', () {
+      final lines = _lex('ocaml', 'List.fold_left (*) 1 xs\nlet y = 1');
+      expect(lines[0], contains((TokenKind.operator, '(*)')));
+      expect(lines[1], contains((TokenKind.keyword, 'let')));
+    });
+
+    test('F# verbatim and triple-quoted strings', () {
+      _expectCode('fsharp', r'let p = @"C:\dir\"', word: 'let zz');
+      _expectCode('fsharp', 'let p = @"a ""b""\n c"', word: 'let zz');
+      _expectCode('fsharp', 'let p = """say "hi\nnow"""', word: 'let zz');
+      expect(
+        _kind('fsharp', 'let p = """say "hi" now"""', 0, 'hi'),
+        TokenKind.string,
+      );
+    });
+
+    test('a string inside a comment hides its closer', () {
+      _expectCode('ocaml', '(* "*)" *)', word: 'let zz');
+      _expectCode('ocaml', "(* '\"' and a lone \" *)", word: 'let zz');
+      expect(_kind('ocaml', '(* "*)" *)', 0, '" *)'), TokenKind.comment);
+    });
+  });
+
+  group('sql', () {
+    test('MySQL backslash quote and # comments do not leak', () {
+      for (final source in [
+        r"VALUES ('it\'s', 'b');",
+        "# it's a comment",
+        "SELECT 'a' # it's",
+        "id INT, # it's the key",
+      ]) {
+        expect(
+          _lex('sql', '$source\nSELECT 1;')[1].first,
+          (TokenKind.keyword, 'SELECT'),
+          reason: source,
+        );
+      }
+    });
+
+    test('standard and PostgreSQL forms are unchanged', () {
+      expect(_kind('sql', r"SELECT 'C:\', 'x';", 0, 'x'), TokenKind.string);
+      for (final source in [
+        "SELECT d #>> '{a}';",
+        "SELECT d #- '{a}';",
+        "SELECT 5 # 3, 'x';",
+        "SELECT a # b, 'x';",
+        "SELECT * INTO #tmp FROM t WHERE a = 'x';",
+      ]) {
+        expect(
+          _lex('sql', source)[0].any((t) => t.$1 == TokenKind.comment),
+          isFalse,
+          reason: source,
+        );
+      }
+    });
+  });
+
+  test('ruby: operator names, prefix ! and character literals', () {
+    for (final source in [
+      'def /(o) end',
+      'def `(c)\nend',
+      'def self.%(o) end',
+      'x = !/"/.match(y)',
+      'y = ?"',
+      r"y = [?', ?\n]",
+    ]) {
+      _expectCode('ruby', source);
+    }
+    expect(
+      _kind('ruby', 'x = y ?"a" : "b"', 0, 'a'),
+      TokenKind.string,
+    );
+    _expectCode('ruby', 'x = y ?" " : ""');
+  });
+
+  test('makefile: define NAME = opens a block', () {
+    final lines = _lex('makefile', 'define X =\n  a\nendef\nB=1');
+    expect(lines[2], [(TokenKind.keyword, 'endef')]);
+    expect(lines[0].first, (TokenKind.keyword, 'define'));
+    expect(_kind('makefile', 'define = 1', 0, 'define'), TokenKind.key);
+  });
+
+  test(r'nix: $${ is literal text', () {
+    for (final source in ["x = ''\n  \$\${PATH}\n'';", r'x = "$${a}";']) {
+      expect(
+        _lex('nix', source).expand((l) => l).map((t) => t.$1),
+        isNot(contains(TokenKind.interpolation)),
+      );
+    }
+  });
+
+  test('haskell: numeric character escapes are one token', () {
+    final line = _lex('haskell', r"c = ['\x41', '\65', '\NUL']")[0];
+    for (final escape in [r'\x41', r'\65', r'\NUL']) {
+      expect(line, contains((TokenKind.escape, escape)));
+    }
+  });
+
+  test('powershell: a backtick escapes a quote outside strings', () {
+    for (final source in ['echo `"hi', "echo don`'t"]) {
+      _expectCode('powershell', source, word: r'$zz');
+    }
+  });
+
+  test(r'lua: \z with trailing blanks continues the string', () {
+    final lines = _lex('lua', 'x = "a\\z   \n  b"\ny = 1');
+    expect(lines[1], [(TokenKind.string, '  b"')]);
+  });
+
+  test('yaml: block indent is measured from a leading anchor', () {
+    final lines = _lex('yaml', '- &a key: |\n    a: "b\nd: 1');
+    expect(lines[1].last, (TokenKind.string, 'a: "b'));
+    expect(lines[2], contains((TokenKind.key, 'd')));
+  });
+
+  test('dockerfile: a shell test is not the JSON exec form', () {
+    for (final test in ['[ -f /x ]', r'[ "$X" = y ]', r'[[ -n $X ]]']) {
+      expect(
+        _lex('dockerfile', 'RUN $test && echo hi')[0],
+        contains((TokenKind.punctuation, test.startsWith('[[') ? '[[' : '[')),
+        reason: test,
+      );
+    }
+    expect(_kind('dockerfile', 'CMD ["a", "b"]', 0, 'a'), TokenKind.string);
+  });
+
+  test('http: a request line without a method', () {
+    final lines = _lex('http', 'https://example.com/a\nAccept: */*');
+    expect(lines[0], [(TokenKind.string, 'https://example.com/a')]);
+    expect(lines[1].first, (TokenKind.key, 'Accept'));
+  });
+
+  test('fuzz: skipLine and ASCII bytes agree with lexLine', () {
+    const names =
+        'bash ruby yaml toml ini dotenv dockerfile sql makefile powershell '
+        'lua nix assembly http hcl haskell ocaml r log just diff meson ld '
+        'gitignore gomod cmake elixir perl';
+    const fragments = [
+      '((', '))', r'$((', r'$(', '(', ')', '{', '}', '[', ']', '[[', '=(', //
+      '{{', '}}', '"', "'", '`', '"""', "'''", "''", r'\', r'$', r'${', '#{',
+      '<<', '<<-', '<<~', 'EOF', 'A', ' ', ' ', ' ', '\t', '\n', '\n', '\n',
+      '#', '//', '/*', '*/', '--', '--[[', ']]', '[=[', ']=]', '(*', '*)',
+      '(*)', '{-', '-}', '{|', '|}', '<#', '#>', '@"', '"@', '=begin', '=end',
+      '=head1', '=cut', 'define', 'endef', ':', ';', '=', '|', '>', '&', '~',
+      '%', 'r"(', ')"', "f'''", 'case', 'esac', 'in', 'x', '1', '-', '+', '?',
+      '!', '@', '.', ',', 's', 'y', 'm', 'q', 'qq', 'qw', 'tr', '=>', '->',
+      '###', 'GET ', 'https://', 'Content-Type: json', 'FROM', 'RUN ',
+      'COPY ', '# escape=`', 'if', 'def', 'end', '~r', '@doc ', r'$tag$',
+      r'$$', '@@ -1 +1 @@', 'require (',
+    ];
+    for (final name in names.split(' ')) {
+      final rng = Random(name.length * 31 + name.codeUnitAt(0));
+      for (var n = 0; n < 700; n++) {
+        _lex(
+          name,
+          [
+            for (var i = rng.nextInt(25); i >= 0; i--)
+              fragments[rng.nextInt(fragments.length)],
+          ].join(),
+        );
+      }
+    }
+  });
+}

@@ -46,7 +46,8 @@ final class _JustLexer extends Lexer {
   StateId lexLine(TokenScanner s, StateId state) {
     final mode = s.states[state]?.mode ?? 0;
     if (mode == _tripleDouble || mode == _tripleSingle) {
-      return _triple(s, mode == _tripleDouble ? chDoubleQuote : chQuote, mode);
+      final quote = mode == _tripleDouble ? chDoubleQuote : chQuote;
+      return _closeTriple(s, quote) ? _topLevel(s) : state;
     }
     if (s.atEnd) {
       return state;
@@ -75,15 +76,18 @@ final class _JustLexer extends Lexer {
     return _topLevel(s);
   }
 
-  StateId _triple(TokenScanner s, int quote, int mode) {
-    final mark = quote == chDoubleQuote ? '"""' : "'''";
-    final close = s.indexOf(mark);
+  static int _tripleMode(int quote) =>
+      quote == chDoubleQuote ? _tripleDouble : _tripleSingle;
+
+  /// Emits a triple-quoted body, returning whether it closed on this line.
+  static bool _closeTriple(TokenScanner s, int quote) {
+    final close = s.indexOf(quote == chDoubleQuote ? '"""' : "'''");
     if (close < 0) {
       s.emitRest(TokenKind.string);
-      return s.states.state(mode);
+      return false;
     }
     s.emit(TokenKind.string, close + 3);
-    return _topLevel(s);
+    return true;
   }
 
   void _recipeLine(TokenScanner s) {
@@ -146,11 +150,13 @@ final class _JustLexer extends Lexer {
         );
       } else if (c == chDoubleQuote || c == chQuote) {
         if (s.peek(1) == c && s.peek(2) == c) {
-          final mode = c == chDoubleQuote ? _tripleDouble : _tripleSingle;
           s.emitLength(TokenKind.string, 3);
-          return _triple(s, c, mode);
+          if (!_closeTriple(s, c)) {
+            return s.states.state(_tripleMode(c));
+          }
+        } else {
+          _shortString(s, c);
         }
-        _shortString(s, c);
         firstWord = false;
       } else if (c == chBacktick) {
         _shortString(s, c);

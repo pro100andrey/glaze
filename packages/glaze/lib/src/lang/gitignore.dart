@@ -79,7 +79,7 @@ final class _GitignoreLexer extends Lexer {
       } else if (c == chQuestion) {
         s.emitLength(TokenKind.operator, 1);
       } else if (c == chOpenBracket) {
-        final close = s.indexOfChar(chCloseBracket, s.pos + 1);
+        final close = _classClose(s);
         if (close > s.pos + 1) {
           s.emit(TokenKind.regex, close + 1);
         } else {
@@ -122,6 +122,17 @@ final class _GitignoreLexer extends Lexer {
       s.emit(TokenKind.attribute, end);
     }
   }
+}
+
+/// Offset of the `]` ending a glob class, or `-1`. The bounded look-ahead
+/// keeps a run of `[` linear.
+int _classClose(TokenScanner s) {
+  for (var i = s.pos + 1; i <= s.pos + 256 && i < s.length; i++) {
+    if (s.unitAt(i) == chCloseBracket) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 int _scanLiteral(TokenScanner s, int from) {

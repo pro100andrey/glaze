@@ -185,20 +185,18 @@ final class _HaskellLexer extends Lexer {
         s.emitLength(TokenKind.escape, 1);
         return frame ?? s.states.node(_string);
       }
-      s.emit(TokenKind.escape, s.characterEnd(next));
+      s.emit(TokenKind.escape, _escapeEnd(s));
     }
     return frame;
   }
 
   static void _char(TokenScanner s) {
-    final len = s.length;
     s.emitLength(TokenKind.string, 1);
     if (s.atEnd) {
       return;
     }
     if (s.current == chBackslash) {
-      final next = s.pos + 1;
-      s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
+      s.emit(TokenKind.escape, _escapeEnd(s));
     } else if (s.current != chQuote) {
       s.emit(TokenKind.string, s.characterEnd(s.pos));
     }
@@ -206,6 +204,37 @@ final class _HaskellLexer extends Lexer {
       s.emitLength(TokenKind.string, 1);
     }
   }
+}
+
+/// End of the escape whose `\` is at [TokenScanner.pos]: `\65`, `\x41`,
+/// `\o17`, `\^A`, `\NUL`, or a single character.
+int _escapeEnd(TokenScanner s) {
+  final from = s.pos + 1;
+  if (from >= s.length) {
+    return s.length;
+  }
+  final u = s.unitAt(from);
+  if (isDigitUnit(u)) {
+    return s.scanFlags(charDigit, from);
+  }
+  if (u == 0x78) {
+    return s.scanFlags(charHex, from + 1); // \x
+  }
+  if (u == 0x6F) {
+    return s.scanFlags(charOctal, from + 1); // \o
+  }
+  if (u == chCaret && isUpperUnit(s.unitAt(from + 1))) {
+    return from + 2;
+  }
+  if (isUpperUnit(u)) {
+    var end = from + 1;
+    while (end < s.length &&
+        (isUpperUnit(s.unitAt(end)) || isDigitUnit(s.unitAt(end)))) {
+      end++;
+    }
+    return end;
+  }
+  return s.characterEnd(from);
 }
 
 bool _isSymbol(int c) => switch (c) {

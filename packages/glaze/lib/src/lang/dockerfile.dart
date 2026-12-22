@@ -300,7 +300,7 @@ final class _Line {
     if (j >= s.length) {
       return _end(_shell, heredocs: heredocs);
     }
-    final isJson = s.unitAt(j) == chOpenBracket;
+    final isJson = _startsJsonArray(j);
     final guest = s.registry.byName(isJson ? 'json' : 'bash');
     if (guest == null || guest == Language.plain) {
       _wordsScan(j, false);
@@ -318,6 +318,30 @@ final class _Line {
       heredocs: heredocs,
       script: script && _isHeredocAlone(j),
     );
+  }
+
+  /// Whether the exec form `["a", ...]` starts at [at], as opposed to a shell
+  /// test such as `[ -f x ]` or `[[ ... ]]`.
+  bool _startsJsonArray(int at) {
+    if (s.unitAt(at) != chOpenBracket) {
+      return false;
+    }
+    var i = s.skipBlanks(at + 1);
+    final first = s.unitAt(i);
+    if (first != chDoubleQuote) {
+      return first < 0 || first == chCloseBracket || first == _escape;
+    }
+    final len = s.length;
+    for (i++; i < len && s.unitAt(i) != chDoubleQuote; i++) {
+      if (s.unitAt(i) == chBackslash) {
+        i++;
+      }
+    }
+    final next = s.unitAt(s.skipBlanks(i + 1));
+    return next < 0 ||
+        next == chComma ||
+        next == chCloseBracket ||
+        next == _escape;
   }
 
   int _flagsOf(int kind, {bool heredocs = false}) =>

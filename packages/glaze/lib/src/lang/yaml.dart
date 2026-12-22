@@ -82,6 +82,8 @@ final class _YamlLexer extends Lexer {
     var keyAllowed = s.pos == 0;
     int? blockScalar;
     var node = -1;
+    // Column of an anchor or tag that precedes a key on the same line.
+    var property = -1;
     while (!s.atEnd) {
       final c = s.current;
       final next = s.peek(1);
@@ -113,15 +115,19 @@ final class _YamlLexer extends Lexer {
       } else if (c == chColon && (flow > 0 || _endsNode(next))) {
         keyAllowed = false;
         s.emitLength(TokenKind.punctuation, 1);
-      } else if (c == chAmp || c == chStar) {
-        s.emit(TokenKind.variable, _scanProperty(s, flow));
-      } else if (c == chBang) {
-        s.emit(TokenKind.type, _scanProperty(s, flow));
+      } else if (c == chAmp || c == chStar || c == chBang) {
+        if (keyAllowed && property < 0) {
+          property = s.pos;
+        }
+        s.emit(
+          c == chBang ? TokenKind.type : TokenKind.variable,
+          _scanProperty(s, flow),
+        );
       } else if (c == chQuote || c == chDoubleQuote) {
         final close = _closing(s, s.pos + 1, c);
         final key = keyAllowed && close >= 0 && _colonAt(s, close + 1);
         if (key) {
-          node = s.pos;
+          node = property < 0 ? s.pos : property;
         }
         s.emitLength(key ? TokenKind.key : TokenKind.string, 1);
         if (!_quoted(s, c, close, key ? TokenKind.key : TokenKind.string)) {
@@ -133,7 +139,7 @@ final class _YamlLexer extends Lexer {
       } else {
         final colon = keyAllowed ? _keyColon(s, flow) : -1;
         if (colon >= 0) {
-          node = s.pos;
+          node = property < 0 ? s.pos : property;
           s.emit(TokenKind.key, _trimmed(s, colon));
         } else {
           final end = _valueEnd(s, s.pos, flow);

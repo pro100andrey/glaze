@@ -24,6 +24,8 @@ const ocamlLanguage = Language(
 const _comment = 0; // flags: (depth << 1) | doc
 const _string = 1;
 const _rawString = 2; // text holds `|id}`
+const _verbatim = 3; // F# `@"..."`
+const _triple = 4; // F# `"""..."""`
 
 const _kwBit = 1;
 const _typeBit = 2;
@@ -72,6 +74,8 @@ final class _OcamlLexer extends Lexer {
         _comment => _blockComment(s, frame!),
         _string => _stringBody(s, frame),
         _rawString => _rawBody(s, frame!),
+        _verbatim => _verbatimBody(s, frame),
+        _triple => _tripleBody(s, frame),
         _ => _code(s),
       };
     }
@@ -84,14 +88,28 @@ final class _OcamlLexer extends Lexer {
     var depth = frame.flags >> 1;
     final len = s.length;
     var i = s.pos;
+    var unclosed = false;
     while (i < len) {
-      final at = s.scanUntil2(chOpenParen, chStar, i);
+      final at = s.scanUntil4(chOpenParen, chStar, chDoubleQuote, chQuote, i);
       if (at >= len) {
         i = len;
         break;
       }
       final c = s.unitAt(at);
-      if (c == chOpenParen && s.unitAt(at + 1) == chStar) {
+      if (c == chDoubleQuote) {
+        // A string inside a comment hides `*)`; a lone quote does not.
+        final close = unclosed ? -1 : _stringClose(s, at + 1);
+        unclosed = close < 0;
+        i = unclosed ? at + 1 : close + 1;
+      } else if (c == chQuote &&
+          s.unitAt(at + 1) == chDoubleQuote &&
+          s.unitAt(at + 2) == chQuote) {
+        i = at + 3;
+      } else if (c == chOpenParen && s.unitAt(at + 1) == chStar) {
+        if (s.unitAt(at + 2) == chCloseParen) {
+          i = at + 3; // `(*)`
+          continue;
+        }
         depth++;
         i = at + 2;
       } else if (c == chStar && s.unitAt(at + 1) == chCloseParen) {
@@ -122,6 +140,10 @@ final class _OcamlLexer extends Lexer {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
+      } else if (c == chOpenParen &&
+          s.peek(1) == chStar &&
+          s.peek(2) == chCloseParen) {
+        s.emitLength(TokenKind.operator, 3); // F# multiplication as a value
       } else if (c == chOpenParen && s.peek(1) == chStar) {
         final doc = s.peek(2) == chStar && s.peek(3) != chCloseParen;
         s.emitLength(doc ? TokenKind.docComment : TokenKind.comment, 2);
@@ -129,6 +151,20 @@ final class _OcamlLexer extends Lexer {
       } else if (c == chSlash && s.peek(1) == chSlash) {
         final doc = s.peek(2) == chSlash && s.peek(3) != chSlash;
         s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
+      } else if (c == chAt && s.peek(1) == chDoubleQuote) {
+        s.emitLength(TokenKind.string, 2);
+        final next = _verbatimBody(s, null);
+        if (next != null) {
+          return next;
+        }
+      } else if (c == chDoubleQuote &&
+          s.peek(1) == chDoubleQuote &&
+          s.peek(2) == chDoubleQuote) {
+        s.emitLength(TokenKind.string, 3);
+        final next = _tripleBody(s, null);
+        if (next != null) {
+          return next;
+        }
       } else if (c == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         final next = _stringBody(s, null);
@@ -216,6 +252,42 @@ final class _OcamlLexer extends Lexer {
       i++;
     }
     return null;
+  }
+
+  static int _stringClose(TokenScanner s, int from) {
+    final len = s.length;
+    var i = from;
+    while (i < len) {
+      final c = s.unitAt(i);
+      if (c == chDoubleQuote) {
+        return i;
+      }
+      i += c == chBackslash ? 2 : 1;
+    }
+    return -1;
+  }
+
+  LexStateNode? _verbatimBody(TokenScanner s, LexStateNode? frame) {
+    while (!s.atEnd) {
+      final close = s.indexOfChar(chDoubleQuote);
+      if (close < 0) {
+        s.emitRest(TokenKind.string);
+        break;
+      }
+      s.emit(TokenKind.string, close);
+      if (s.peek(1) != chDoubleQuote) {
+        s.emitLength(TokenKind.string, 1);
+        return frame?.parent;
+      }
+      s.emitLength(TokenKind.escape, 2);
+    }
+    return frame ?? s.states.node(_verbatim);
+  }
+
+  LexStateNode? _tripleBody(TokenScanner s, LexStateNode? frame) {
+    final close = s.indexOf('"""');
+    s.emit(TokenKind.string, close < 0 ? s.length : close + 3);
+    return close < 0 ? frame ?? s.states.node(_triple) : frame?.parent;
   }
 
   LexStateNode? _stringBody(TokenScanner s, LexStateNode? frame) {
