@@ -86,6 +86,7 @@ abstract base class CFamilyLexer extends Lexer {
     this.cppAttributes = false,
     this.scopes = false,
     this.dottedTemplates = false,
+    this.objcLiterals = false,
   });
 
   /// Whether `/* ... */` block comments nest.
@@ -141,6 +142,10 @@ abstract base class CFamilyLexer extends Lexer {
 
   /// Whether `$a.b` highlights dotted member paths in string templates.
   final bool dottedTemplates;
+
+  /// Whether Objective-C `@"..."` string literals and `@directives` are
+  /// enabled.
+  final bool objcLiterals;
 
   /// Combined role bitmask table for this language's identifiers.
   WordTable get words;
@@ -350,6 +355,20 @@ abstract base class CFamilyLexer extends Lexer {
       } else if (isDigitUnit(c) || c == _dot && isDigitUnit(s.peek(1))) {
         s.emit(TokenKind.number, s.numberEnd());
       } else if (c == _at) {
+        if (objcLiterals) {
+          final next = s.peek(1);
+          if (next == _doubleQuote) {
+            return _openString(s, s.pos + 1);
+          }
+          if (next == _quote ||
+              next == _openParen ||
+              next == _openBracket ||
+              next == _openBrace ||
+              isDigitUnit(next)) {
+            s.emitLength(TokenKind.operator, 1);
+            continue;
+          }
+        }
         final string = csharpStrings ? _csharpString(s) : null;
         if (string != null) {
           return string;
@@ -653,7 +672,9 @@ abstract base class CFamilyLexer extends Lexer {
     }
     final from = s.pos + 1;
     var end = s.scanIdentifier(from);
-    if (!skip && s.isWord(from, end, 'interface')) {
+    if (!skip &&
+        (s.isWord(from, end, 'interface') ||
+            (objcLiterals && s.hasWord(_objcDirectives, from, end)))) {
       s.emit(TokenKind.keyword, end);
       return;
     }
@@ -857,6 +878,13 @@ bool _hasGenericCall(TokenScanner s, int open) {
   }
   return false;
 }
+
+final _objcDirectives = WordSet.split(
+  'interface implementation protocol property synthesize dynamic end selector '
+  'encode synchronized autoreleasepool try catch finally throw optional '
+  'required class public private protected package compatibility_alias defs '
+  'available',
+);
 
 const _slash = 0x2F;
 const _star = 0x2A;

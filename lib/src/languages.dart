@@ -23,14 +23,18 @@ import 'lang/linker_script.dart';
 import 'lang/lua.dart';
 import 'lang/makefile.dart';
 import 'lang/markdown.dart';
+import 'lang/objc.dart';
 import 'lang/php.dart';
 import 'lang/python.dart';
 import 'lang/ruby.dart';
 import 'lang/rust.dart';
+import 'lang/scala.dart';
+import 'lang/shaders.dart';
 import 'lang/sql.dart';
 import 'lang/swift.dart';
 import 'lang/toml.dart';
 import 'lang/yaml.dart';
+import 'lang/zig.dart';
 
 export 'lang/assembly.dart';
 export 'lang/bash.dart';
@@ -52,16 +56,20 @@ export 'lang/linker_script.dart';
 export 'lang/lua.dart';
 export 'lang/makefile.dart';
 export 'lang/markdown.dart';
+export 'lang/objc.dart';
 export 'lang/php.dart';
 export 'lang/python.dart';
 export 'lang/ruby.dart';
 export 'lang/rust.dart';
+export 'lang/scala.dart';
+export 'lang/shaders.dart';
 export 'lang/sql.dart';
 export 'lang/swift.dart';
 export 'lang/toml.dart';
 export 'lang/yaml.dart';
+export 'lang/zig.dart';
 
-/// All 33 built-in languages installed in [LanguageRegistry.standard].
+/// All 38 built-in languages installed in [LanguageRegistry.standard].
 const List<Language> languages = [
   cLanguage,
   cppLanguage,
@@ -96,4 +104,9 @@ const List<Language> languages = [
   dockerfileLanguage,
   makefileLanguage,
   markdownLanguage,
+  zigLanguage,
+  objcLanguage,
+  scalaLanguage,
+  glslLanguage,
+  wgslLanguage,
 ];

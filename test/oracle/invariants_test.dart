@@ -107,6 +107,21 @@ const _samples = <String, String>{
   'markdown':
       '---\ntitle: demo\n---\n# Title\n**bold** *it* `code` '
       '<https://example.com>\n```dart\nfinal x = 1;\n```\n',
+  'zig':
+      '/// Doc\nconst n: u32 = 42;\nconst @"raw" = @import("std");\n'
+      'const m = \\\\multiline\n;\n',
+  'objc':
+      '#import <Foundation/Foundation.h>\n@interface Foo : NSObject\n'
+      '- (BOOL)ok { return [@"hi" length] > 0 ? YES : NO; }\n@end\n',
+  'scala':
+      '/* a /* b */\nc */\n@main def run(): Unit =\n'
+      '  val s = s"hi \${1 + 2}"\n',
+  'glsl':
+      '#version 450\nlayout(location = 0) in vec3 pos;\n'
+      'void main() { gl_Position = vec4(pos, 1.0); }\n',
+  'wgsl':
+      '/* a /* b */\nc */\n@vertex fn main() -> @builtin(position) vec4f {\n'
+      '  return vec4f(0.0, 0.0, 0.0, 1.0);\n}\n',
 };
 
 const _alphabet =
@@ -267,9 +282,9 @@ List<String> _libDartFiles() {
 }
 
 void main() {
-  test('registers all 33 built-in languages', () {
-    expect(languages.length, 33);
-    expect(LanguageRegistry.standard.all.length, 34);
+  test('registers all 38 built-in languages', () {
+    expect(languages.length, 38);
+    expect(LanguageRegistry.standard.all.length, 39);
     expect(
       {for (final l in languages) l.name},
       _samples.keys.toSet(),

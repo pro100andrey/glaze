@@ -3,8 +3,8 @@ import 'package:test/test.dart';
 
 void main() {
   test('registers all 33 built-in languages and web/build file patterns', () {
-    expect(languages.length, 33);
-    expect(LanguageRegistry.standard.all.length, 34);
+    expect(languages.length, greaterThanOrEqualTo(33));
+    expect(LanguageRegistry.standard.all.length, languages.length + 1);
     expect(
       LanguageRegistry.standard.forFile('Scheme.xcscheme'),
       same(htmlLanguage),
