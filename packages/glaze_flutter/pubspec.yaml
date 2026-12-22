@@ -7,7 +7,7 @@ homepage: https://github.com/pro100andrey/glaze/tree/main/packages/glaze_flutter
 
 environment:
   sdk: ^3.13.0
-  flutter: ">=3.24.0"
+  flutter: ">=3.47.0"
 
 resolution: workspace
 
@@ -15,6 +15,7 @@ dependencies:
   flutter:
     sdk: flutter
   glaze: ^0.1.0
+  material_ui: ^1.0.0
   theme_extensions_builder_annotation: ^7.5.0
 
 dev_dependencies:
