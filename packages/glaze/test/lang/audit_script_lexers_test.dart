@@ -97,6 +97,50 @@ void main() {
       expect(list[3], [(TokenKind.function, 'ls')]);
     });
 
+    test('every form of a case pattern keeps the substitution open', () {
+      const patterns = [
+        '(a)', '"a")', "'a b' | c)", r'$z)', r'$(ls))', '`ls`)', r'\))', //
+        '@(a|b))', '(@(a|b)|c)', '( a | b )', '*)', 'esac-x)', r'"$a"*)',
+      ];
+      for (final pattern in patterns) {
+        for (final gap in [' ', '\n']) {
+          final lines = _lex(
+            'bash',
+            'x=\$(case \$y in$gap$pattern pwd;; b) pwd;;${gap}esac)\necho a',
+          );
+          final code = lines.expand((line) => line).toList();
+          expect(
+            code.where((t) => t == (TokenKind.function, 'pwd')),
+            hasLength(2),
+            reason: '$pattern, $code',
+          );
+          expect(code, contains((TokenKind.keyword, 'esac')), reason: pattern);
+          expect(lines.last.first, (TokenKind.function, 'echo'));
+        }
+      }
+      // `in` on a line of its own, and code that is not finished yet.
+      final split = _lex('bash', 'x=\$(case \$y\nin (a) pwd;; esac)\npwd');
+      expect(split[1].first, (TokenKind.keyword, 'in'));
+      expect(split[1], contains((TokenKind.function, 'pwd')));
+      expect(split[2], [(TokenKind.function, 'pwd')]);
+      final open = _lex('bash', 'x=\$(case \$y in\nfoo; pwd)\npwd');
+      expect(open[2], [(TokenKind.function, 'pwd')]);
+    });
+
+    test('a command follows a quoted pattern but not an extended glob', () {
+      expect(_kind('bash', '"start") pwd;;', 0, 'pwd'), TokenKind.function);
+      expect(_kind('bash', '("a") pwd;;', 0, 'pwd'), TokenKind.function);
+      expect(_kind('bash', '(ls | cat)', 0, 'cat'), TokenKind.function);
+      expect(
+        _kind('bash', 'ls *(a|b) pwd', 0, 'pwd'),
+        isNot(TokenKind.function),
+      );
+      expect(
+        _kind('bash', r'[[ $a =~ ^(a|b)c$ ]]', 0, 'c'),
+        isNot(TokenKind.function),
+      );
+    });
+
     test('continuation and array lines are not commands', () {
       final run = _lex('bash', 'docker run \\\n  --rm \\\n  img\nls');
       expect(run[1].any((t) => t.$1 == TokenKind.function), isFalse);

@@ -273,11 +273,10 @@ final class GlazeSearchController extends ChangeNotifier {
   }
 
   /// Jumps directly to match [index] if in range.
+  ///
+  /// Selecting the active match again makes views scroll back to it.
   void selectMatch(int index) {
     if (_matches.isEmpty || index < 0 || index >= _matches.length) {
-      return;
-    }
-    if (_activeIndex == index) {
       return;
     }
     _activeIndex = index;

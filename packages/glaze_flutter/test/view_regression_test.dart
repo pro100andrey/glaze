@@ -205,6 +205,36 @@ void main() {
     });
   }
 
+  testWidgets('bracket depth follows an edit a search repaints first', (
+    tester,
+  ) async {
+    final controller = GlazeCodeViewController();
+    addTearDown(controller.dispose);
+    final search = GlazeSearchController();
+    addTearDown(search.dispose);
+    final highlighter = Highlighter.fromString(Language.plain, bracketCode);
+    Widget view(int line) => app(
+      GlazeCodeView.highlighter(
+        highlighter,
+        theme: rainbow,
+        controller: controller,
+        searchController: search,
+        activeLine: line,
+      ),
+    );
+    await tester.pumpWidget(view(-1));
+    await tester.pumpAndSettle();
+    controller.scrollToLine(201);
+    await tester.pumpAndSettle();
+    highlighter.update(bracketCode.replaceFirst('(((', ''));
+    search.setQuery('no such text');
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(view(0));
+    await tester.pumpAndSettle();
+
+    expect(colorOf(tester, '()', '('), GlazeBracketPalette.dark.colors.first);
+  });
+
   testWidgets('bracket depths outlive rebuilds during catch-up', (
     tester,
   ) async {
@@ -402,10 +432,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.verticalController.offset, greaterThan(1000));
 
-    controller.verticalController.jumpTo(0);
-    search.next();
-    await tester.pumpAndSettle();
-    expect(controller.verticalController.offset, greaterThan(1000));
+    for (final reveal in [search.next, () => search.selectMatch(0)]) {
+      controller.verticalController.jumpTo(0);
+      reveal();
+      await tester.pumpAndSettle();
+      expect(controller.verticalController.offset, greaterThan(1000));
+    }
   });
 
   testWidgets('code stays left to right under right-to-left', (tester) async {

@@ -218,6 +218,10 @@ final class GlazeEditingController extends TextEditingController {
       onCorrected: _handleCorrected,
     );
     _seenCorrections = 0;
+    // The highlighter has to learn of an edit first, as it did before.
+    _document
+      ..removeEditListener(_handleDocumentEdit)
+      ..addEditListener(_handleDocumentEdit);
     _lineStates = LineStates(_document, _language, registry: _registry);
     _invalidateAllSpans();
     _scheduleCatchUp();

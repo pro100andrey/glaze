@@ -43,6 +43,10 @@ const _case = 7; // `case` block inside a command substitution
 const _array = 8; // `name=(` array literal
 const _continuation = 9; // the line ended in `\` after a command name
 
+// Flags of [_case]: 0 inside the commands of a branch.
+const _subject = 1; // before `in`
+const _pattern = 2; // before the `)` of a pattern, plus 2 per nested paren
+
 const _stripTabs = 1;
 const _literal = 2;
 
@@ -238,6 +242,7 @@ final class _BashLexer extends Lexer {
         _single => line.single(frame!),
         _ansi => line.ansi(frame!),
         _arithmetic => line.arithmetic(frame!),
+        _case when frame!.flags >= _pattern => line.pattern(frame),
         _ => line.code(frame),
       };
     }
@@ -281,7 +286,7 @@ final class _Line {
     nameNext = false;
     inTest = false;
     expectIn = false;
-    caseIn = false;
+    _parens = 1;
     _noPatternBefore = 0;
     _depthFrame = null;
     _depthKnown = 0;
@@ -297,7 +302,11 @@ final class _Line {
   var nameNext = false;
   var inTest = false;
   var expectIn = false;
-  var caseIn = false;
+
+  // One bit per open paren of the line, above a leading 1: whether a command
+  // may follow its `)`. It may after a subshell and after a `case` pattern,
+  // which has no `(` as a rule, but not after `*(a|b)`.
+  var _parens = 1;
   var _noPatternBefore = 0;
 
   LexStateNode? _depthFrame;
@@ -399,6 +408,7 @@ final class _Line {
           return current;
         }
         s.emitLength(TokenKind.punctuation, 1);
+        _parens = (_parens << 1 | (commandStarts ? 1 : 0)) & 0x3FFFFFFF;
         commandStarts = true;
       } else if (c == chCloseParen) {
         if (current?.mode == _array) {
@@ -410,7 +420,10 @@ final class _Line {
           return current;
         }
         s.emitLength(TokenKind.punctuation, 1);
-        commandStarts = false;
+        commandStarts = !inTest && _parens & 1 != 0;
+        if (_parens > 1) {
+          _parens >>= 1;
+        }
       } else if (c == chLess && next == chLess && s.peek(2) != chLess) {
         _heredocStart();
       } else if (c == chLess ||
@@ -418,17 +431,25 @@ final class _Line {
           c == chAmp && next == chGreater) {
         s.emit(TokenKind.operator, _scanRedirection());
       } else if (c == chSemicolon || c == chAmp || c == chBar) {
-        s.emit(TokenKind.operator, _scanControl());
+        final end = _scanControl();
+        final endsBranch = c == chSemicolon && end - s.pos > 1;
+        s.emit(TokenKind.operator, end);
         commandStarts = !inTest;
         assignedAt = -1;
+        if (endsBranch && current?.mode == _case && current!.flags == 0) {
+          return current.withFlags(_pattern);
+        }
       } else if (commandStarts &&
-          (current == null && _nested == 0 || current?.mode == _case) &&
+          current == null &&
+          _nested == 0 &&
+          _parens == 1 &&
           _casePattern()) {
         commandStarts = true;
       } else {
         final opened = _word(current);
         if (!identical(opened, current)) {
-          if (opened?.mode == _array) {
+          if (opened?.mode == _array ||
+              opened?.mode == _case && opened!.flags >= _pattern) {
             return opened;
           }
           current = opened;
@@ -436,6 +457,70 @@ final class _Line {
       }
     }
     return current;
+  }
+
+  /// Lexes a `case` pattern inside `$(...)` through its `)`, which must not end
+  /// the substitution.
+  LexStateNode? pattern(LexStateNode start) {
+    var frame = start;
+    var first = true;
+    while (!s.atEnd) {
+      final c = s.current;
+      if (isBlankUnit(c)) {
+        s.emit(TokenKind.plain, s.skipBlanks());
+        continue;
+      }
+      if (c == chHash && _wordStarts(s.peek(-1))) {
+        s.emitRest(TokenKind.comment);
+      } else if (c == chBackslash) {
+        _escape();
+      } else if (c == chQuote || c == chDoubleQuote) {
+        s.emitLength(TokenKind.string, 1);
+        return s.states.node(c == chQuote ? _single : _double, parent: frame);
+      } else if (c == chBacktick) {
+        s.emitLength(TokenKind.punctuation, 1);
+        commandStarts = true;
+        return s.states.node(_backquote, parent: frame);
+      } else if (c == chDollar) {
+        final opened = _dollarFrame(frame);
+        if (opened != null) {
+          return opened;
+        }
+      } else if (c == chOpenParen) {
+        // `(a)` is as good as `a)`, but the parens of `@(a|b)` nest.
+        if (!first || !_wordStarts(s.peek(-1))) {
+          frame = frame.withFlags(frame.flags + _pattern);
+        }
+        s.emitLength(TokenKind.punctuation, 1);
+      } else if (c == chCloseParen) {
+        s.emitLength(TokenKind.punctuation, 1);
+        frame = frame.withFlags(frame.flags - _pattern);
+        if (frame.flags < _pattern) {
+          commandStarts = true;
+          return frame;
+        }
+      } else if (c == chSemicolon || c == chAmp) {
+        // Not a pattern: the code is unfinished.
+        commandStarts = false;
+        return frame.withFlags(0);
+      } else if (c == chBar || c == chLess || c == chGreater) {
+        s.emitLength(TokenKind.operator, 1);
+      } else {
+        final from = s.pos;
+        final end = _scanWordEnd(from);
+        if (first &&
+            _wordStarts(s.peek(-1)) &&
+            s.isWord(from, end, 'esac') &&
+            (end == s.length || _endsWord(s.unitAt(end)))) {
+          s.emit(TokenKind.keyword, end);
+          commandStarts = false;
+          return frame.parent;
+        }
+        s.emit(TokenKind.plain, end);
+      }
+      first = false;
+    }
+    return frame;
   }
 
   int _scanRedirection() {
@@ -476,6 +561,9 @@ final class _Line {
     }
     return i;
   }
+
+  static bool _inSubject(LexStateNode? frame) =>
+      frame?.mode == _case && frame!.flags == _subject;
 
   /// Lexes one word and returns the frame that follows it.
   LexStateNode? _word(LexStateNode? frame) {
@@ -518,11 +606,13 @@ final class _Line {
     if (nameNext) {
       nameNext = false;
       s.emit(TokenKind.function, end);
-    } else if (expectIn && s.isWord(start, end, 'in') && whole) {
+    } else if ((expectIn || _inSubject(frame)) &&
+        s.isWord(start, end, 'in') &&
+        whole) {
       expectIn = false;
       s.emit(TokenKind.keyword, end);
-      if (caseIn && frame?.mode == _case) {
-        commandStarts = true; // a pattern, unlike the words of `for x in`
+      if (_inSubject(frame)) {
+        return frame!.withFlags(_pattern);
       }
     } else if ((s.isWord(start, end, '{') || s.isWord(start, end, '}')) &&
         whole) {
@@ -546,11 +636,10 @@ final class _Line {
             s.isWord(start, end, 'for') ||
             s.isWord(start, end, 'select') ||
             s.isWord(start, end, 'case');
-        caseIn = s.isWord(start, end, 'case');
         // Inside `$(...)` the `)` of a pattern must not end the substitution.
         if (s.isBalancedGuest) {
           if (s.isWord(start, end, 'case')) {
-            return s.states.node(_case, parent: frame);
+            return s.states.node(_case, flags: _subject, parent: frame);
           }
           if (frame?.mode == _case && s.isWord(start, end, 'esac')) {
             return frame!.parent;

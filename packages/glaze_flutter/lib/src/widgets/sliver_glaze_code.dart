@@ -627,6 +627,10 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
         _brackets.reset();
         _bracketSource = highlighter;
         _bracketCorrections = highlighter.corrections;
+      } else if (widget.highlighter != null &&
+          highlighter.version != _bracketVersion) {
+        // The caller edited it, and only this sliver is being rebuilt.
+        _brackets.reset();
       }
       _bracketVersion = highlighter.version;
       _dropStaleBrackets(highlighter);

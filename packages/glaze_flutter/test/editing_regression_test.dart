@@ -85,6 +85,24 @@ void main() {
     expect(edited, await fresh(tester, controller.text));
   });
 
+  testWidgets('an edit after a language change is caught up', (tester) async {
+    final controller = GlazeEditingController(
+      text: List.filled(4000, 'final y = 1;').join('\n'),
+      language: Language.plain,
+    );
+    addTearDown(controller.dispose);
+    final build = await builder(tester, controller);
+    controller.setLanguage(language: dartLanguage);
+    build();
+    await tester.pumpAndSettle();
+    expect(controller.highlighter.isCaughtUp, isTrue);
+
+    controller.text = '/*${controller.text}';
+    expect(controller.highlighter.isCaughtUp, isFalse);
+    await tester.pumpAndSettle();
+    expect(controller.highlighter.isCaughtUp, isTrue);
+  });
+
   testWidgets('two edits before one build both restyle', (tester) async {
     final controller = GlazeEditingController(
       text: 'a\nfinal q = 2;\nfinal y = 1;\nz',
