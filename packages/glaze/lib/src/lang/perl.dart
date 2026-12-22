@@ -10,9 +10,10 @@ import '../kernel/token.dart';
 import '../kernel/word_table.dart';
 
 /// Perl (`.pl`, `.pm`, `.t`, `.pod`, `.psgi`): keywords, built-ins, `Pkg::sub`
-/// namespaces, `$x`/`@a`/`%h`/`${x}` sigil variables, POD `=head1`..`=cut`
-/// doc comments, `#` comments, strings, regex literals, `q`/`qq`/`qw`/`qr`/
-/// `qx` quotes, and `<<EOF` heredocs.
+/// namespaces, `$x`/`@a`/`%h`/`${x}` and punctuation variables, POD
+/// `=head1`..`=cut` doc comments, `#` comments, strings, regex literals,
+/// multi-line `m`/`q`/`qq`/`qw`/`qr`/`qx`/`s`/`tr`/`y` quotes with any
+/// delimiter, and queued `<<EOF`/`<<~EOF`/`<< "EOF"` heredocs.
 const perlLanguage = Language(
   name: 'perl',
   aliases: ['pl', 'pm', 'raku'],
@@ -22,8 +23,21 @@ const perlLanguage = Language(
 );
 
 const _pod = 0;
-const _heredoc = 1; // text holds terminator label
-const _string = 2; // flags: quote unit
+const _heredoc = 1; // text: terminator label; flags: _indented
+const _string = 2; // flags: close unit | _paired .. | depth
+
+const _indented = 1;
+
+// Quote state layout: the low byte is the closing delimiter.
+const _closeMask = 0xFF;
+const int _paired = 1 << 8;
+const int _interpolates = 1 << 9;
+const int _regex = 1 << 10;
+const int _twoParts = 1 << 11; // `s`, `tr`, `y`: a second part follows
+const int _awaiting = 1 << 12; // between `{...}` and the second opener
+const int _modifiers = 1 << 13;
+const _depthShift = 14;
+const _maxDepth = 0x3FFF;
 
 const _kwBit = 1;
 const _quoteOpBit = 2;
@@ -38,12 +52,16 @@ final _words = WordTable.combine([
         .split(' '),
     _kwBit,
   ),
-  (const ['q', 'qq', 'qw', 'qr', 'qx'], _quoteOpBit),
+  (const ['m', 'q', 'qq', 'qw', 'qr', 'qx', 's', 'tr', 'y'], _quoteOpBit),
 ]);
 
 final _podHeads = WordSet.split(
   'pod head1 head2 head3 head4 over item back begin end for encoding',
 );
+
+final class _Heredocs {
+  final labels = <(String, int)>[];
+}
 
 final class _PerlLexer extends Lexer {
   const _PerlLexer();
@@ -52,11 +70,40 @@ final class _PerlLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        (s.atEnd || s.current != 0x3D) &&
-        s.scanUntil4(chDoubleQuote, chQuote, chBacktick, chLess) == s.length) {
+        (s.atEnd || s.current != chEquals) &&
+        s.scanUntil4(chDoubleQuote, chQuote, chBacktick, chLess) == s.length &&
+        !_mayQuote(s)) {
       return StateId.root;
     }
     return lexLine(s, state);
+  }
+
+  /// Whether the line has a word that could be a quote operator.
+  static bool _mayQuote(TokenScanner s) {
+    final len = s.length;
+    for (var i = s.pos; i < len; i++) {
+      final c = s.unitAt(i);
+      // m, q, s, t, y
+      if (c != 0x6D && c != 0x71 && c != 0x73 && c != 0x74 && c != 0x79) {
+        continue;
+      }
+      // Not inside a word. `$1m|` and `$^Wm|` end a variable first.
+      final before = s.unitAt(i - 1);
+      if (isIdentStartUnit(before) && s.unitAt(i - 2) != chCaret) {
+        continue;
+      }
+      var j = i + 1;
+      final next = s.unitAt(j);
+      if (c == 0x71 && (next == 0x71 || next == 0x77 || next == 0x72)) {
+        j++;
+      } else if (c == 0x71 && next == 0x78 || c == 0x74 && next == 0x72) {
+        j++;
+      }
+      if (j < len && !isIdentPartUnit(s.unitAt(j))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @override
@@ -70,9 +117,22 @@ final class _PerlLexer extends Lexer {
       frame = switch (frame?.mode) {
         _pod => _podLine(s, frame!),
         _heredoc => _heredocLine(s, frame!),
-        _string => _stringBody(s, frame!),
+        _string => _quoteBody(s, frame!.flags),
         _ => _code(s),
       };
+    }
+    final opened = s.scratch;
+    if (opened is _Heredocs) {
+      for (var i = opened.labels.length - 1; i >= 0; i--) {
+        final (label, flags) = opened.labels[i];
+        frame = s.states.node(
+          _heredoc,
+          flags: flags,
+          text: label,
+          parent: frame,
+        );
+      }
+      opened.labels.clear();
     }
     return s.states.idOf(frame);
   }
@@ -88,14 +148,13 @@ final class _PerlLexer extends Lexer {
 
   LexStateNode? _heredocLine(TokenScanner s, LexStateNode frame) {
     final tag = frame.text;
-    if (s.pos == 0 &&
-        s.startsWithAt(tag, 0) &&
-        s.skipBlanks(tag.length) == s.length) {
-      s.emitRest(TokenKind.string);
-      return frame.parent;
-    }
+    final lead = frame.flags & _indented != 0 ? s.skipBlanks(0) : 0;
+    final ends =
+        s.pos == 0 &&
+        s.startsWithAt(tag, lead) &&
+        s.skipBlanks(lead + tag.length) == s.length;
     s.emitRest(TokenKind.string);
-    return frame;
+    return ends ? frame.parent : frame;
   }
 
   LexStateNode? _code(TokenScanner s) {
@@ -112,7 +171,10 @@ final class _PerlLexer extends Lexer {
         s.emitRest(TokenKind.comment);
       } else if (c == chDoubleQuote || c == chQuote || c == chBacktick) {
         s.emitLength(TokenKind.string, 1);
-        final next = _stringBody(s, s.states.node(_string, flags: c));
+        final next = _quoteBody(
+          s,
+          c == chQuote ? c : c | _interpolates,
+        );
         if (next != null) {
           return next;
         }
@@ -126,11 +188,11 @@ final class _PerlLexer extends Lexer {
           s.emitLength(TokenKind.operator, 1);
         }
       } else if (c == chLess && s.peek(1) == chLess) {
-        final res = _openHeredoc(s);
-        if (res != null) {
-          return res;
+        if (_openHeredoc(s, termExpected: regexOk)) {
+          value = true;
+        } else {
+          s.emitLength(TokenKind.operator, 2);
         }
-        s.emitLength(TokenKind.operator, 2);
       } else if (c == chDollar || c == chAt || c == chPercent) {
         final end = _scanVar(s);
         if (end > s.pos + 1) {
@@ -143,15 +205,14 @@ final class _PerlLexer extends Lexer {
         final start = s.pos;
         final end = s.scanWord();
         final tag = s.lookupLastWord(_words, start, end);
-        if ((tag & _quoteOpBit) != 0 &&
-            end < len &&
-            _pairClose(s.unitAt(end)) >= 0) {
-          final close = _pairClose(s.unitAt(end));
-          final stop = _scanDelimited(s, end + 1, close);
-          final kind = s.isWord(start, end, 'qr')
-              ? TokenKind.regex
-              : TokenKind.string;
-          s.emit(kind, stop);
+        final delimiter = (tag & _quoteOpBit) != 0
+            ? _delimiterAt(s, start, end)
+            : -1;
+        if (delimiter >= 0) {
+          final next = _openQuote(s, start, end, delimiter);
+          if (next != null) {
+            return next;
+          }
           value = true;
         } else if (end + 1 < len &&
             s.unitAt(end) == chColon &&
@@ -159,7 +220,6 @@ final class _PerlLexer extends Lexer {
           s.emit(TokenKind.namespace, end);
         } else if ((tag & _kwBit) != 0) {
           s.emit(TokenKind.keyword, end);
-          value = false;
         } else if (end < len && s.unitAt(end) == chOpenParen) {
           s.emit(TokenKind.function, end);
           value = true;
@@ -185,60 +245,223 @@ final class _PerlLexer extends Lexer {
     return null;
   }
 
-  LexStateNode? _openHeredoc(TokenScanner s) {
-    final len = s.length;
-    final i = s.pos + 2;
-    if (i < len && (s.unitAt(i) == chQuote || s.unitAt(i) == chDoubleQuote)) {
-      final q = s.unitAt(i);
-      final close = s.indexOfChar(q, i + 1);
-      if (close > i + 1) {
-        final delim = s.substring(i + 1, close);
-        s.emitRest(TokenKind.string);
-        return s.states.node(_heredoc, text: delim);
+  /// Offset of the delimiter when the word at `[start, end)` opens a quote,
+  /// or `-1` when it is a hash key, method, sub name, or file test.
+  static int _delimiterAt(TokenScanner s, int start, int end) {
+    final before = s.unitAt(start - 1);
+    final twoBefore = s.unitAt(start - 2);
+    if (before == chGreater && twoBefore == chMinus ||
+        before == chColon && twoBefore == chColon ||
+        before == chMinus && twoBefore != chMinus) {
+      return -1;
+    }
+    var i = start;
+    while (i > 0 && isBlankUnit(s.unitAt(i - 1))) {
+      i--;
+    }
+    if (i >= 3 && i < start && s.isWord(i - 3, i, 'sub')) {
+      return -1;
+    }
+    final at = s.skipBlanks(end);
+    final c = s.unitAt(at);
+    if (c < 0 ||
+        c >= 128 ||
+        isIdentPartUnit(c) ||
+        c == chCloseParen ||
+        c == chCloseBracket ||
+        c == chCloseBrace ||
+        c == chEquals && s.unitAt(at + 1) == chGreater) {
+      return -1;
+    }
+    if (at > end && !_spacedDelimiter(c)) {
+      return -1;
+    }
+    // `{ y; }`, `y: for`, and `(s, t)` end a bareword.
+    if (c == chSemicolon || c == chComma || c == chColon || c == chDot) {
+      final next = s.unitAt(at + 1);
+      if (next < 0 || isBlankUnit(next)) {
+        return -1;
       }
-      return null;
     }
-    final end = s.scanFlags(charIdentPart, i);
-    if (end > i) {
-      final delim = s.substring(i, end);
-      s.emitRest(TokenKind.string);
-      return s.states.node(_heredoc, text: delim);
+    // `@h{q,w}` lists keys.
+    if (c == chComma && i > 0 && s.unitAt(i - 1) == chOpenBrace) {
+      return -1;
     }
-    return null;
+    return at;
   }
 
-  LexStateNode? _stringBody(TokenScanner s, LexStateNode frame) {
-    final quote = frame.flags;
-    final interp = quote != chQuote;
+  static bool _spacedDelimiter(int c) =>
+      c == chOpenBrace ||
+      c == chOpenParen ||
+      c == chOpenBracket ||
+      c == chLess ||
+      c == chSlash ||
+      c == chBar ||
+      c == chBang ||
+      c == chDoubleQuote ||
+      c == chQuote;
+
+  LexStateNode? _openQuote(TokenScanner s, int start, int end, int delimiter) {
+    final first = s.unitAt(start);
+    final length = end - start;
+    final open = s.unitAt(delimiter);
+    final close = _pairClose(open);
+    final isTransliteration = first == 0x74 || first == 0x79; // `tr`, `y`
+    final isRegex =
+        first == 0x6D || // m
+        first == 0x73 || // s
+        length == 2 && s.unitAt(start + 1) == 0x72 && first == 0x71; // qr
+    var flags = close | _modifiers;
+    if (close != open) {
+      flags |= _paired;
+    }
+    if (isRegex) {
+      flags |= _regex;
+    }
+    if (first == 0x73 || isTransliteration) {
+      flags |= _twoParts;
+    }
+    final literal =
+        isTransliteration ||
+        open == chQuote ||
+        first == 0x71 && (length == 1 || s.unitAt(start + 1) == 0x77); // q, qw
+    if (!literal) {
+      flags |= _interpolates;
+    }
+    final kind = isRegex ? TokenKind.regex : TokenKind.string;
+    s
+      ..emit(kind, end)
+      ..emit(TokenKind.plain, delimiter)
+      ..emit(kind, delimiter + 1);
+    return _quoteBody(s, flags);
+  }
+
+  /// Scans a quoted body from [TokenScanner.pos], returning the continuing
+  /// state or `null` once every part and modifier is consumed.
+  LexStateNode? _quoteBody(TokenScanner s, int flags) {
+    var state = flags;
     final len = s.length;
-    while (!s.atEnd) {
-      final stop = interp
-          ? s.scanUntil3(quote, chBackslash, chDollar)
-          : s.scanUntil2(quote, chBackslash);
-      s.emit(TokenKind.string, stop);
+    while (true) {
+      final kind = state & _regex != 0 ? TokenKind.regex : TokenKind.string;
+      if (state & _awaiting != 0) {
+        s.emit(TokenKind.plain, s.skipBlanks());
+        if (s.atEnd) {
+          break;
+        }
+        final open = s.current;
+        if (open == chHash) {
+          s.emitRest(TokenKind.comment);
+          break;
+        }
+        if (open >= 128 || isIdentPartUnit(open)) {
+          return null;
+        }
+        final close = _pairClose(open);
+        state &= ~(_closeMask | _paired | _awaiting);
+        state |= close | (close != open ? _paired : 0);
+        s.emitLength(kind, 1);
+      }
+      if (s.atEnd) {
+        break;
+      }
+      final close = state & _closeMask;
+      final open = state & _paired != 0 ? _pairOpen(close) : -1;
+      final interpolates = state & _interpolates != 0;
+      var i = s.pos;
+      while (i < len) {
+        final u = s.unitAt(i);
+        if (u == close ||
+            u == chBackslash ||
+            u == open ||
+            interpolates && u == chDollar) {
+          break;
+        }
+        i++;
+      }
+      s.emit(kind, i);
       if (s.atEnd) {
         break;
       }
       final c = s.current;
-      if (c == quote) {
-        s.emitLength(TokenKind.string, 1);
-        return frame.parent;
-      }
-      if (c == chBackslash) {
+      if (c == close) {
+        s.emitLength(kind, 1);
+        if (state >> _depthShift > 0) {
+          state -= 1 << _depthShift;
+        } else if (state & _twoParts != 0) {
+          state &= ~_twoParts;
+          if (state & _paired != 0) {
+            state |= _awaiting;
+          }
+        } else {
+          if (state & _modifiers != 0) {
+            s.emit(kind, s.scanFlags(charLower));
+          }
+          return null;
+        }
+      } else if (c == open) {
+        if (state >> _depthShift < _maxDepth) {
+          state += 1 << _depthShift;
+        }
+        s.emitLength(kind, 1);
+      } else if (c == chBackslash) {
         final next = s.pos + 1;
         s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
-      } else if (interp && c == chDollar) {
-        final end = _scanVar(s);
+      } else {
+        final end = _stringVarEnd(s, close);
         if (end > s.pos + 1) {
           s.emit(TokenKind.variable, end);
         } else {
-          s.emitLength(TokenKind.string, 1);
+          s.emitLength(kind, 1);
         }
-      } else {
-        s.emitLength(TokenKind.string, 1);
       }
     }
-    return frame;
+    return s.states.node(_string, flags: state);
+  }
+
+  /// Queues a heredoc opened by the `<<` at [TokenScanner.pos].
+  static bool _openHeredoc(TokenScanner s, {required bool termExpected}) {
+    var i = s.pos + 2;
+    var flags = 0;
+    if (s.unitAt(i) == chTilde) {
+      flags = _indented;
+      i++;
+    }
+    final at = s.skipBlanks(i);
+    final quote = s.unitAt(at);
+    final quoted =
+        quote == chQuote || quote == chDoubleQuote || quote == chBacktick;
+    var from = at + 1;
+    final int to;
+    final int end;
+    if (quoted) {
+      to = s.indexOfChar(quote, from);
+      if (to <= from) {
+        return false;
+      }
+      end = to + 1;
+    } else {
+      from = s.unitAt(i) == chBackslash ? i + 1 : i;
+      if (!isIdentStartUnit(s.unitAt(from))) {
+        return false;
+      }
+      to = end = s.scanIdentifier(from);
+    }
+    // After a value `<<` shifts, except in the `print $fh <<EOF` form.
+    if (!termExpected &&
+        !(isBlankUnit(s.peek(-1)) &&
+            at == i &&
+            (quoted || flags != 0 || isUpperUnit(s.unitAt(from))))) {
+      return false;
+    }
+    final label = s.substring(from, to);
+    s.emit(TokenKind.string, end);
+    final kept = s.scratch;
+    final opened = kept is _Heredocs ? kept : _Heredocs();
+    if (kept == null) {
+      s.scratch = opened;
+    }
+    opened.labels.add((label, flags));
+    return true;
   }
 
   static bool _startsPod(TokenScanner s) {
@@ -249,20 +472,68 @@ final class _PerlLexer extends Lexer {
     return end > 1 && s.hasWord(_podHeads, 1, end);
   }
 
+  /// End of the variable whose sigil is at [TokenScanner.pos] in code.
   static int _scanVar(TokenScanner s) {
     final len = s.length;
+    final sigil = s.current;
     var i = s.pos + 1;
-    if (i < len && s.unitAt(i) == chHash) {
+    if (sigil == chDollar && s.unitAt(i) == chHash) {
       i++;
     }
-    if (i < len && s.unitAt(i) == chOpenBrace) {
+    while (s.unitAt(i) == chDollar && _startsName(s.unitAt(i + 1))) {
+      i++;
+    }
+    final u = s.unitAt(i);
+    if (u == chOpenBrace) {
       final close = s.indexOfChar(chCloseBrace, i + 1);
       return close >= 0 ? close + 1 : len;
     }
-    if (i < len && isIdentStartUnit(s.unitAt(i))) {
+    if (isIdentStartUnit(u)) {
       return s.scanIdentifier(i + 1);
     }
-    return s.pos + 1;
+    if (sigil == chDollar) {
+      if (isDigitUnit(u)) {
+        return s.scanFlags(charDigit, i);
+      }
+      if (u == chCaret && isUpperUnit(s.unitAt(i + 1))) {
+        return i + 2;
+      }
+      if (i == s.pos + 1 && _isPunctuationVariable(u)) {
+        return i + 1;
+      }
+    } else if (sigil == chAt && (u == chMinus || u == chPlus)) {
+      return i + 1;
+    }
+    return i;
+  }
+
+  static bool _startsName(int u) =>
+      u == chDollar || u == chOpenBrace || isIdentStartUnit(u);
+
+  static bool _isPunctuationVariable(int u) => switch (u) {
+    0x21 || 0x22 || 0x23 || 0x24 || 0x25 || 0x26 || 0x27 || 0x2A => true,
+    0x2B || 0x2C || 0x2D || 0x2E || 0x2F || 0x3A || 0x3B || 0x3C => true,
+    0x3D || 0x3E || 0x3F || 0x40 || 0x5C || 0x60 || 0x7C || 0x7E => true,
+    _ => false,
+  };
+
+  /// End of a `$name` or `${name}` interpolation that stops short of [close].
+  static int _stringVarEnd(TokenScanner s, int close) {
+    var i = s.pos + 1;
+    final braced = s.unitAt(i) == chOpenBrace && close != chOpenBrace;
+    if (braced) {
+      i++;
+    }
+    if (s.unitAt(i) == close || !isIdentStartUnit(s.unitAt(i))) {
+      return s.pos + 1;
+    }
+    final end = s.scanIdentifier(i + 1);
+    if (!braced) {
+      return end;
+    }
+    return s.unitAt(end) == chCloseBrace && close != chCloseBrace
+        ? end + 1
+        : s.pos + 1;
   }
 
   static int _scanRegexClose(TokenScanner s, int from) {
@@ -288,20 +559,13 @@ final class _PerlLexer extends Lexer {
     0x5B => 0x5D,
     0x7B => 0x7D,
     0x3C => 0x3E,
-    0x2F || 0x7C || 0x21 || 0x23 => open,
-    _ => -1,
+    _ => open,
   };
 
-  static int _scanDelimited(TokenScanner s, int from, int close) {
-    final len = s.length;
-    for (var i = from; i < len; i++) {
-      final u = s.unitAt(i);
-      if (u == chBackslash) {
-        i++;
-      } else if (u == close) {
-        return i + 1;
-      }
-    }
-    return len;
-  }
+  static int _pairOpen(int close) => switch (close) {
+    0x29 => 0x28,
+    0x5D => 0x5B,
+    0x7D => 0x7B,
+    _ => 0x3C,
+  };
 }

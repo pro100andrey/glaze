@@ -39,6 +39,9 @@ const _double = 3;
 const _single = 4;
 const _ansi = 5;
 const _heredoc = 6; // text: delimiter; flags: _stripTabs | _literal
+const _case = 7; // `case` block inside a command substitution
+const _array = 8; // `name=(` array literal
+const _continuation = 9; // the line ended in `\` after a command name
 
 const _stripTabs = 1;
 const _literal = 2;
@@ -149,7 +152,9 @@ final class _BashLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanOutsideTable(_bashRootUnsafe, null, true) == s.length) {
+        s.scanOutsideTable(_bashRootUnsafe, null, true) == s.length &&
+        s.indexOf('((') < 0 &&
+        s.indexOf('=(') < 0) {
       return StateId.root;
     }
     return _run(s, state, skip: true);
@@ -193,6 +198,10 @@ final class _BashLexer extends Lexer {
       s.emitRest(TokenKind.comment);
       return null;
     }
+    if (frame != null && frame.mode == _continuation) {
+      line.commandStarts = false;
+      frame = frame.parent;
+    }
     if (frame != null && frame.mode == _heredoc && frame.lang != 0) {
       if (s.atEnd) {
         return frame;
@@ -232,6 +241,12 @@ final class _BashLexer extends Lexer {
         _ => line.code(frame),
       };
     }
+    if (line.continued) {
+      line.continued = false;
+      if (line.heredocs?.isEmpty ?? true) {
+        return s.states.node(_continuation, parent: frame);
+      }
+    }
     final heredocs = line.heredocs;
     if (outermost && heredocs != null) {
       for (var i = heredocs.length - 1; i >= 0; i--) {
@@ -259,6 +274,7 @@ final class _Line {
     s = scanner;
     lexer = owner;
     skip = false;
+    continued = false;
     _nested = 0;
     commandStarts = true;
     assignedAt = -1;
@@ -273,6 +289,7 @@ final class _Line {
   }
 
   var skip = false;
+  var continued = false;
   var _nested = 0;
   var commandStarts = true;
   var assignedAt = -1;
@@ -334,7 +351,10 @@ final class _Line {
   }
 
   LexStateNode? code(LexStateNode? frame) {
-    final current = frame;
+    var current = frame;
+    if (current?.mode == _array) {
+      commandStarts = false;
+    }
     while (!s.atEnd) {
       final c = s.current;
       final next = s.peek(1);
@@ -347,6 +367,7 @@ final class _Line {
       } else if (c == chHash && _wordStarts(s.peek(-1))) {
         s.emitRest(TokenKind.comment);
       } else if (c == chBackslash) {
+        continued = s.pos == s.length - 1 && !commandStarts;
         _escape();
         commandStarts = false;
       } else if (c == chQuote || c == chDoubleQuote) {
@@ -378,6 +399,11 @@ final class _Line {
         s.emitLength(TokenKind.punctuation, 1);
         commandStarts = true;
       } else if (c == chCloseParen) {
+        if (current?.mode == _array) {
+          s.emitLength(TokenKind.punctuation, 1);
+          commandStarts = false;
+          return current!.parent;
+        }
         if (s.balance()) {
           return current;
         }
@@ -394,12 +420,17 @@ final class _Line {
         commandStarts = !inTest;
         assignedAt = -1;
       } else if (commandStarts &&
-          current == null &&
-          _nested == 0 &&
+          (current == null && _nested == 0 || current?.mode == _case) &&
           _casePattern()) {
         commandStarts = true;
       } else {
-        _word(current);
+        final opened = _word(current);
+        if (!identical(opened, current)) {
+          if (opened?.mode == _array) {
+            return opened;
+          }
+          current = opened;
+        }
       }
     }
     return current;
@@ -444,7 +475,8 @@ final class _Line {
     return i;
   }
 
-  void _word(LexStateNode? frame) {
+  /// Lexes one word and returns the frame that follows it.
+  LexStateNode? _word(LexStateNode? frame) {
     final start = s.pos;
     final c = s.current;
     if (isDigitUnit(c) && _numberStarts(s.peek(-1))) {
@@ -452,7 +484,7 @@ final class _Line {
       if (end == s.length || _endsWord(s.unitAt(end))) {
         s.emit(TokenKind.number, end);
         commandStarts = false;
-        return;
+        return frame;
       }
     }
     final nameEnd = s.scanIdentifier();
@@ -470,7 +502,13 @@ final class _Line {
           assignedAt = _depthOf(frame);
           commandStarts = false;
         }
-        return;
+        if (s.current == chOpenParen) {
+          s.emitLength(TokenKind.punctuation, 1);
+          commandStarts = false;
+          assignedAt = -1;
+          return s.states.node(_array, parent: frame);
+        }
+        return frame;
       }
     }
     final end = _scanWordEnd(start);
@@ -481,6 +519,9 @@ final class _Line {
     } else if (expectIn && s.isWord(start, end, 'in') && whole) {
       expectIn = false;
       s.emit(TokenKind.keyword, end);
+      if (frame?.mode == _case) {
+        commandStarts = true;
+      }
     } else if ((s.isWord(start, end, '{') || s.isWord(start, end, '}')) &&
         whole) {
       s.emit(TokenKind.punctuation, end);
@@ -503,6 +544,15 @@ final class _Line {
             s.isWord(start, end, 'for') ||
             s.isWord(start, end, 'select') ||
             s.isWord(start, end, 'case');
+        // Inside `$(...)` the `)` of a pattern must not end the substitution.
+        if (s.isBalancedGuest) {
+          if (s.isWord(start, end, 'case')) {
+            return s.states.node(_case, parent: frame);
+          }
+          if (frame?.mode == _case && s.isWord(start, end, 'esac')) {
+            return frame!.parent;
+          }
+        }
       } else if ((s.isWord(start, end, '[') || s.isWord(start, end, '[[')) &&
           whole) {
         s.emit(TokenKind.punctuation, end);
@@ -513,6 +563,7 @@ final class _Line {
         commandStarts = false;
       }
     }
+    return frame;
   }
 
   int _patternEnd() {
@@ -560,9 +611,10 @@ final class _Line {
           1,
         );
       } else {
-        var nextBar = s.indexOfChar(chBar);
-        if (nextBar < 0 || nextBar > end - 1) {
-          nextBar = end - 1;
+        // Bounded by the pattern, not the line.
+        var nextBar = s.pos + 1;
+        while (nextBar < end - 1 && s.unitAt(nextBar) != chBar) {
+          nextBar++;
         }
         s.emit(TokenKind.plain, nextBar);
       }
@@ -697,6 +749,8 @@ final class _Line {
         }
       }
       s.emit(TokenKind.variable, i < len ? i + 1 : len);
+    } else if (next == chOpenBracket && _oldArithmeticEnd() > 0) {
+      s.emit(TokenKind.variable, _oldArithmeticEnd());
     } else if (isIdentStartUnit(next)) {
       s.emit(TokenKind.variable, s.scanIdentifier(s.pos + 1));
     } else if (_isSpecialParameter(next)) {
@@ -704,6 +758,22 @@ final class _Line {
     } else {
       s.emitLength(TokenKind.plain, 1);
     }
+  }
+
+  /// End of a deprecated `$[...]` expression, or `-1` when it does not close
+  /// before a quote.
+  int _oldArithmeticEnd() {
+    final len = s.length;
+    for (var i = s.pos + 2; i < len; i++) {
+      final u = s.unitAt(i);
+      if (u == chCloseBracket) {
+        return i + 1;
+      }
+      if (u == chQuote || u == chDoubleQuote || u == chDollar) {
+        break;
+      }
+    }
+    return -1;
   }
 
   void _escape() => s.emit(TokenKind.escape, s.characterEnd(s.pos + 1));

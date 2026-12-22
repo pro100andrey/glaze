@@ -57,11 +57,12 @@ final class _LogLexer extends Lexer {
         } else {
           s.emit(TokenKind.number, s.numberEnd());
         }
-      } else if (c == chDoubleQuote || c == chQuote) {
+      } else if (c == chDoubleQuote ||
+          c == chQuote && !isIdentPartUnit(s.peek(-1))) {
         _string(s, c);
       } else if (c == chOpenBracket) {
-        final close = s.indexOfChar(chCloseBracket, s.pos + 1);
-        if (close > s.pos + 1 && close - s.pos <= 40) {
+        final close = _tagClose(s);
+        if (close > s.pos + 1) {
           final inner = s.pos + 1;
           final innerEnd = s.scanIdentifier(inner);
           final tag = innerEnd == close
@@ -104,6 +105,17 @@ final class _LogLexer extends Lexer {
     }
     return StateId.root;
   }
+}
+
+/// Offset of the `]` ending a short `[tag]`, or `-1`. The bounded look-ahead
+/// keeps a run of `[` linear.
+int _tagClose(TokenScanner s) {
+  for (var i = s.pos + 1; i <= s.pos + 40 && i < s.length; i++) {
+    if (s.unitAt(i) == chCloseBracket) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 TokenKind? _levelKind(int tag) {

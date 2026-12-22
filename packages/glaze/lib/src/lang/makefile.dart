@@ -143,6 +143,10 @@ final class _Line {
       }
       break;
     }
+    // `define X =` opens a block; `define = x` assigns a variable.
+    if (_opensDefine(p)) {
+      return _directive(p, _wordEnd(p));
+    }
     if (_assignment(p)) {
       return _more(_text);
     }
@@ -195,6 +199,20 @@ final class _Line {
     }
     _textTo(p, len);
     return frame.withFlags(depth);
+  }
+
+  bool _opensDefine(int from) {
+    final end = _wordEnd(from);
+    if (!s.isWord(from, end, 'define') || !isBlankUnit(s.unitAt(end))) {
+      return false;
+    }
+    final next = s.unitAt(s.skipBlanks(end));
+    return next >= 0 &&
+        next != chEquals &&
+        next != chColon &&
+        next != chPlus &&
+        next != chQuestion &&
+        next != chBang;
   }
 
   int _wordEnd(int from) {

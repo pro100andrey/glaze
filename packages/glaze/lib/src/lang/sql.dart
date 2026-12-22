@@ -140,10 +140,14 @@ final class _Line {
   var value = false;
   var _noBracketClose = false;
 
+  // Whether `\'` escapes on this line: `null` until a string needs to know.
+  bool? _backslashQuotes;
+
   void reset(TokenScanner scanner) {
     s = scanner;
     value = false;
     _noBracketClose = false;
+    _backslashQuotes = null;
   }
 
   LexStateNode? commentRest(LexStateNode frame) {
@@ -212,7 +216,8 @@ final class _Line {
         _quotedName(c);
       } else if (c == chOpenBracket) {
         _bracket();
-      } else if (c == chMinus && next == chMinus) {
+      } else if (c == chMinus && next == chMinus ||
+          c == chHash && _hashComment()) {
         s.emitRest(TokenKind.comment);
       } else if (c == chSlash && next == chStar) {
         final depth = _commentFrom(s.pos + 2, 1);
@@ -372,8 +377,111 @@ final class _Line {
     return i;
   }
 
+  /// Whether the `#` at [TokenScanner.pos] starts a MySQL comment rather
+  /// than PostgreSQL's `#>`, `#>>`, `#-` or `#` operator, or a `#temp` name.
+  bool _hashComment() {
+    final before = s.peek(-1);
+    if (before >= 0 && !isBlankUnit(before)) {
+      return false;
+    }
+    final next = s.peek(1);
+    if (next == chGreater || next == chMinus) {
+      return false;
+    }
+    if (isIdentStartUnit(next) || next == chHash) {
+      if (_namesTable()) {
+        return false;
+      }
+    }
+    if (!value) {
+      return true;
+    }
+    // An operator only when an operand clearly follows.
+    var i = s.skipBlanks(s.pos + 1);
+    final u = s.unitAt(i);
+    if (u == chOpenParen || u == chDollar || u == chAt || u == chColon) {
+      return false;
+    }
+    if (!isIdentPartUnit(u)) {
+      return true;
+    }
+    i = s.scanIdentifier(i);
+    if (s.unitAt(i) == chQuote) {
+      // `B'1010'`, not `it's`.
+      final p = foldAscii(s.unitAt(i - 1));
+      return !((p == 0x62 || p == 0x78) && isBlankUnit(s.unitAt(i - 2)));
+    }
+    final after = s.unitAt(s.skipBlanks(i));
+    return !(after == chSemicolon || after == chComma || after == chCloseParen);
+  }
+
+  /// Whether the word before [TokenScanner.pos] introduces a table name.
+  bool _namesTable() {
+    var end = s.pos;
+    while (end > 0 && isBlankUnit(s.unitAt(end - 1))) {
+      end--;
+    }
+    var from = end;
+    while (from > 0 && isAlphaUnit(s.unitAt(from - 1))) {
+      from--;
+    }
+    return switch (end - from) {
+      4 =>
+        s.hasLowerAt('from', from) ||
+            s.hasLowerAt('into', from) ||
+            s.hasLowerAt('join', from),
+      5 => s.hasLowerAt('table', from),
+      6 => s.hasLowerAt('update', from) || s.hasLowerAt('exists', from),
+      _ => false,
+    };
+  }
+
+  /// Whether the line, read from inside a string at [from], ends inside a
+  /// string when `\` does or does not escape.
+  bool _endsInString(int from, {required bool backslash}) {
+    final len = s.length;
+    var open = true;
+    var i = from;
+    while (i < len) {
+      final c = s.unitAt(i);
+      if (open) {
+        if (backslash && c == chBackslash) {
+          i++;
+        } else if (c == chQuote) {
+          open = false;
+        }
+      } else if (c == chQuote) {
+        open = true;
+      } else if (c == chMinus && s.unitAt(i + 1) == chMinus || c == chHash) {
+        break;
+      } else if (c == chSlash && s.unitAt(i + 1) == chStar) {
+        final close = s.indexFrom('*/', i + 2);
+        if (close < 0) {
+          break;
+        }
+        i = close + 1;
+      } else if (c == chDoubleQuote || c == chBacktick) {
+        final close = s.indexOfChar(c, i + 1);
+        if (close < 0) {
+          break;
+        }
+        i = close;
+      }
+      i++;
+    }
+    return open;
+  }
+
   bool _stringFrom(int from, {required bool escapes}) {
     final len = s.length;
+    var mysql = false;
+    if (!escapes) {
+      // Decided once, so the line is searched for `\\` only once.
+      mysql = _backslashQuotes ??=
+          s.indexOfChar(chBackslash, from) >= 0 &&
+          _endsInString(from, backslash: false) &&
+          !_endsInString(from, backslash: true);
+    }
     var i = from;
     while (i < len) {
       final c = s.unitAt(i);
@@ -388,7 +496,7 @@ final class _Line {
         s.emit(TokenKind.string, i + 1);
         return true;
       }
-      if (c == chBackslash && escapes) {
+      if (c == chBackslash && (escapes || mysql)) {
         s.emit(TokenKind.string, i);
         i = _escapeEnd(i + 1);
         s.emit(TokenKind.escape, i);

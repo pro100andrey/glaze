@@ -1,4 +1,4 @@
-/// R and R Markdown language definition and lexer.
+/// R language definition and lexer.
 library;
 
 import '../kernel/ascii.dart';
@@ -9,14 +9,14 @@ import '../kernel/state_table.dart';
 import '../kernel/token.dart';
 import '../kernel/word_table.dart';
 
-/// R (`.r`, `.rmd`, `.rprofile`): keywords, constants, `#'` Roxygen2 doc
+/// R (`.r`, `.rprofile`): keywords, constants, `#'` Roxygen2 doc
 /// comments, `#` comments, `r"(...)"` / `R"-(...)-"` raw strings, quoted
 /// backtick names, `%...%` infix operators, `<-`/`->`/`|>`/`::` operators,
 /// dotted identifiers, and `42L`/`1i` numeric literals.
 const rLanguage = Language(
   name: 'r',
   aliases: ['rlang', 'rscript'],
-  extensions: ['r', 'rmd'],
+  extensions: ['r'],
   fileNames: ['.rprofile'],
   interpreters: ['rscript', 'r'],
   lexer: _RLexer(),

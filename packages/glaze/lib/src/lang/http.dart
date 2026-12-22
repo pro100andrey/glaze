@@ -111,6 +111,11 @@ final class _HttpLexer extends Lexer {
       s.emitRest(TokenKind.string);
       return s.states.node(_headers);
     }
+    if (s.hasLowerAt('http://', first) || s.hasLowerAt('https://', first)) {
+      s.emit(TokenKind.plain, first);
+      _requestTarget(s);
+      return s.states.node(_headers);
+    }
     final wordEnd = s.scanIdentifier(first);
     if (wordEnd > first &&
         s.hasWord(_methods, first, wordEnd) &&
@@ -120,20 +125,25 @@ final class _HttpLexer extends Lexer {
         ..emit(TokenKind.keyword, wordEnd);
       final urlStart = s.skipBlanks();
       s.emit(TokenKind.plain, urlStart);
-      final urlEnd = _scanNonBlank(s, urlStart);
-      _emitSliceWithTemplates(s, urlEnd, TokenKind.string);
-      final verStart = s.skipBlanks();
-      if (verStart < len && s.startsWithAt('HTTP/', verStart)) {
-        s
-          ..emit(TokenKind.plain, verStart)
-          ..emitRest(TokenKind.constant);
-      } else {
-        _emitWithTemplates(s, TokenKind.plain);
-      }
+      _requestTarget(s);
       return s.states.node(_headers);
     }
     _emitWithTemplates(s, TokenKind.plain);
     return null;
+  }
+
+  /// Emits the URL at [TokenScanner.pos] and an optional `HTTP/x` version.
+  static void _requestTarget(TokenScanner s) {
+    final urlEnd = _scanNonBlank(s, s.pos);
+    _emitSliceWithTemplates(s, urlEnd, TokenKind.string);
+    final verStart = s.skipBlanks();
+    if (verStart < s.length && s.startsWithAt('HTTP/', verStart)) {
+      s
+        ..emit(TokenKind.plain, verStart)
+        ..emitRest(TokenKind.constant);
+    } else {
+      _emitWithTemplates(s, TokenKind.plain);
+    }
   }
 
   LexStateNode? _headerLine(TokenScanner s, LexStateNode frame) {
