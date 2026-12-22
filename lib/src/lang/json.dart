@@ -54,6 +54,8 @@ final class _JsonLexer extends Lexer {
         } else {
           _string(s);
         }
+      } else if (_isPunctuation(c)) {
+        s.emitLength(TokenKind.punctuation, 1);
       } else if (c == _slash && s.peek(1) == _slash) {
         s.emitRest(TokenKind.comment);
       } else if (c == _slash && s.peek(1) == _star) {
@@ -81,8 +83,6 @@ final class _JsonLexer extends Lexer {
               : TokenKind.plain,
           end,
         );
-      } else if (_isPunctuation(c)) {
-        s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
       }
@@ -94,11 +94,14 @@ final class _JsonLexer extends Lexer {
     final len = s.length;
     var end = s.pos + 1;
     while (end < len) {
-      final c = s.unitAt(end);
-      if (c == _quote) {
+      end = s.scanUntil2(_quote, _backslash, end);
+      if (end >= len) {
+        return len;
+      }
+      if (s.unitAt(end) == _quote) {
         return end + 1;
       }
-      end += c == _backslash ? 2 : 1;
+      end += 2;
     }
     return len;
   }
@@ -155,19 +158,14 @@ int _jsonNumberEnd(TokenScanner s) {
     final hexEnd = s.scanFlags(charHex, i + 2);
     return hexEnd > i + 2 ? hexEnd : start;
   }
-  var hasIntDigits = false;
-  while (i < len && isDigitUnit(s.unitAt(i))) {
-    hasIntDigits = true;
-    i++;
-  }
+  final intEnd = s.scanFlags(charDigit, i);
+  final hasIntDigits = intEnd > i;
+  i = intEnd;
   var hasFracDigits = false;
   if (i < len && s.unitAt(i) == _dot) {
     if (i + 1 < len && isDigitUnit(s.unitAt(i + 1))) {
-      i++;
-      while (i < len && isDigitUnit(s.unitAt(i))) {
-        hasFracDigits = true;
-        i++;
-      }
+      i = s.scanFlags(charDigit, i + 1);
+      hasFracDigits = true;
     } else if (hasIntDigits) {
       // Allow trailing dot in JSON5 (`1.`).
       i++;
@@ -184,10 +182,7 @@ int _jsonNumberEnd(TokenScanner s) {
       j++;
     }
     if (j < len && isDigitUnit(s.unitAt(j))) {
-      i = j + 1;
-      while (i < len && isDigitUnit(s.unitAt(i))) {
-        i++;
-      }
+      i = s.scanFlags(charDigit, j + 1);
     }
   }
   return i;

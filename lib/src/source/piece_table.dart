@@ -143,8 +143,52 @@ final class PieceTable {
       if (endAt > startAt && _original.codeUnitAt(endAt - 1) == 0x0D) {
         endAt--;
       }
-      scanner.resetRange(_original, startAt, endAt, first: first);
+      scanner.resetRangeTrusted(_original, startAt, endAt, first: first);
       return false;
+    }
+    final rawLen = rawEnd - start;
+    if (rawLen <= 4096) {
+      final scratch = scanner.obtainAsciiScratch(rawLen);
+      var written = 0;
+      var ascii = true;
+      var pieceIdx = i;
+      var inPiece = start - pieceStart;
+      while (written < rawLen && ascii) {
+        final cur = _pieces[pieceIdx];
+        final avail = cur.length - inPiece;
+        final take = rawLen - written < avail ? rawLen - written : avail;
+        final base = cur.start + inPiece;
+        if (cur.added) {
+          final added = _added;
+          for (var k = 0; k < take; k++) {
+            final u = added[base + k];
+            if (u >= 0x80) {
+              ascii = false;
+              break;
+            }
+            scratch[written++] = u;
+          }
+        } else {
+          final orig = _original;
+          for (var k = 0; k < take; k++) {
+            final u = orig.codeUnitAt(base + k);
+            if (u >= 0x80) {
+              ascii = false;
+              break;
+            }
+            scratch[written++] = u;
+          }
+        }
+        pieceIdx++;
+        inPiece = 0;
+      }
+      if (ascii) {
+        if (written > 0 && scratch[written - 1] == 0x0D) {
+          written--;
+        }
+        scanner.resetAsciiBytesTrusted(scratch, 0, written, first: first);
+        return false;
+      }
     }
     var end = rawEnd;
     if (end > start && codeUnitAt(end - 1) == 0x0D) {

@@ -157,6 +157,24 @@ final class TokenScanner {
     _begin(first);
   }
 
+  /// Binds this scanner to `[start, end)` of [text] without bounds checking.
+  ///
+  /// Callers must guarantee `0 <= start <= end <= text.length`.
+  @pragma('vm:prefer-inline')
+  void resetRangeTrusted(
+    String text,
+    int start,
+    int end, {
+    bool first = false,
+  }) {
+    assert(
+      start >= 0 && start <= end && end <= text.length,
+      'invalid range [$start, $end) for length ${text.length}',
+    );
+    _setString(text, start, end);
+    _begin(first);
+  }
+
   /// Binds this scanner to pure-ASCII `[start, end)` of [bytes] without
   /// decoding or allocating a [String].
   void resetAsciiBytes(
@@ -166,6 +184,24 @@ final class TokenScanner {
     bool first = false,
   }) {
     RangeError.checkValidRange(start, end, bytes.length);
+    resetAsciiBytesTrusted(bytes, start, end, first: first);
+  }
+
+  /// Binds this scanner to pure-ASCII `[start, end)` of [bytes] without bounds
+  /// checking.
+  ///
+  /// Callers must guarantee `0 <= start <= end <= bytes.length`.
+  @pragma('vm:prefer-inline')
+  void resetAsciiBytesTrusted(
+    Uint8List bytes,
+    int start,
+    int end, {
+    bool first = false,
+  }) {
+    assert(
+      start >= 0 && start <= end && end <= bytes.length,
+      'invalid range [$start, $end) for length ${bytes.length}',
+    );
     _text = '';
     _bytes = bytes;
     _hasBytes = true;
@@ -322,6 +358,35 @@ final class TokenScanner {
     while (i < len) {
       final c = t.codeUnitAt(s + i);
       if (c < 128 ? (flags[c] & mask) == 0 : (nonAsciiIdentFlags & mask) == 0) {
+        break;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  /// Scans from [from] (default [pos]) while the code unit is non-ASCII or
+  /// marked `0` in [stopTable] (a 128-byte lookup table).
+  @pragma('vm:prefer-inline')
+  int scanOutsideTable(Uint8List stopTable, [int? from]) {
+    var i = from ?? _pos;
+    final len = _len;
+    final s = _start;
+    if (_hasBytes) {
+      final b = _bytes;
+      while (i < len) {
+        final c = b[s + i];
+        if (c < 128 && stopTable[c] != 0) {
+          break;
+        }
+        i++;
+      }
+      return i;
+    }
+    final t = _text;
+    while (i < len) {
+      final c = t.codeUnitAt(s + i);
+      if (c < 128 && stopTable[c] != 0) {
         break;
       }
       i++;
@@ -848,15 +913,34 @@ final class TokenScanner {
 
   var _words = Uint32List(16);
   var _count = 0;
+  Uint8List _asciiScratch = _emptyBytes;
 
-  /// Current byte size of the scanner's reusable packed token buffer.
-  int get bufferBytes => _words.lengthInBytes;
+  /// Returns a reusable scratch [Uint8List] of at least [minCapacity] bytes
+  /// owned by this scanner for assembling multi-piece ASCII lines.
+  Uint8List obtainAsciiScratch(int minCapacity) {
+    final buf = _asciiScratch;
+    if (buf.length >= minCapacity) {
+      return buf;
+    }
+    var size = buf.isEmpty ? 256 : buf.length * 2;
+    while (size < minCapacity) {
+      size *= 2;
+    }
+    return _asciiScratch = Uint8List(size);
+  }
 
-  /// Releases an oversized token buffer back to its small baseline size.
+  /// Current byte size of the scanner's reusable packed token and scratch
+  /// buffers.
+  int get bufferBytes => _words.lengthInBytes + _asciiScratch.lengthInBytes;
+
+  /// Releases oversized token and scratch buffers back to their baselines.
   void trim() {
     if (_words.length > _keptWords) {
       _words = Uint32List(16);
       _count = 0;
+    }
+    if (_asciiScratch.length > _keptWords) {
+      _asciiScratch = _emptyBytes;
     }
   }
 

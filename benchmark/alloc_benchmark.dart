@@ -21,6 +21,7 @@ const _trackedClasses = [
   'Uint32List',
   '_Map',
   '_LinkedHashMap',
+  'LineTokens',
 ];
 
 final class _RpcClient {
@@ -221,6 +222,28 @@ Future<void> main() async {
       {
         for (final name in _trackedClasses)
           name: net(catchUpAfter[name]!, catchUpBefore[name]!, name),
+      },
+    );
+
+    // Measure 3: single-line edit + 60-line forEachLineRun viewport.
+    final editBefore = _extractTracked(
+      await rpc.call('getAllocationProfile', {
+        'isolateId': workerIsolateId,
+        'gc': true,
+      }),
+    );
+    workerPort.send(4);
+    await nextReply();
+    final editAfter = _extractTracked(
+      await rpc.call('getAllocationProfile', {
+        'isolateId': workerIsolateId,
+      }),
+    );
+    _printAndAssert(
+      'Editable replaceRange + 60-line forEachLineRun',
+      {
+        for (final name in _trackedClasses)
+          name: net(editAfter[name]!, editBefore[name]!, name),
       },
     );
 

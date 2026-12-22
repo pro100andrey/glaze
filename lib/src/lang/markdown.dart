@@ -1,6 +1,8 @@
 /// Markdown and MDX language definition and lexer.
 library;
 
+import 'dart:typed_data';
+
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -30,15 +32,48 @@ const _lookahead = 256;
 const RawEmbedExit _fenceEnd = _FenceEnd();
 const RawEmbedExit _frontMatterEnd = _FrontMatterEnd();
 
+final Uint8List _mdSpecial = _buildMdSpecial();
+
+Uint8List _buildMdSpecial() {
+  final table = Uint8List(128);
+  for (final c in const [
+    _backslash,
+    _backtick,
+    _star,
+    _underscore,
+    _openBracket,
+    _bang,
+    _lt,
+    _pipe,
+  ]) {
+    table[c] = 1;
+  }
+  return table;
+}
+
 final class _MarkdownLexer extends Lexer {
   const _MarkdownLexer();
 
   @override
-  StateId lexLine(TokenScanner s, StateId state) {
+  StateId lexLine(TokenScanner s, StateId state) => _run(s, state, skip: false);
+
+  @override
+  StateId skipLine(TokenScanner s, StateId state) => _run(s, state, skip: true);
+
+  StateId _run(TokenScanner s, StateId state, {required bool skip}) {
+    final pooled = s.lexerScratch;
+    final _Line line;
+    if (pooled is _Line) {
+      s.lexerScratch = null;
+      line = pooled..reset(s);
+    } else {
+      line = _Line(s);
+    }
     var frame = s.states[state];
-    final line = _Line(s);
     if (frame == null && s.isFirstLine && _isFrontMatterMark(s, '---')) {
-      s.emitRest(TokenKind.punctuation);
+      s
+        ..emitRest(TokenKind.punctuation)
+        ..lexerScratch = line;
       return s.states.idOf(s.states.node(_frontMatter));
     }
     while (!s.atEnd) {
@@ -46,9 +81,10 @@ final class _MarkdownLexer extends Lexer {
         _htmlComment => line.htmlComment(frame!),
         _fence => line.fenced(frame!),
         _frontMatter => line.frontMatter(frame!),
-        _ => line.block(),
+        _ => line.block(skip: skip),
       };
     }
+    s.lexerScratch = line;
     return s.states.idOf(frame);
   }
 }
@@ -99,10 +135,17 @@ bool _closesFence(TokenScanner s, int flags) {
 final class _Line {
   _Line(this.s);
 
-  final TokenScanner s;
+  TokenScanner s;
   var _noCode = 0;
   var _noStar = 0;
   var _noUnderscore = 0;
+
+  void reset(TokenScanner scanner) {
+    s = scanner;
+    _noCode = 0;
+    _noStar = 0;
+    _noUnderscore = 0;
+  }
 
   LexStateNode? htmlComment(LexStateNode frame) {
     final close = s.indexOf('-->');
@@ -135,7 +178,7 @@ final class _Line {
     return next;
   }
 
-  LexStateNode? block() {
+  LexStateNode? block({required bool skip}) {
     s.emit(TokenKind.plain, s.skipBlanks());
     if (s.atEnd) {
       return null;
@@ -200,6 +243,10 @@ final class _Line {
       if (close < 0) {
         return s.states.node(_htmlComment);
       }
+    }
+    if (skip) {
+      s.advance(s.length - s.pos);
+      return null;
     }
     if (c == _openBracket && _definition()) {
       return null;
@@ -347,7 +394,7 @@ final class _Line {
         case _lt:
           _angle();
         default:
-          s.emit(TokenKind.plain, _scanPlainText(s, s.pos + 1));
+          s.emit(TokenKind.plain, s.scanOutsideTable(_mdSpecial, s.pos + 1));
       }
     }
   }
@@ -499,26 +546,6 @@ final class _Line {
     }
     s.emit(TokenKind.plain, s.pos + 1);
   }
-}
-
-int _scanPlainText(TokenScanner s, int from) {
-  final len = s.length;
-  var i = from;
-  while (i < len) {
-    final u = s.unitAt(i);
-    if (u == _backslash ||
-        u == _backtick ||
-        u == _star ||
-        u == _underscore ||
-        u == _openBracket ||
-        u == _bang ||
-        u == _lt ||
-        u == _pipe) {
-      break;
-    }
-    i++;
-  }
-  return i;
 }
 
 bool _isEscapable(int unit) => switch (unit) {

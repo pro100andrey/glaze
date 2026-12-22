@@ -54,9 +54,19 @@ final class SourceDocument implements LineSource {
   var _made = 0;
 
   static bool _isAscii(Uint8List bytes) {
+    final len = bytes.length;
     var or = 0;
-    for (var i = 0; i < bytes.length; i++) {
-      or |= bytes[i];
+    var i = 0;
+    final limit = len - 3;
+    while (i < limit) {
+      or |= bytes[i] | bytes[i + 1] | bytes[i + 2] | bytes[i + 3];
+      if (or >= 0x80) {
+        return false;
+      }
+      i += 4;
+    }
+    while (i < len) {
+      or |= bytes[i++];
     }
     return or < 0x80;
   }
@@ -64,41 +74,43 @@ final class SourceDocument implements LineSource {
   static Int32List _indexString(String text) {
     final length = text.length;
     RangeError.checkValueInInterval(length, 0, 0x7FFFFFFE, 'length');
-    var lines = 1;
-    for (var i = 0; i < length; i++) {
-      if (text.codeUnitAt(i) == 0x0A) {
-        lines++;
-      }
+    var cap = (length >>> 4) + 16;
+    if (cap < 16) {
+      cap = 16;
     }
-    final starts = Int32List(lines + 1);
+    var buf = Int32List(cap);
     var n = 1;
     for (var i = 0; i < length; i++) {
       if (text.codeUnitAt(i) == 0x0A) {
-        starts[n++] = i + 1;
+        if (n + 1 >= buf.length) {
+          buf = Int32List(buf.length * 2)..setRange(0, n, buf);
+        }
+        buf[n++] = i + 1;
       }
     }
-    starts[lines] = length + 1;
-    return starts;
+    buf[n] = length + 1;
+    return Int32List(n + 1)..setRange(0, n + 1, buf);
   }
 
   static Int32List _indexBytes(Uint8List bytes) {
     final length = bytes.length;
     RangeError.checkValueInInterval(length, 0, 0x7FFFFFFE, 'length');
-    var lines = 1;
-    for (var i = 0; i < length; i++) {
-      if (bytes[i] == 0x0A) {
-        lines++;
-      }
+    var cap = (length >>> 4) + 16;
+    if (cap < 16) {
+      cap = 16;
     }
-    final starts = Int32List(lines + 1);
+    var buf = Int32List(cap);
     var n = 1;
     for (var i = 0; i < length; i++) {
       if (bytes[i] == 0x0A) {
-        starts[n++] = i + 1;
+        if (n + 1 >= buf.length) {
+          buf = Int32List(buf.length * 2)..setRange(0, n, buf);
+        }
+        buf[n++] = i + 1;
       }
     }
-    starts[lines] = length + 1;
-    return starts;
+    buf[n] = length + 1;
+    return Int32List(n + 1)..setRange(0, n + 1, buf);
   }
 
   /// Whether this document is backed by a Dart [String].
@@ -186,14 +198,19 @@ final class SourceDocument implements LineSource {
     RangeError.checkValidIndex(index, this, 'index', lineCount);
     final text = _text;
     if (text != null) {
-      scanner.resetRange(text, _starts[index], _end(index), first: first);
+      scanner.resetRangeTrusted(
+        text,
+        _starts[index],
+        _end(index),
+        first: first,
+      );
       return;
     }
     final bytes = _bytes!;
     final start = _starts[index];
     final end = _end(index);
     if (_ascii || _bytesLineIsAscii(bytes, start, end)) {
-      scanner.resetAsciiBytes(bytes, start, end, first: first);
+      scanner.resetAsciiBytesTrusted(bytes, start, end, first: first);
       return;
     }
     scanner.reset(readLine(index), first: first);

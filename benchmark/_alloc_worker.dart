@@ -45,14 +45,22 @@ void main(List<String> args, SendPort parent) {
   final utf8H = Highlighter(dartLanguage, utf8DocA)..catchUp(1000);
   var flip = false;
 
+  final editableDoc = EditableSourceDocument(textA);
+  final editableH = Highlighter(dartLanguage, editableDoc)..catchUp(1000);
+  for (var line = 0; line < 60; line++) {
+    editableH.lineTokenCount(line);
+  }
+  var editFlip = false;
+
   var scrollChecksum = 0;
   var catchUpChecksum = 0;
+  var editChecksum = 0;
 
   void runScroll() {
     var acc = 0;
     for (var start = 0; start < 4000; start += 60) {
       for (var line = start; line < start + 60; line++) {
-        acc += scrollH.lineTokens(line).count;
+        acc += scrollH.lineTokenCount(line);
       }
     }
     scrollChecksum ^= acc;
@@ -66,14 +74,25 @@ void main(List<String> args, SendPort parent) {
     catchUpChecksum ^= utf8H.isCaughtUp ? 1 : 0;
   }
 
+  void runEdit() {
+    editFlip = !editFlip;
+    editableDoc.replaceRange(0, 1, editFlip ? ' ' : '/');
+    var acc = 0;
+    for (var line = 0; line < 60; line++) {
+      editableH.forEachLineRun(line, (s, e, k) => acc += e - s + k.index);
+    }
+    editChecksum ^= acc;
+  }
+
   commands.listen((message) {
     final cmd = message as int;
     if (cmd == 0) {
       for (var i = 0; i < 10; i++) {
         runScroll();
         runCatchUp();
+        runEdit();
       }
-      parent.send(scrollChecksum ^ catchUpChecksum);
+      parent.send(scrollChecksum ^ catchUpChecksum ^ editChecksum);
     } else if (cmd == 1) {
       runScroll();
       parent.send(scrollChecksum);
@@ -82,9 +101,13 @@ void main(List<String> args, SendPort parent) {
       parent.send(catchUpChecksum);
     } else if (cmd == 3) {
       parent.send(utf8DocA.linesMade + utf8DocB.linesMade + utf8H.linesSliced);
+    } else if (cmd == 4) {
+      runEdit();
+      parent.send(editChecksum);
     } else if (cmd == 9) {
       parent.send(0);
     } else {
+      editableH.dispose();
       commands.close();
       parent.send(0);
     }

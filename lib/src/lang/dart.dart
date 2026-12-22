@@ -1,6 +1,8 @@
 /// Dart language definition and lexer.
 library;
 
+import 'dart:typed_data';
+
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
@@ -54,6 +56,29 @@ final _words = WordTable.combine([
 
 const _braces = BalancedEmbedExit(openChar: _openBrace, closeChar: _closeBrace);
 
+final Uint8List _dartSkipStop = _buildDartSkipStop();
+
+Uint8List _buildDartSkipStop() {
+  final table = Uint8List(128);
+  for (final c in const [
+    _quote,
+    _doubleQuote,
+    _slash,
+    _hash,
+    _at,
+    0x7B,
+    0x7D,
+  ]) {
+    table[c] = 1;
+  }
+  for (var c = 0; c < 128; c++) {
+    if ((asciiFlags[c] & charDollarIdentPart) != 0) {
+      table[c] = 1;
+    }
+  }
+  return table;
+}
+
 final class _DartLexer extends Lexer {
   const _DartLexer();
 
@@ -71,15 +96,18 @@ final class _DartLexer extends Lexer {
     required bool skip,
   }) {
     var frame = start;
-    if (frame == null && s.pos == 0 && s.startsWith('#!')) {
+    if (frame == null &&
+        s.pos == 0 &&
+        s.current == _hash &&
+        s.peek(1) == 0x21) {
       s.emitRest(TokenKind.comment);
       return null;
     }
     while (!s.atEnd) {
       frame = switch (frame?.mode) {
         _comment => _blockComment(s, frame!),
-        _string => _stringBody(s, frame!),
-        _interpolation => _interpolate(s, frame!),
+        _string => _stringBody(s, frame!, skip: skip),
+        _interpolation => _interpolate(s, frame!, skip: skip),
         _ => _code(s, skip: skip),
       };
     }
@@ -92,16 +120,39 @@ final class _DartLexer extends Lexer {
     return carried;
   }
 
-  LexStateNode? _interpolate(TokenScanner s, LexStateNode frame) {
-    final next = s.embed(this, frame, _braces);
-    if (identical(next, frame.parent)) {
+  LexStateNode? _interpolate(
+    TokenScanner s,
+    LexStateNode frame, {
+    required bool skip,
+  }) {
+    final ended = s.embedBalanced(
+      this,
+      _braces,
+      balance: frame.flags,
+      inner: s.states.idOf(frame.inner),
+      skip: skip,
+    );
+    if (ended) {
       s.emitLength(TokenKind.interpolation, 1);
+      return frame.parent;
     }
-    return next;
+    return s.states.node(
+      _interpolation,
+      flags: s.embedBalance,
+      parent: frame.parent,
+      inner: s.states[s.embedGuest],
+    );
   }
 
   LexStateNode? _code(TokenScanner s, {required bool skip}) {
     while (!s.atEnd) {
+      if (skip) {
+        final next = s.scanOutsideTable(_dartSkipStop);
+        if (next > s.pos) {
+          s.advance(next - s.pos);
+          continue;
+        }
+      }
       final c = s.current;
       if (c == 0x20 || c == 0x09) {
         s.emit(TokenKind.plain, s.skipBlanks());
@@ -109,6 +160,13 @@ final class _DartLexer extends Lexer {
         if (c == _r) {
           final next = s.peek(1);
           if (next == _quote || next == _doubleQuote) {
+            if (s.peek(2) != next || s.peek(3) != next) {
+              final close = s.indexOfChar(next, s.pos + 2);
+              if (close >= 0) {
+                s.emit(TokenKind.string, close + 1);
+                continue;
+              }
+            }
             return _openString(s, 1);
           }
         }
@@ -122,7 +180,21 @@ final class _DartLexer extends Lexer {
           return null;
         }
         s.emitLength(TokenKind.punctuation, 1);
+      } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 && c != _dot) {
+        s.emitLength(TokenKind.punctuation, 1);
       } else if (c == _quote || c == _doubleQuote) {
+        final second = s.peek(1);
+        if (second == c && s.peek(2) != c) {
+          s.emitLength(TokenKind.string, 2);
+          continue;
+        }
+        if (second != c || s.peek(2) != c) {
+          final stop = s.scanUntil3(c, _backslash, _dollar, s.pos + 1);
+          if (stop < s.length && s.unitAt(stop) == c) {
+            s.emit(TokenKind.string, stop + 1);
+            continue;
+          }
+        }
         return _openString(s, 0);
       } else if (c == _slash) {
         final next = s.peek(1);
@@ -131,7 +203,16 @@ final class _DartLexer extends Lexer {
           s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
         } else if (next == _star) {
           final doc = s.peek(2) == _star && s.peek(3) != _slash;
-          s.emitLength(doc ? TokenKind.docComment : TokenKind.comment, 2);
+          final kind = doc ? TokenKind.docComment : TokenKind.comment;
+          final close = s.indexFrom('*/', s.pos + 2);
+          if (close >= 0) {
+            final nested = s.indexFrom('/*', s.pos + 2);
+            if (nested < 0 || nested > close) {
+              s.emit(kind, close + 2);
+              continue;
+            }
+          }
+          s.emitLength(kind, 2);
           return s.states.node(_comment, flags: 2 | (doc ? 1 : 0));
         } else {
           s.emitLength(TokenKind.operator, 1);
@@ -150,7 +231,7 @@ final class _DartLexer extends Lexer {
         s.emit(skip ? TokenKind.plain : TokenKind.constant, end);
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
         s.emitLength(TokenKind.operator, 1);
-      } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0) {
+      } else if (c == _dot) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emitLength(TokenKind.plain, 1);
@@ -206,7 +287,11 @@ final class _DartLexer extends Lexer {
     );
   }
 
-  LexStateNode? _stringBody(TokenScanner s, LexStateNode frame) {
+  LexStateNode? _stringBody(
+    TokenScanner s,
+    LexStateNode frame, {
+    required bool skip,
+  }) {
     final quote = frame.flags & _double != 0 ? _doubleQuote : _quote;
     final triple = frame.flags & _triple != 0;
     final raw = frame.flags & _raw != 0;
@@ -237,7 +322,16 @@ final class _DartLexer extends Lexer {
         final next = s.peek(1);
         if (next == _openBrace) {
           s.emitLength(TokenKind.interpolation, 2);
-          return s.states.node(_interpolation, parent: frame);
+          if (s.embedBalanced(this, _braces, skip: skip)) {
+            s.emitLength(TokenKind.interpolation, 1);
+            continue;
+          }
+          return s.states.node(
+            _interpolation,
+            flags: s.embedBalance,
+            parent: frame,
+            inner: s.states[s.embedGuest],
+          );
         }
         if (isAsciiIdentStartUnit(next)) {
           s.emit(

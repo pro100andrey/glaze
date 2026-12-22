@@ -132,8 +132,12 @@ void main() {
 
   // Pre-warm viewport cache for steady-state scroll measurement.
   for (var line = 0; line < 120; line++) {
-    scrollH.lineTokens(line);
+    scrollH.lineTokenCount(line);
   }
+  for (var line = 0; line < 60; line++) {
+    editableH.lineTokenCount(line);
+  }
+  var editFlip = false;
 
   final rows = <_Row>[
     _measure(
@@ -189,7 +193,7 @@ void main() {
         var total = 0;
         for (var top = 0; top < 200; top++) {
           for (var r = 0; r < 60; r++) {
-            total += scrollH.lineTokens(top + r).count;
+            total += scrollH.lineTokenCount(top + r);
           }
         }
         return total;
@@ -200,14 +204,11 @@ void main() {
       60,
       dartBytes.length ~/ 200,
       () {
-        editableDoc.replaceRange(
-          0,
-          1,
-          editableDoc.line(0).startsWith('/') ? ' ' : '/',
-        );
+        editFlip = !editFlip;
+        editableDoc.replaceRange(0, 1, editFlip ? ' ' : '/');
         var total = 0;
         for (var line = 0; line < 60; line++) {
-          total += editableH.lineTokens(line).count;
+          total += editableH.lineTokenCount(line);
         }
         return total;
       },
@@ -239,7 +240,7 @@ void main() {
   if (scrollH.linesSliced != 0) {
     throw StateError('expected zero sliced strings during Dart scroll');
   }
-  for (final row in rows.take(7)) {
+  for (final row in rows) {
     if (row.linesPerMs < _minLinesPerMs) {
       throw StateError(
         '${row.name} measured ${row.linesPerMs.toStringAsFixed(0)} lines/ms '

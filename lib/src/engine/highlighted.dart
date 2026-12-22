@@ -174,7 +174,7 @@ Highlighted buildHighlighted(
   final states = StateTable();
   final scanner = TokenScanner('', states, registry);
   final lexer = language.lexer;
-  var capacity = lineCount * 4;
+  var capacity = lineCount * 9;
   if (capacity < 64) {
     capacity = 64;
   }
@@ -190,7 +190,7 @@ Highlighted buildHighlighted(
     if (end > start && source.codeUnitAt(end - 1) == 0x0D) {
       end--;
     }
-    scanner.resetRange(source, start, end, first: line == 0);
+    scanner.resetRangeTrusted(source, start, end, first: line == 0);
     state = lexer.lexLine(scanner, state);
     final count = scanner.packedCount;
     if (total + count > tokens.length) {
@@ -247,7 +247,7 @@ Highlighted buildHighlightedUtf8(
   final states = StateTable();
   final scanner = TokenScanner('', states, registry);
   final lexer = language.lexer;
-  var capacity = lineCount * 4;
+  var capacity = lineCount * 9;
   if (capacity < 64) {
     capacity = 64;
   }
@@ -263,7 +263,7 @@ Highlighted buildHighlightedUtf8(
     if (end > start && bytes[end - 1] == 0x0D) {
       end--;
     }
-    scanner.resetAsciiBytes(bytes, start, end, first: line == 0);
+    scanner.resetAsciiBytesTrusted(bytes, start, end, first: line == 0);
     state = lexer.lexLine(scanner, state);
     final count = scanner.packedCount;
     if (total + count > tokens.length) {
@@ -297,9 +297,19 @@ Highlighted buildHighlightedUtf8(
 }
 
 bool _isAscii(Uint8List bytes) {
+  final len = bytes.length;
   var or = 0;
-  for (var i = 0; i < bytes.length; i++) {
-    or |= bytes[i];
+  var i = 0;
+  final limit = len - 3;
+  while (i < limit) {
+    or |= bytes[i] | bytes[i + 1] | bytes[i + 2] | bytes[i + 3];
+    if (or >= 0x80) {
+      return false;
+    }
+    i += 4;
+  }
+  while (i < len) {
+    or |= bytes[i++];
   }
   return or < 0x80;
 }
@@ -307,39 +317,41 @@ bool _isAscii(Uint8List bytes) {
 Int32List _indexString(String text) {
   final length = text.length;
   RangeError.checkValueInInterval(length, 0, 0x7FFFFFFE, 'length');
-  var lines = 1;
-  for (var i = 0; i < length; i++) {
-    if (text.codeUnitAt(i) == 0x0A) {
-      lines++;
-    }
+  var cap = (length >>> 4) + 16;
+  if (cap < 16) {
+    cap = 16;
   }
-  final starts = Int32List(lines + 1);
+  var buf = Int32List(cap);
   var n = 1;
   for (var i = 0; i < length; i++) {
     if (text.codeUnitAt(i) == 0x0A) {
-      starts[n++] = i + 1;
+      if (n + 1 >= buf.length) {
+        buf = Int32List(buf.length * 2)..setRange(0, n, buf);
+      }
+      buf[n++] = i + 1;
     }
   }
-  starts[lines] = length + 1;
-  return starts;
+  buf[n] = length + 1;
+  return Int32List(n + 1)..setRange(0, n + 1, buf);
 }
 
 Int32List _indexBytes(Uint8List bytes) {
   final length = bytes.length;
   RangeError.checkValueInInterval(length, 0, 0x7FFFFFFE, 'length');
-  var lines = 1;
-  for (var i = 0; i < length; i++) {
-    if (bytes[i] == 0x0A) {
-      lines++;
-    }
+  var cap = (length >>> 4) + 16;
+  if (cap < 16) {
+    cap = 16;
   }
-  final starts = Int32List(lines + 1);
+  var buf = Int32List(cap);
   var n = 1;
   for (var i = 0; i < length; i++) {
     if (bytes[i] == 0x0A) {
-      starts[n++] = i + 1;
+      if (n + 1 >= buf.length) {
+        buf = Int32List(buf.length * 2)..setRange(0, n, buf);
+      }
+      buf[n++] = i + 1;
     }
   }
-  starts[lines] = length + 1;
-  return starts;
+  buf[n] = length + 1;
+  return Int32List(n + 1)..setRange(0, n + 1, buf);
 }

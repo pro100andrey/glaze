@@ -28,16 +28,21 @@ and lazy incremental viewport highlighting:
   - `SourceDocument.fromString` slices line ranges without substring copies.
   - `SourceDocument.fromUtf8` scans pure-ASCII bytes with zero `String`
     allocations and backs mixed UTF-8 with a 4-way Clock decoded line cache.
-  - `EditableSourceDocument` combines an append-only `PieceTable` with a
-    B-tree `LineTree` (32–64 lines/leaf) and inline checkpoint slots.
+  - `EditableSourceDocument` combines an append-only `PieceTable` (with O(1)
+    piece-cursor hint and zero-string multi-piece ASCII assembly) with a B-tree
+    `LineTree` (hot leaf cursor, 32–64 lines/leaf, inline checkpoint slots),
+    and surgical `ClockLineCache.invalidateEdit`.
 - **Dual engine**:
   - `Highlighted` (`Language.highlight` / `Language.highlightUtf8`): immutable
     flat 3-array snapshot (`lineStarts`, `lineOffsets`, `tokens`) safe for
-    `Isolate.run` transfer.
+    `Isolate.run` transfer, built via single-pass line indexing and 4× unrolled
+    ASCII checks.
   - `Highlighter`: lazy incremental engine with two-generation ping-pong
-    `Uint32List(8192)` token slabs (warm-to-active promotion), a 4-way flat
-    Clock slot cache, `skipLine` checkpoint `catchUp`, speculative viewport
-    jumps with `onCorrected`, and live `EditableSourceDocument` listening.
+    `Uint32List(8192)` slabs (warm-to-active promotion), a 4-way flat Clock slot
+    cache with per-slot `(startState, endState)` O(1) edit convergence,
+    zero-allocation `lineTokenCount` / `forEachLineRun` visitors, state-only
+    `skipLine` checkpoint `catchUp`, speculative viewport jumps with
+    `onCorrected`, and live `EditableSourceDocument` listening.
 
 ## Usage
 
@@ -59,25 +64,57 @@ Future<void> main() async {
   final utf8Snap = await Isolate.run(() => dartLanguage.highlightUtf8(bytes));
   assert(utf8Snap.isAsciiBytesBacked);
 
-  // 3. Lazy incremental highlighting over UTF-8 bytes.
+  // 3. Lazy incremental highlighting over UTF-8 bytes with zero-alloc visits.
   final doc = SourceDocument.fromUtf8(bytes);
   final highlighter = Highlighter(dartLanguage, doc)..catchUp(1000);
-  final line0 = highlighter.lineTokens(0);
-  assert(line0.count > 0 && doc.linesMade == 0 && highlighter.linesSliced == 0);
+  final count = highlighter.lineTokenCount(0);
+  highlighter.forEachLineRun(0, (start, end, kind) {
+    // Runs without allocating a LineTokens wrapper.
+  });
+  assert(count > 0 && doc.linesMade == 0 && highlighter.linesSliced == 0);
 
-  // 4. Live editing with automatic incremental invalidation.
+  // 4. Live editing with O(1) convergence and zero-string ASCII piece assembly.
   final editable = EditableSourceDocument('final x = 1;\n');
   final live = Highlighter(dartLanguage, editable)..catchUp(100);
   editable.replaceRange(6, 7, 'y');
-  final updated = live.lineTokens(0);
-  assert(updated.count > 0);
+  assert(live.lineTokenCount(0) > 0 && editable.linesMade == 0);
   live.dispose();
 
   // 5. Language detection by filename, extension, or shebang.
-  final lang = LanguageRegistry.standard.detect(path: 'app.ts');
+  final lang = LanguageRegistry.standard.forFile('app.ts');
   assert(lang == typescriptLanguage);
 }
 ```
+
+### Adding Custom C-like Languages
+
+`CFamilyLexer`, `Interpolation`, and the `word*` role bitmasks are exported
+directly from `package:glaze/glaze.dart`:
+
+```dart
+import 'package:glaze/glaze.dart';
+
+final _zigWords = WordTable.combine([
+  (const ['const', 'var', 'fn', 'return'], wordKeyword),
+  (const ['u32', 'i32', 'bool'], wordType),
+]);
+
+final class ZigLexer extends CFamilyLexer {
+  const ZigLexer() : super(charLiterals: true);
+
+  @override
+  WordTable get words => _zigWords;
+}
+
+const zigLanguage = Language(
+  name: 'zig',
+  extensions: ['zig'],
+  lexer: ZigLexer(),
+);
+```
+
+Register it with `LanguageRegistry.standard.fork()..register(zigLanguage)` for
+automatic detection and Markdown fenced block highlighting.
 
 ## Built-in Languages (33 + `plain`)
 
@@ -92,18 +129,18 @@ Future<void> main() async {
 ## Benchmarks
 
 Measured with `dart run tool/xtask.dart bench` (Dart AOT, 12,000 lines,
-median of 7 runs):
+median of 7 runs; all 8 rows gated at `>= 2,000 lines/ms`):
 
 | Workload | Throughput | Bandwidth |
 | --- | ---: | ---: |
-| `dart batch highlight (String)` | 2,880 lines/ms | 70.4 MB/s |
-| `dart batch highlightUtf8 (ASCII)` | 3,388 lines/ms | 82.8 MB/s |
-| `ts/jsx batch highlight` | 2,131 lines/ms | 62.4 MB/s |
-| `json batch highlight` | 2,953 lines/ms | 78.8 MB/s |
-| `markdown+fences batch highlight` | 4,131 lines/ms | 68.5 MB/s |
-| `dart catchUp skipLine (ASCII UTF-8)` | 8,451 lines/ms | 206.6 MB/s |
-| `dart Highlighter scroll (60-line window)` | 76,923 lines/ms | 1,880.5 MB/s |
-| `dart Editable edit + 60-line viewport` | 1,500 lines/ms | 36.7 MB/s |
+| `dart batch highlight (String)` | 3,129 lines/ms | 76.5 MB/s |
+| `dart batch highlightUtf8 (ASCII)` | 3,423 lines/ms | 83.7 MB/s |
+| `ts/jsx batch highlight` | 2,228 lines/ms | 65.2 MB/s |
+| `json batch highlight` | 3,011 lines/ms | 80.4 MB/s |
+| `markdown+fences batch highlight` | 4,155 lines/ms | 68.9 MB/s |
+| `dart catchUp skipLine (ASCII UTF-8)` | 10,345 lines/ms | 252.9 MB/s |
+| `dart Highlighter scroll (60-line window)` | 65,934 lines/ms | 1,611.8 MB/s |
+| `dart Editable edit + 60-line viewport` | 20,000 lines/ms | 488.9 MB/s |
 
 `UTF-8 linesMade=0`, `scroll linesSliced=0`.
 
@@ -113,23 +150,24 @@ After calibrating fixed VM Service `getAllocationProfile` RPC self-overhead
 (`_OneByteString: 17`, all other tracked classes `0`) with empty no-op
 round-trips:
 
-| Class | Slab Scroll (4,000 lines) | ASCII UTF-8 `skipLine` `catchUp` (12,000 lines) |
-| --- | ---: | ---: |
-| `_OneByteString` | 0 | 0 |
-| `_TwoByteString` | 0 | 0 |
-| `_ExternalOneByteString` | 0 | 0 |
-| `String` | 0 | 0 |
-| `_Uint32List` | 0 | 0 |
-| `Uint32List` | 0 | 0 |
-| `_Map` | 0 | 0 |
-| `_LinkedHashMap` | 0 | 0 |
+| Class | Slab Scroll (4,000 lines) | ASCII UTF-8 `skipLine` `catchUp` (12,000 lines) | Editable `replaceRange` + 60-line `forEachLineRun` |
+| --- | ---: | ---: | ---: |
+| `_OneByteString` | 0 | 0 | 0 |
+| `_TwoByteString` | 0 | 0 | 0 |
+| `_ExternalOneByteString` | 0 | 0 | 0 |
+| `String` | 0 | 0 | 0 |
+| `_Uint32List` | 0 | 0 | 0 |
+| `Uint32List` | 0 | 0 | 0 |
+| `_Map` | 0 | 0 | 0 |
+| `_LinkedHashMap` | 0 | 0 | 0 |
+| `LineTokens` | 0 | 0 | 0 |
 
 `UTF-8 linesMade + linesSliced: 0`.
 
 ## Verification
 
 - `dart run tool/xtask.dart check` — validates `xtask.yaml`, checks formatting,
-  runs `dart analyze --fatal-infos`, and runs the test suite (including the
+  runs `dart analyze --fatal-infos`, and runs all 113 tests (including the
   `_fe_analyzer_shared` Dart SDK oracle and 33-language invariant fuzz tests).
 - `dart run tool/xtask.dart bench` — compiles and runs the AOT throughput
   benchmark and the VM Service steady-state allocation profiler.

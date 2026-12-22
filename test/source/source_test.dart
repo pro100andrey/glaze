@@ -163,5 +163,25 @@ void main() {
       expect(doc.text, mirror);
       cp.release();
     });
+
+    test('feeds multi-piece ASCII edits with zero strings and falls back', () {
+      final doc = EditableSourceDocument('hello world\r\nsecond');
+      final s = TokenScanner('');
+      doc
+        ..replaceRange(0, 1, 'H')
+        ..replaceRange(5, 6, '_')
+        ..feedScanner(s, 0, first: true);
+      expect(doc.linesMade, 0);
+      expect(s.linesSliced, 0);
+      expect(s.length, 'Hello_world'.length);
+      expect(s.line, 'Hello_world');
+
+      // Non-ASCII edit falls back to string materialization accurately.
+      doc
+        ..replaceRange(0, 1, 'Ж')
+        ..feedScanner(s, 0, first: true);
+      expect(doc.linesMade, 1);
+      expect(s.line, 'Жello_world');
+    });
   });
 }
