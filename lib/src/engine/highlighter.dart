@@ -283,6 +283,82 @@ final class Highlighter {
     }
   }
 
+  /// Visits token runs on line [index] clipped to `[startCol, endCol)` with a
+  /// zero-closure [visit] callback and O(log K) binary search for [startCol].
+  void visitLineRuns<S>(
+    int index,
+    S state,
+    LineRunVisitor<S> visit, {
+    int startCol = 0,
+    int? endCol,
+    bool includePlain = false,
+  }) {
+    RangeError.checkValidIndex(index, this, 'index', lineCount);
+    final slot = _ensureSlot(index);
+    final gen = _slotGen[slot];
+    final count = _slotCount[slot];
+    final from = startCol < 0 ? 0 : startCol;
+    final hasEnd = endCol != null;
+    final lineLen = includePlain || hasEnd ? _lines.lineLength(index) : 0;
+    final limit = hasEnd && endCol < lineLen ? endCol : lineLen;
+    if (hasEnd && limit <= from) {
+      return;
+    }
+    if (gen == _emptyGen || count == 0) {
+      if (includePlain && from < limit) {
+        visit(state, from, limit, TokenKind.plain);
+      }
+      return;
+    }
+    final Uint32List arena;
+    final int offset;
+    if (gen == _oversizeGen) {
+      arena = _oversize![index]!;
+      offset = 0;
+    } else if (gen == _generation) {
+      arena = _activeSlab;
+      offset = _slotOffset[slot];
+    } else {
+      arena = _warmSlab;
+      offset = _slotOffset[slot];
+    }
+    var low = 0;
+    if (from > 0) {
+      var high = count;
+      while (low < high) {
+        final mid = (low + high) >>> 1;
+        if ((arena[offset + mid] >>> 8) > from) {
+          high = mid;
+        } else {
+          low = mid + 1;
+        }
+      }
+    }
+    var pos = low == 0 ? 0 : (arena[offset + low - 1] >>> 8);
+    for (var i = low; i < count; i++) {
+      final word = arena[offset + i];
+      final runEnd = word >>> 8;
+      if (hasEnd && pos >= limit) {
+        return;
+      }
+      final kindIndex = word & 0xFF;
+      if (kindIndex != 0 || includePlain) {
+        final s = pos < from ? from : pos;
+        final e = hasEnd && runEnd > limit ? limit : runEnd;
+        if (e > s) {
+          visit(state, s, e, TokenKind.values[kindIndex]);
+        }
+      }
+      pos = runEnd;
+    }
+    if (includePlain) {
+      final tailStart = pos < from ? from : pos;
+      if (tailStart < limit) {
+        visit(state, tailStart, limit, TokenKind.plain);
+      }
+    }
+  }
+
   int _ensureSlot(int index) {
     if (index < _unverifiedFrom) {
       final cached = _lookupSlotIndex(index);
@@ -355,8 +431,15 @@ final class Highlighter {
       }
       final inState = state.id;
       _lines.feedScanner(s, at, first: at == 0);
+      final boundOffset = _activeSlab.length - _activeTop >= 64
+          ? _activeTop
+          : -1;
+      if (boundOffset >= 0) {
+        s.bindArena(_activeSlab, boundOffset);
+      }
       state = lexer.lexLine(s, state);
-      final stored = _storeSlotIndex(at, s, inState, state.id);
+      final stored = _storeSlotIndex(at, s, inState, state.id, boundOffset);
+      s.unbindArena();
       if (_unverifiedFrom < _noLine && at + 1 > _dirtyMax) {
         _dirtyMax = at + 1;
       }
@@ -625,6 +708,7 @@ final class Highlighter {
     TokenScanner scanner,
     int startState,
     int endState,
+    int boundOffset,
   ) {
     final count = scanner.packedCount;
     final slot = _claimSlot(line);
@@ -644,6 +728,13 @@ final class Highlighter {
       (_oversize ??= <int, Uint32List>{})[line] = copy;
       _slotGen[slot] = _oversizeGen;
       _slotOffset[slot] = 0;
+      _slotCount[slot] = count;
+      return slot;
+    }
+    if (boundOffset >= 0 && scanner.isInBoundArena) {
+      _activeTop = boundOffset + count;
+      _slotGen[slot] = _generation;
+      _slotOffset[slot] = boundOffset;
       _slotCount[slot] = count;
       return slot;
     }

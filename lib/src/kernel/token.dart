@@ -106,6 +106,58 @@ enum TokenKind {
 /// One token run on a line: `[start, end)` relative to the line's start.
 typedef TokenRun = ({int start, int end, TokenKind kind});
 
+/// Zero-closure callback invoked for each token run in `[start, end)`.
+///
+/// Passing a caller-owned [state] object with a top-level or static tear-off
+/// eliminates closure and context allocations on hot rendering loops.
+typedef LineRunVisitor<S> = void Function(
+  S state,
+  int start,
+  int end,
+  TokenKind kind,
+);
+
+/// UI-agnostic fixed-size lookup table mapping every [TokenKind] to a value of
+/// type [T] in O(1) via array indexing without a `switch` statement.
+final class TokenTable<T> {
+  /// Creates a table initialized to [fallback] and overridden by [overrides].
+  TokenTable(T fallback, [Map<TokenKind, T> overrides = const {}])
+    : _values = List<T>.filled(TokenKind.values.length, fallback) {
+    for (final entry in overrides.entries) {
+      _values[entry.key.index] = entry.value;
+    }
+  }
+
+  /// Creates a table by evaluating [build] once for each [TokenKind].
+  TokenTable.generate(T Function(TokenKind kind) build)
+    : _values = List<T>.generate(
+        TokenKind.values.length,
+        (i) => build(TokenKind.values[i]),
+        growable: false,
+      );
+
+  TokenTable._(this._values);
+
+  final List<T> _values;
+
+  /// Returns the value mapped to [kind].
+  @pragma('vm:prefer-inline')
+  T operator [](TokenKind kind) => _values[kind.index];
+
+  /// Returns the value mapped to raw [TokenKind.index] [kindIndex].
+  @pragma('vm:prefer-inline')
+  T byIndex(int kindIndex) => _values[kindIndex];
+
+  /// Returns a new table copying this table and applying [overrides].
+  TokenTable<T> copyWith(Map<TokenKind, T> overrides) {
+    final copy = List<T>.of(_values, growable: false);
+    for (final entry in overrides.entries) {
+      copy[entry.key.index] = entry.value;
+    }
+    return TokenTable<T>._(copy);
+  }
+}
+
 /// A materialized piece of source text paired with its [TokenKind].
 final class Token {
   /// Creates a token of [kind] spanning [text].
@@ -236,6 +288,48 @@ final class LineTokens {
     }
     if (includePlain && start < lineLength) {
       f(start, lineLength, TokenKind.plain);
+    }
+  }
+
+  /// Visits token runs clipped to `[startCol, endCol)` with a zero-closure
+  /// [visit] callback using O(log count) binary search for [startCol].
+  void visitRuns<S>(
+    int lineLength,
+    S state,
+    LineRunVisitor<S> visit, {
+    int startCol = 0,
+    int? endCol,
+    bool includePlain = false,
+  }) {
+    final from = startCol < 0 ? 0 : startCol;
+    final hasEnd = endCol != null;
+    final limit = hasEnd && endCol < lineLength ? endCol : lineLength;
+    if (hasEnd && limit <= from) {
+      return;
+    }
+    final low = from == 0 ? 0 : tokenAt(from);
+    var pos = low == 0 ? 0 : (arena[offset + low - 1] >>> 8);
+    for (var i = low; i < count; i++) {
+      final word = arena[offset + i];
+      final runEnd = word >>> 8;
+      if (hasEnd && pos >= limit) {
+        return;
+      }
+      final kindIndex = word & 0xFF;
+      if (kindIndex != 0 || includePlain) {
+        final s = pos < from ? from : pos;
+        final e = hasEnd && runEnd > limit ? limit : runEnd;
+        if (e > s) {
+          visit(state, s, e, TokenKind.values[kindIndex]);
+        }
+      }
+      pos = runEnd;
+    }
+    if (includePlain) {
+      final tailStart = pos < from ? from : pos;
+      if (tailStart < limit) {
+        visit(state, tailStart, limit, TokenKind.plain);
+      }
     }
   }
 

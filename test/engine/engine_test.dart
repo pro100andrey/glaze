@@ -371,7 +371,49 @@ void main() {
       expect(runs.first.kind, TokenKind.keyword);
       expect(runs.last.kind, TokenKind.comment);
     });
+
+    test('visitLineRuns clips horizontally and matches multi-level embed', () {
+      const md = '```html\n<div>\n<script>const x = 1;</script>\n</div>\n```\n';
+      final snap = markdownLanguage.highlight(md);
+      final h = Highlighter.fromString(markdownLanguage, md);
+      for (var i = 0; i < snap.lineCount; i++) {
+        final sRuns = <TokenRun>[];
+        final hRuns = <TokenRun>[];
+        snap.visitLineRuns(i, sRuns, _collectRun, includePlain: true);
+        h.visitLineRuns(i, hRuns, _collectRun, includePlain: true);
+        expect(hRuns, sRuns);
+
+        final sClip = <TokenRun>[];
+        final hClip = <TokenRun>[];
+        snap.visitLineRuns(
+          i,
+          sClip,
+          _collectRun,
+          startCol: 2,
+          endCol: 14,
+          includePlain: true,
+        );
+        h.visitLineRuns(
+          i,
+          hClip,
+          _collectRun,
+          startCol: 2,
+          endCol: 14,
+          includePlain: true,
+        );
+        expect(hClip, sClip);
+      }
+    });
   });
+}
+
+void _collectRun(
+  List<TokenRun> out,
+  int start,
+  int end,
+  TokenKind kind,
+) {
+  out.add((start: start, end: end, kind: kind));
 }
 
 final _zigDemoWords = WordTable.combine([

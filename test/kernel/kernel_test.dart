@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:glaze/glaze.dart';
 import 'package:test/test.dart';
@@ -62,6 +63,49 @@ final class _DemoBlockLexer extends Lexer {
   }
 }
 
+void _collectRun(
+  List<TokenRun> out,
+  int start,
+  int end,
+  TokenKind kind,
+) {
+  out.add((start: start, end: end, kind: kind));
+}
+
+final class _ScratchGuestLexer extends Lexer {
+  const _ScratchGuestLexer();
+
+  static const _braces = BalancedEmbedExit(openChar: 0x7B, closeChar: 0x7D);
+
+  @override
+  StateId lexLine(TokenScanner s, StateId state) {
+    final saved = s.lexerScratch;
+    s.lexerScratch = 'host';
+    while (!s.atEnd) {
+      if (s.current == 0x7B) {
+        s
+          ..emitLength(TokenKind.interpolation, 1)
+          ..embedBalanced(this, _braces);
+        if (s.current == 0x7D) {
+          s.emitLength(TokenKind.interpolation, 1);
+        }
+      } else if (s.current == 0x7D) {
+        if (s.balance()) {
+          break;
+        }
+        s.emitLength(TokenKind.punctuation, 1);
+      } else {
+        s.emitLength(TokenKind.keyword, 1);
+      }
+    }
+    if (s.lexerScratch != 'host') {
+      throw StateError('guest clobbered host lexerScratch');
+    }
+    s.lexerScratch = saved;
+    return StateId.root;
+  }
+}
+
 void main() {
   group('TokenKind and PackedToken', () {
     test('plain is index 0 and enum stays within 32 values', () {
@@ -108,6 +152,46 @@ void main() {
         const Token(TokenKind.punctuation, ')'),
         const Token(TokenKind.plain, ' rest'),
       ]);
+
+      // Zero-closure horizontal clipping via visitRuns.
+      final clipped = <TokenRun>[];
+      packed.visitRuns(11, clipped, _collectRun, startCol: 1, endCol: 8);
+      expect(clipped, [
+        (start: 1, end: 2, kind: TokenKind.keyword),
+        (start: 3, end: 4, kind: TokenKind.punctuation),
+        (start: 5, end: 6, kind: TokenKind.punctuation),
+      ]);
+      final clippedPlain = <TokenRun>[];
+      packed.visitRuns(
+        11,
+        clippedPlain,
+        _collectRun,
+        startCol: 4,
+        endCol: 9,
+        includePlain: true,
+      );
+      expect(clippedPlain, [
+        (start: 4, end: 5, kind: TokenKind.plain),
+        (start: 5, end: 6, kind: TokenKind.punctuation),
+        (start: 6, end: 9, kind: TokenKind.plain),
+      ]);
+      final emptyClip = <TokenRun>[];
+      packed.visitRuns(11, emptyClip, _collectRun, startCol: 9, endCol: 4);
+      expect(emptyClip, isEmpty);
+    });
+
+    test('TokenTable supports O(1) lookup, generate, and copyWith', () {
+      final table = TokenTable<int>(0, {TokenKind.keyword: 7});
+      expect(table[TokenKind.keyword], 7);
+      expect(table.byIndex(TokenKind.keyword.index), 7);
+      expect(table[TokenKind.string], 0);
+      final copied = table.copyWith({TokenKind.string: 9});
+      expect(copied[TokenKind.keyword], 7);
+      expect(copied[TokenKind.string], 9);
+      expect(table[TokenKind.string], 0);
+      final gen = TokenTable<int>.generate((k) => k.index + 1);
+      expect(gen[TokenKind.plain], 1);
+      expect(gen[TokenKind.comment], TokenKind.comment.index + 1);
     });
   });
 
@@ -198,12 +282,13 @@ void main() {
       final table = WordTable.combine([
         (['select'], 1),
       ], caseless: true);
-      final s = TokenScanner('Select _Bar');
+      final s = TokenScanner('Select _Bar SELECT aB_1');
       final e1 = s.scanWord();
       expect(e1, 6);
       expect(s.wordFlags & wordAllLower, 0);
       expect(s.wordFlags & wordStartsUpper, wordStartsUpper);
       expect(s.wordFlags & wordHasLower, wordHasLower);
+      expect(s.wordFoldedHash, greaterThanOrEqualTo(0));
       expect(s.lookupLastWord(table, 0, e1), 1);
 
       s.advance(7);
@@ -211,6 +296,41 @@ void main() {
       expect(e2, 11);
       expect(s.wordFlags & wordStartsUpper, wordStartsUpper);
       expect(s.wordFlags & wordHasLower, wordHasLower);
+      expect(s.wordFoldedHash, greaterThanOrEqualTo(0));
+
+      s.advance(5);
+      final e3 = s.scanWord();
+      expect(e3, 18);
+      expect(s.wordFoldedHash, greaterThanOrEqualTo(0));
+      expect(s.lookupLastWord(table, 12, e3), 1);
+
+      s.advance(7);
+      final e4 = s.scanWord();
+      expect(e4, 23);
+      expect(s.wordFoldedHash, greaterThanOrEqualTo(0));
+    });
+
+    test('bindArena writes directly and spills cleanly past capacity', () {
+      final tiny = Uint32List(4);
+      final s = TokenScanner('a b c d e f')..bindArena(tiny, 0);
+      expect(s.isInBoundArena, isTrue);
+      s
+        ..emit(TokenKind.keyword, 1)
+        ..emit(TokenKind.plain, 2)
+        ..emit(TokenKind.number, 3)
+        ..emit(TokenKind.plain, 4)
+        ..emit(TokenKind.string, 5)
+        ..emit(TokenKind.plain, 6);
+      expect(s.isInBoundArena, isFalse);
+      expect(s.packedCount, 5);
+      expect(s.packed.tokenKind(4), TokenKind.string);
+      s.unbindArena();
+    });
+
+    test('lexerScratch isolates host and nested guest frames', () {
+      final s = TokenScanner('a{b{c}d}e');
+      const _ScratchGuestLexer().lexLine(s, StateId.root);
+      expect(s.lexerScratch, isNull);
     });
 
     test('long bracket matcher avoids string allocation', () {

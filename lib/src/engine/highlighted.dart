@@ -9,6 +9,7 @@ import '../kernel/registry.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
 import '../kernel/token.dart';
+import '../source/line_index.dart';
 
 /// Immutable, isolate-transferable syntax highlighting result stored in three
 /// flat typed arrays: line start offsets, per-line token offsets, and packed
@@ -123,6 +124,63 @@ final class Highlighted {
     }
   }
 
+  /// Visits token runs on [line] clipped to `[startCol, endCol)` with a
+  /// zero-closure [visit] callback and O(log K) binary search for [startCol].
+  void visitLineRuns<S>(
+    int line,
+    S state,
+    LineRunVisitor<S> visit, {
+    int startCol = 0,
+    int? endCol,
+    bool includePlain = false,
+  }) {
+    RangeError.checkValidIndex(line, this, 'line', lineCount);
+    final start = _lineOffsets[line];
+    final end = _lineOffsets[line + 1];
+    final lineLength = _end(line) - _lineStarts[line];
+    final from = startCol < 0 ? 0 : startCol;
+    final hasEnd = endCol != null;
+    final limit = hasEnd && endCol < lineLength ? endCol : lineLength;
+    if (hasEnd && limit <= from) {
+      return;
+    }
+    var low = start;
+    if (from > 0) {
+      var high = end;
+      while (low < high) {
+        final mid = (low + high) >>> 1;
+        if ((_tokens[mid] >>> 8) > from) {
+          high = mid;
+        } else {
+          low = mid + 1;
+        }
+      }
+    }
+    var pos = low == start ? 0 : (_tokens[low - 1] >>> 8);
+    for (var i = low; i < end; i++) {
+      final word = _tokens[i];
+      final runEnd = word >>> 8;
+      if (hasEnd && pos >= limit) {
+        return;
+      }
+      final kindIndex = word & 0xFF;
+      if (kindIndex != 0 || includePlain) {
+        final s = pos < from ? from : pos;
+        final e = hasEnd && runEnd > limit ? limit : runEnd;
+        if (e > s) {
+          visit(state, s, e, TokenKind.values[kindIndex]);
+        }
+      }
+      pos = runEnd;
+    }
+    if (includePlain) {
+      final tailStart = pos < from ? from : pos;
+      if (tailStart < limit) {
+        visit(state, tailStart, limit, TokenKind.plain);
+      }
+    }
+  }
+
   /// Returns the token runs on [line] as a list of records.
   ///
   /// When [includePlain] is `false` (the default), [TokenKind.plain] spans are
@@ -168,7 +226,7 @@ Highlighted buildHighlighted(
   String source, {
   LanguageRegistry? registry,
 }) {
-  final lineStarts = _indexString(source);
+  final lineStarts = indexStringLines(source);
   final lineCount = lineStarts.length - 1;
   final lineOffsets = Int32List(lineCount + 1);
   final states = StateTable();
@@ -191,18 +249,25 @@ Highlighted buildHighlighted(
       end--;
     }
     scanner.resetRangeTrusted(source, start, end, first: line == 0);
+    if (tokens.length - total >= 64) {
+      scanner.bindArena(tokens, total);
+    }
     state = lexer.lexLine(scanner, state);
     final count = scanner.packedCount;
-    if (total + count > tokens.length) {
-      var nextSize = tokens.length * 2;
-      while (nextSize < total + count) {
-        nextSize *= 2;
-      }
-      tokens = Uint32List(nextSize)..setRange(0, total, tokens);
-    }
-    if (count > 0) {
-      scanner.copyPackedInto(tokens, total);
+    if (scanner.isInBoundArena) {
       total += count;
+    } else {
+      if (total + count > tokens.length) {
+        var nextSize = tokens.length * 2;
+        while (nextSize < total + count) {
+          nextSize *= 2;
+        }
+        tokens = Uint32List(nextSize)..setRange(0, total, tokens);
+      }
+      if (count > 0) {
+        scanner.copyPackedInto(tokens, total);
+        total += count;
+      }
     }
     if (states.wantsCollect) {
       roots[0] = state.id;
@@ -210,9 +275,12 @@ Highlighted buildHighlighted(
       state = StateId(roots[0]);
     }
   }
+  scanner.unbindArena();
   lineOffsets[lineCount] = total;
   final trimmed = total == 0
       ? Uint32List(0)
+      : total >= (tokens.length >> 1)
+      ? Uint32List.sublistView(tokens, 0, total)
       : (Uint32List(total)..setRange(0, total, tokens));
   return Highlighted._(
     text: source,
@@ -234,14 +302,14 @@ Highlighted buildHighlightedUtf8(
   Uint8List bytes, {
   LanguageRegistry? registry,
 }) {
-  if (!_isAscii(bytes)) {
+  final (lineStarts, isAscii) = indexUtf8Lines(bytes, abortOnNonAscii: true);
+  if (!isAscii) {
     return buildHighlighted(
       language,
       utf8.decode(bytes, allowMalformed: true),
       registry: registry,
     );
   }
-  final lineStarts = _indexBytes(bytes);
   final lineCount = lineStarts.length - 1;
   final lineOffsets = Int32List(lineCount + 1);
   final states = StateTable();
@@ -264,18 +332,25 @@ Highlighted buildHighlightedUtf8(
       end--;
     }
     scanner.resetAsciiBytesTrusted(bytes, start, end, first: line == 0);
+    if (tokens.length - total >= 64) {
+      scanner.bindArena(tokens, total);
+    }
     state = lexer.lexLine(scanner, state);
     final count = scanner.packedCount;
-    if (total + count > tokens.length) {
-      var nextSize = tokens.length * 2;
-      while (nextSize < total + count) {
-        nextSize *= 2;
-      }
-      tokens = Uint32List(nextSize)..setRange(0, total, tokens);
-    }
-    if (count > 0) {
-      scanner.copyPackedInto(tokens, total);
+    if (scanner.isInBoundArena) {
       total += count;
+    } else {
+      if (total + count > tokens.length) {
+        var nextSize = tokens.length * 2;
+        while (nextSize < total + count) {
+          nextSize *= 2;
+        }
+        tokens = Uint32List(nextSize)..setRange(0, total, tokens);
+      }
+      if (count > 0) {
+        scanner.copyPackedInto(tokens, total);
+        total += count;
+      }
     }
     if (states.wantsCollect) {
       roots[0] = state.id;
@@ -283,9 +358,12 @@ Highlighted buildHighlightedUtf8(
       state = StateId(roots[0]);
     }
   }
+  scanner.unbindArena();
   lineOffsets[lineCount] = total;
   final trimmed = total == 0
       ? Uint32List(0)
+      : total >= (tokens.length >> 1)
+      ? Uint32List.sublistView(tokens, 0, total)
       : (Uint32List(total)..setRange(0, total, tokens));
   return Highlighted._(
     text: null,
@@ -294,64 +372,4 @@ Highlighted buildHighlightedUtf8(
     lineOffsets: lineOffsets,
     tokens: trimmed,
   );
-}
-
-bool _isAscii(Uint8List bytes) {
-  final len = bytes.length;
-  var or = 0;
-  var i = 0;
-  final limit = len - 3;
-  while (i < limit) {
-    or |= bytes[i] | bytes[i + 1] | bytes[i + 2] | bytes[i + 3];
-    if (or >= 0x80) {
-      return false;
-    }
-    i += 4;
-  }
-  while (i < len) {
-    or |= bytes[i++];
-  }
-  return or < 0x80;
-}
-
-Int32List _indexString(String text) {
-  final length = text.length;
-  RangeError.checkValueInInterval(length, 0, 0x7FFFFFFE, 'length');
-  var cap = (length >>> 4) + 16;
-  if (cap < 16) {
-    cap = 16;
-  }
-  var buf = Int32List(cap);
-  var n = 1;
-  for (var i = 0; i < length; i++) {
-    if (text.codeUnitAt(i) == 0x0A) {
-      if (n + 1 >= buf.length) {
-        buf = Int32List(buf.length * 2)..setRange(0, n, buf);
-      }
-      buf[n++] = i + 1;
-    }
-  }
-  buf[n] = length + 1;
-  return Int32List(n + 1)..setRange(0, n + 1, buf);
-}
-
-Int32List _indexBytes(Uint8List bytes) {
-  final length = bytes.length;
-  RangeError.checkValueInInterval(length, 0, 0x7FFFFFFE, 'length');
-  var cap = (length >>> 4) + 16;
-  if (cap < 16) {
-    cap = 16;
-  }
-  var buf = Int32List(cap);
-  var n = 1;
-  for (var i = 0; i < length; i++) {
-    if (bytes[i] == 0x0A) {
-      if (n + 1 >= buf.length) {
-        buf = Int32List(buf.length * 2)..setRange(0, n, buf);
-      }
-      buf[n++] = i + 1;
-    }
-  }
-  buf[n] = length + 1;
-  return Int32List(n + 1)..setRange(0, n + 1, buf);
 }

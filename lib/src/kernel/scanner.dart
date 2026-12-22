@@ -89,6 +89,7 @@ final class TokenScanner {
     LanguageRegistry? registry,
   ]) : states = states ?? StateTable(),
        registry = registry ?? LanguageRegistry.standard {
+    _words = _ownWords;
     _setString(line, 0, line.length);
   }
 
@@ -102,8 +103,20 @@ final class TokenScanner {
   /// the same line; cleared automatically on every reset.
   Object? scratch;
 
-  /// Per-scanner reusable helper slot preserved across line resets.
-  Object? lexerScratch;
+  final _lexerPool = List<Object?>.filled(8, null);
+
+  /// Per-scanner reusable helper slot isolated by embedding depth so nested
+  /// guest lexers never clobber a host lexer's pooled helper object.
+  @pragma('vm:prefer-inline')
+  Object? get lexerScratch => _lexerPool[_embedDepth < 8 ? _embedDepth : 7];
+
+  set lexerScratch(Object? value) {
+    _lexerPool[_embedDepth < 8 ? _embedDepth : 7] = value;
+  }
+
+  /// Whether lexing is currently inside a [BalancedEmbedExit] guest frame.
+  @pragma('vm:prefer-inline')
+  bool get isBalancedGuest => _exit != null;
 
   /// When `true`, [emit], [emitLength], [emitRest], and [put] only advance
   /// [pos] without writing to the packed token buffer.
@@ -131,6 +144,7 @@ final class TokenScanner {
   String? _made;
 
   static final _emptyBytes = Uint8List(0);
+  static final _emptyWords = Uint32List(0);
 
   /// Materializes and caches the current line as a [String] when first asked.
   String get line {
@@ -234,6 +248,8 @@ final class TokenScanner {
   void _begin(bool first) {
     _first = first;
     _pos = 0;
+    _words = _ownWords;
+    _base = 0;
     _count = 0;
     scratch = null;
     _exit = null;
@@ -343,10 +359,7 @@ final class TokenScanner {
       final b = _bytes;
       final s = _start;
       while (i < len) {
-        final c = b[s + i];
-        if (c < 128
-            ? (flags[c] & mask) == 0
-            : (nonAsciiIdentFlags & mask) == 0) {
+        if ((flags[b[s + i]] & mask) == 0) {
           break;
         }
         i++;
@@ -365,18 +378,22 @@ final class TokenScanner {
     return i;
   }
 
-  /// Scans from [from] (default [pos]) while the code unit is non-ASCII or
-  /// marked `0` in [stopTable] (a 128-byte lookup table).
+  /// Scans from [from] (default [pos]) while the code unit is non-ASCII (unless
+  /// [stopNonAscii] is `true`) or marked `0` in [stopTable] (a 128-byte lookup
+  /// table).
   @pragma('vm:prefer-inline')
-  int scanOutsideTable(Uint8List stopTable, [int? from]) {
+  int scanOutsideTable(
+    Uint8List stopTable, [
+    int? from,
+    bool stopNonAscii = false,
+  ]) {
     var i = from ?? _pos;
     final len = _len;
     final s = _start;
     if (_hasBytes) {
       final b = _bytes;
       while (i < len) {
-        final c = b[s + i];
-        if (c < 128 && stopTable[c] != 0) {
+        if (stopTable[b[s + i]] != 0) {
           break;
         }
         i++;
@@ -384,12 +401,22 @@ final class TokenScanner {
       return i;
     }
     final t = _text;
-    while (i < len) {
-      final c = t.codeUnitAt(s + i);
-      if (c < 128 && stopTable[c] != 0) {
-        break;
+    if (stopNonAscii) {
+      while (i < len) {
+        final c = t.codeUnitAt(s + i);
+        if (c >= 128 || stopTable[c] != 0) {
+          break;
+        }
+        i++;
       }
-      i++;
+    } else {
+      while (i < len) {
+        final c = t.codeUnitAt(s + i);
+        if (c < 128 && stopTable[c] != 0) {
+          break;
+        }
+        i++;
+      }
     }
     return i;
   }
@@ -411,6 +438,7 @@ final class TokenScanner {
     final partMask = allowDollar ? charDollarIdentPart : charIdentPart;
     final flagsTable = asciiFlags;
     var h = 0;
+    var fh = 0;
     var wf = wordAllLower;
     var sawFirstNonPrefix = false;
     final start = _start;
@@ -429,58 +457,56 @@ final class TokenScanner {
             h = (h * 31 + c) & 0x3FFFFFFF;
             i++;
           }
-          if (i >= len) {
+          if (i >= len || (flagsTable[b[start + i]] & partMask) == 0) {
             wordHash = h;
             wordFoldedHash = h;
             wordFlags = wordAllLower | wordHasLower;
             return i;
           }
-          final next = b[start + i];
-          if (next < 128 && (flagsTable[next] & partMask) == 0) {
-            wordHash = h;
-            wordFoldedHash = h;
-            wordFlags = wordAllLower | wordHasLower;
-            return i;
-          }
+          fh = h;
           while (i < len) {
             final c = b[start + i];
-            if (c < 128 && (flagsTable[c] & partMask) == 0) {
+            if ((flagsTable[c] & partMask) == 0) {
               break;
             }
             h = (h * 31 + c) & 0x3FFFFFFF;
+            fh = (fh * 31 + foldAscii(c)) & 0x3FFFFFFF;
             i++;
           }
           wordHash = h;
-          wordFoldedHash = -1;
+          wordFoldedHash = fh;
           wordFlags = wordHasLower;
           return i;
         } else if (c0 >= 0x41 && c0 <= 0x5A) {
           h = c0;
+          fh = c0 | 0x20;
           wf = wordStartsUpper;
           i++;
           while (i < len) {
             final c = b[start + i];
-            if (c < 128 && (flagsTable[c] & partMask) == 0) {
+            if ((flagsTable[c] & partMask) == 0) {
               break;
             }
             h = (h * 31 + c) & 0x3FFFFFFF;
+            fh = (fh * 31 + foldAscii(c)) & 0x3FFFFFFF;
             if (c >= 0x61 && c <= 0x7A) {
               wf = wordStartsUpper | wordHasLower;
             }
             i++;
           }
           wordHash = h;
-          wordFoldedHash = -1;
+          wordFoldedHash = fh;
           wordFlags = wf;
           return i;
         }
       }
       while (i < len) {
         final c = b[start + i];
-        if (c < 128 && (flagsTable[c] & partMask) == 0) {
+        if ((flagsTable[c] & partMask) == 0) {
           break;
         }
         h = (h * 31 + c) & 0x3FFFFFFF;
+        fh = (fh * 31 + foldAscii(c)) & 0x3FFFFFFF;
         if (c >= 0x61 && c <= 0x7A) {
           wf |= wordHasLower;
         } else {
@@ -522,20 +548,23 @@ final class TokenScanner {
             wordFlags = wordAllLower | wordHasLower;
             return i;
           }
+          fh = h;
           while (i < len) {
             final c = t.codeUnitAt(start + i);
             if (c < 128 && (flagsTable[c] & partMask) == 0) {
               break;
             }
             h = (h * 31 + c) & 0x3FFFFFFF;
+            fh = (fh * 31 + foldAscii(c)) & 0x3FFFFFFF;
             i++;
           }
           wordHash = h;
-          wordFoldedHash = -1;
+          wordFoldedHash = fh;
           wordFlags = wordHasLower;
           return i;
         } else if (c0 >= 0x41 && c0 <= 0x5A) {
           h = c0;
+          fh = c0 | 0x20;
           wf = wordStartsUpper;
           i++;
           while (i < len) {
@@ -544,13 +573,14 @@ final class TokenScanner {
               break;
             }
             h = (h * 31 + c) & 0x3FFFFFFF;
+            fh = (fh * 31 + foldAscii(c)) & 0x3FFFFFFF;
             if (c >= 0x61 && c <= 0x7A) {
               wf = wordStartsUpper | wordHasLower;
             }
             i++;
           }
           wordHash = h;
-          wordFoldedHash = -1;
+          wordFoldedHash = fh;
           wordFlags = wf;
           return i;
         }
@@ -561,6 +591,7 @@ final class TokenScanner {
           break;
         }
         h = (h * 31 + c) & 0x3FFFFFFF;
+        fh = (fh * 31 + foldAscii(c)) & 0x3FFFFFFF;
         if (c >= 0x61 && c <= 0x7A) {
           wf |= wordHasLower;
         } else {
@@ -576,7 +607,7 @@ final class TokenScanner {
       }
     }
     wordHash = h;
-    wordFoldedHash = (wf & wordAllLower) != 0 ? h : -1;
+    wordFoldedHash = fh;
     wordFlags = wf;
     return i;
   }
@@ -911,9 +942,33 @@ final class TokenScanner {
 
   // ---- Packed token output ----
 
-  var _words = Uint32List(16);
+  var _ownWords = Uint32List(32);
+  Uint32List _words = _emptyWords;
+  var _base = 0;
   var _count = 0;
   Uint8List _asciiScratch = _emptyBytes;
+
+  /// Binds token emission directly into [arena] starting at [offset], avoiding
+  /// a post-line copy until the line either ends or spills past `arena.length`.
+  @pragma('vm:prefer-inline')
+  void bindArena(Uint32List arena, int offset) {
+    _words = arena;
+    _base = offset;
+    _count = 0;
+  }
+
+  /// Detaches any externally bound output arena, restoring the scanner's
+  /// internal token buffer.
+  @pragma('vm:prefer-inline')
+  void unbindArena() {
+    _words = _ownWords;
+    _base = 0;
+  }
+
+  /// Whether tokens for the current line are still written directly into an
+  /// externally bound arena (i.e. did not spill).
+  @pragma('vm:prefer-inline')
+  bool get isInBoundArena => !identical(_words, _ownWords);
 
   /// Returns a reusable scratch [Uint8List] of at least [minCapacity] bytes
   /// owned by this scanner for assembling multi-piece ASCII lines.
@@ -931,13 +986,17 @@ final class TokenScanner {
 
   /// Current byte size of the scanner's reusable packed token and scratch
   /// buffers.
-  int get bufferBytes => _words.lengthInBytes + _asciiScratch.lengthInBytes;
+  int get bufferBytes => _ownWords.lengthInBytes + _asciiScratch.lengthInBytes;
 
   /// Releases oversized token and scratch buffers back to their baselines.
   void trim() {
-    if (_words.length > _keptWords) {
-      _words = Uint32List(16);
-      _count = 0;
+    if (_ownWords.length > _keptWords) {
+      _ownWords = Uint32List(32);
+      if (!isInBoundArena) {
+        _words = _ownWords;
+        _base = 0;
+        _count = 0;
+      }
     }
     if (_asciiScratch.length > _keptWords) {
       _asciiScratch = _emptyBytes;
@@ -962,16 +1021,30 @@ final class TokenScanner {
     }
     final k = kind.index;
     final count = _count;
-    if (count > 0 && (_words[count - 1] & 0xFF) == k) {
-      _words[count - 1] = (end << 8) | k;
+    final base = _base;
+    if (count > 0 && (_words[base + count - 1] & 0xFF) == k) {
+      _words[base + count - 1] = (end << 8) | k;
+    } else if (base + count == _words.length) {
+      _growOrSpill(count, base, (end << 8) | k);
     } else {
-      if (count == _words.length) {
-        _words = Uint32List(count * 2)..setRange(0, count, _words);
-      }
-      _words[count] = (end << 8) | k;
+      _words[base + count] = (end << 8) | k;
       _count = count + 1;
     }
     _pos = end;
+  }
+
+  @pragma('vm:never-inline')
+  void _growOrSpill(int count, int base, int packedWord) {
+    final nextSize = count < 16 ? 32 : count * 2;
+    if (!identical(_words, _ownWords) && nextSize < _ownWords.length) {
+      _ownWords.setRange(0, count, _words, base);
+    } else {
+      _ownWords = Uint32List(nextSize)..setRange(0, count, _words, base);
+    }
+    _words = _ownWords;
+    _base = 0;
+    _words[count] = packedWord;
+    _count = count + 1;
   }
 
   /// Emits `[pos, pos + length)` as [kind].
@@ -998,7 +1071,7 @@ final class TokenScanner {
   /// plain token).
   int get packedCount {
     var count = _count;
-    if (count > 0 && (_words[count - 1] & 0xFF) == 0) {
+    if (count > 0 && (_words[_base + count - 1] & 0xFF) == 0) {
       count--;
     }
     return count;
@@ -1010,15 +1083,16 @@ final class TokenScanner {
   int copyPackedInto(Uint32List dst, int dstOffset) {
     final count = packedCount;
     final words = _words;
+    final base = _base;
     for (var i = 0; i < count; i++) {
-      dst[dstOffset + i] = words[i];
+      dst[dstOffset + i] = words[base + i];
     }
     return count;
   }
 
   /// A zero-copy [LineTokens] view over this scanner's internal buffer, valid
   /// until the next [reset], [resetRange], [resetAsciiBytes], or [emit].
-  LineTokens get packed => LineTokens(_words, 0, packedCount);
+  LineTokens get packed => LineTokens(_words, _base, packedCount);
 
   /// Materializes the current line's tokens into [Token] instances.
   List<Token> tokens() => packed.toTokens(line);
