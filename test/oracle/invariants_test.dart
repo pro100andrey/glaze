@@ -136,6 +136,20 @@ const _samples = <String, String>{
   'just':
       'set shell := ["bash", "-cu"]\n\nbuild target="all":\n'
       '  @echo "building {{target}}"\n',
+  'elixir':
+      'defmodule Demo do\n  @doc """\n  Greets.\n  """\n'
+      '  def hi(name: :world), do: "hi #{name}"\nend\n',
+  'haskell':
+      '-- | Module doc\nmodule Demo where\n{- nested {- comment -} -}\n'
+      "id' :: a -> a\nid' x = x\n",
+  'ocaml': "(** Doc *)\nlet f (x : 'a) = {raw|hello|raw}\n// F# comment\n",
+  'powershell':
+      '<# block #>\n\$x = "hi \$(1 + 2)"\n'
+      'if (\$x -eq \$null) { Write-Host ok }\n',
+  'perl': '=head1 NAME\nDemo\n=cut\nmy \$x = "hi \$y";\nFoo::bar(/abc/i);\n',
+  'r':
+      "#' Doc comment\nx <- r\"(raw\nline)\"\n"
+      'y <- data.frame(a = 1L) |> head()\n',
 };
 
 const _alphabet =
@@ -296,9 +310,9 @@ List<String> _libDartFiles() {
 }
 
 void main() {
-  test('registers all 43 built-in languages', () {
-    expect(languages.length, 43);
-    expect(LanguageRegistry.standard.all.length, 44);
+  test('registers all 49 built-in languages', () {
+    expect(languages.length, 49);
+    expect(LanguageRegistry.standard.all.length, 50);
     expect(
       {for (final l in languages) l.name},
       _samples.keys.toSet(),

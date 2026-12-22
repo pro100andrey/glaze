@@ -12,9 +12,11 @@ import 'lang/css.dart';
 import 'lang/dart.dart';
 import 'lang/diff.dart';
 import 'lang/dockerfile.dart';
+import 'lang/elixir.dart';
 import 'lang/go.dart';
 import 'lang/gomod.dart';
 import 'lang/graphql.dart';
+import 'lang/haskell.dart';
 import 'lang/hcl.dart';
 import 'lang/html.dart';
 import 'lang/ini.dart';
@@ -28,9 +30,13 @@ import 'lang/makefile.dart';
 import 'lang/markdown.dart';
 import 'lang/nix.dart';
 import 'lang/objc.dart';
+import 'lang/ocaml.dart';
+import 'lang/perl.dart';
 import 'lang/php.dart';
+import 'lang/powershell.dart';
 import 'lang/protobuf.dart';
 import 'lang/python.dart';
+import 'lang/r.dart';
 import 'lang/ruby.dart';
 import 'lang/rust.dart';
 import 'lang/scala.dart';
@@ -50,9 +56,11 @@ export 'lang/css.dart';
 export 'lang/dart.dart';
 export 'lang/diff.dart';
 export 'lang/dockerfile.dart';
+export 'lang/elixir.dart';
 export 'lang/go.dart';
 export 'lang/gomod.dart';
 export 'lang/graphql.dart';
+export 'lang/haskell.dart';
 export 'lang/hcl.dart';
 export 'lang/html.dart';
 export 'lang/ini.dart';
@@ -66,9 +74,13 @@ export 'lang/makefile.dart';
 export 'lang/markdown.dart';
 export 'lang/nix.dart';
 export 'lang/objc.dart';
+export 'lang/ocaml.dart';
+export 'lang/perl.dart';
 export 'lang/php.dart';
+export 'lang/powershell.dart';
 export 'lang/protobuf.dart';
 export 'lang/python.dart';
+export 'lang/r.dart';
 export 'lang/ruby.dart';
 export 'lang/rust.dart';
 export 'lang/scala.dart';
@@ -79,7 +91,7 @@ export 'lang/toml.dart';
 export 'lang/yaml.dart';
 export 'lang/zig.dart';
 
-/// All 43 built-in languages installed in [LanguageRegistry.standard].
+/// All 49 built-in languages installed in [LanguageRegistry.standard].
 const List<Language> languages = [
   cLanguage,
   cppLanguage,
@@ -124,4 +136,10 @@ const List<Language> languages = [
   hclLanguage,
   nixLanguage,
   justLanguage,
+  elixirLanguage,
+  haskellLanguage,
+  ocamlLanguage,
+  powershellLanguage,
+  perlLanguage,
+  rLanguage,
 ];
