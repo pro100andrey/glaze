@@ -188,8 +188,14 @@ final class EditableSourceDocument implements LineSource {
   }
 
   /// Replaces `[start, end)` with [text] and notifies registered listeners.
+  ///
+  /// Replacing an empty range with empty text changes nothing and notifies
+  /// nobody.
   void replaceRange(int start, int end, String text) {
     RangeError.checkValidRange(start, end, length);
+    if (start == end && text.isEmpty) {
+      return;
+    }
     _tree.resetTouched();
     final first = _tree.lineAt(start);
     final firstStart = _tree.lineStarted;

@@ -339,6 +339,10 @@ extension _HighlighterSlab on Highlighter {
       live.id,
     ];
     _states.collect(roots);
+    // Slots hold state ids too, and collecting has just renumbered them all.
+    final cursorVerified = _cursorVerified;
+    _clearCache();
+    _cursorVerified = cursorVerified;
     final liveId = roots.removeLast();
     _cursorState = StateId(roots.removeLast());
     for (var i = guessKeys.length - 1; i >= 0; i--) {
@@ -380,30 +384,44 @@ extension _HighlighterSlab on Highlighter {
   }
 
   void _edited(LineEdit edit) {
+    if (edit.end == edit.start && edit.inserted == 0) {
+      return;
+    }
     final wasKnown = _known;
     final kept = _store.edited(edit);
+    // States past the old frontier were lexed from an older text. Catching up
+    // may not converge on this edit's own barrier and jump over them: they have
+    // to be compared at the frontier first.
+    var pending = _barrier;
+    if (wasKnown > pending && wasKnown < _store.length - kept.moved) {
+      pending = wasKnown;
+    }
     if (_known > kept.head) {
       _known = kept.head;
     }
     var barrier = kept.barrier;
-    if (_barrier > 0 && _barrier >= kept.from) {
-      barrier = barrier > _barrier + kept.moved
-          ? barrier
-          : _barrier + kept.moved;
+    if (pending >= kept.from && pending + kept.moved > barrier) {
+      barrier = pending + kept.moved;
     }
     _barrier = barrier > _store.length ? _store.length : barrier;
+    final droppedGuesses = _dropGuesses(kept.head);
     final start = edit.start;
     if (_cursor >= start) {
       _cursor = -1;
     }
     final removed = edit.end - start;
-    if (edit.inserted == removed && removed > 0) {
+    // Lines lexed from a dropped guess stay in the cache with nothing left to
+    // correct them, so they go together with the guess.
+    if (edit.inserted == removed && removed > 0 && !droppedGuesses) {
       if (_unverifiedFrom == Highlighter._noLine) {
         final priorEnd = _peekVerifiedEndState(edit.end - 1);
-        if (priorEnd >= 0) {
+        final leaf = edit.leaf;
+        final sameLayout = leaf.removed <= 1 && leaf.added == leaf.removed;
+        if (priorEnd >= 0 && sameLayout) {
           _editVerifyLine = edit.end - 1;
           _editPriorEndState = priorEnd;
           _priorKnown = wasKnown;
+          _priorBarrier = pending;
         } else {
           _editVerifyLine = -1;
           _priorKnown = 0;
@@ -419,9 +437,7 @@ extension _HighlighterSlab on Highlighter {
       if (edit.end > _dirtyMax) {
         _dirtyMax = edit.end;
       }
-    } else if (edit.inserted == removed) {
-      _invalidateRange(start, edit.end);
-    } else {
+    } else if (edit.inserted != removed || droppedGuesses) {
       _editVerifyLine = -1;
       _priorKnown = 0;
       _invalidateRange(start, Highlighter._noLine);
@@ -432,10 +448,18 @@ extension _HighlighterSlab on Highlighter {
         _dirtyMax = start;
       }
     }
+  }
+
+  /// Drops guesses at checkpoints from [head] on and returns whether there were
+  /// any.
+  bool _dropGuesses(int head) {
     final guesses = _guesses;
-    if (guesses != null && guesses.isNotEmpty) {
-      guesses.removeWhere((k, _) => k >= kept.head);
+    if (guesses == null || guesses.isEmpty) {
+      return false;
     }
+    final before = guesses.length;
+    guesses.removeWhere((k, _) => k >= head);
+    return guesses.length < before;
   }
 }
 

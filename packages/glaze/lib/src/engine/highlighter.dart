@@ -161,6 +161,7 @@ final class Highlighter {
   int _unverifiedFrom = _noLine;
   var _dirtyMax = 0;
   var _priorKnown = 0;
+  var _priorBarrier = 0;
   var _editVerifyLine = -1;
   var _editPriorEndState = -1;
 
@@ -425,7 +426,7 @@ final class Highlighter {
             _editVerifyLine = -1;
             if (_priorKnown > _known) {
               _known = _priorKnown;
-              _barrier = 0;
+              _barrier = _priorBarrier;
             }
             _priorKnown = 0;
           } else {
@@ -458,7 +459,7 @@ final class Highlighter {
           _editVerifyLine = -1;
           if (_priorKnown > _known) {
             _known = _priorKnown;
-            _barrier = 0;
+            _barrier = _priorBarrier;
           }
           _priorKnown = 0;
         } else {
