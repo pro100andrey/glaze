@@ -1,8 +1,197 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:glaze_flutter/glaze_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// Relative luminance as WCAG 2 defines it.
+double _luminance(Color color) {
+  double linear(double v) =>
+      v <= 0.04045 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
+  return 0.2126 * linear(color.r) +
+      0.7152 * linear(color.g) +
+      0.0722 * linear(color.b);
+}
+
+double _contrast(Color a, Color b) {
+  final x = _luminance(a);
+  final y = _luminance(b);
+  return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
+}
+
+/// Every background code text can have: the fill of the row, then the
+/// selection, then the background of the span, in the order they are painted.
+Map<String, Color> _codeBackgrounds(GlazeThemeData theme) {
+  final overlays = theme.overlays;
+  final rows = <String, Color?>{
+    'no row fill': null,
+    'current line': overlays.activeLineColor,
+    'inserted fill': overlays.diffInsertedFill,
+    'deleted fill': overlays.diffDeletedFill,
+  };
+  final selections = <String, Color?>{
+    'no selection': null,
+    'selection': overlays.selectionColor,
+  };
+  final spans = <String, Color?>{
+    'no span fill': null,
+    'search match': overlays.searchMatchStyle.backgroundColor,
+    'active match': overlays.activeSearchMatchStyle.backgroundColor,
+    'matching bracket': overlays.matchingBracketStyle.backgroundColor,
+  };
+  Color over(Color? top, Color bottom) =>
+      top == null ? bottom : Color.alphaBlend(top, bottom);
+  return {
+    for (final MapEntry(key: surface, value: base) in {
+      'viewport': theme.backgroundColor,
+      'block': theme.block.backgroundColor,
+    }.entries)
+      for (final row in rows.entries)
+        for (final selection in selections.entries)
+          for (final span in spans.entries)
+            '$surface, ${row.key}, ${selection.key}, ${span.key}': over(
+              span.value,
+              over(selection.value, over(row.value, base)),
+            ),
+  };
+}
+
+void _expectCodeContrast(GlazeThemeData theme, double ratio) {
+  final colors = <String, Color>{
+    for (final kind in TokenKind.values)
+      kind.name: theme.tokens.styleFor(kind)?.color ?? theme.textStyle.color!,
+    'unmatched bracket': theme.overlays.unmatchedBracketStyle.color!,
+    for (final (i, color) in [...?theme.rainbowBrackets?.colors].indexed)
+      'bracket depth $i': color,
+  };
+  for (final MapEntry(key: where, value: background) in _codeBackgrounds(
+    theme,
+  ).entries) {
+    for (final MapEntry(key: what, value: color) in colors.entries) {
+      expect(
+        _contrast(color, background),
+        greaterThanOrEqualTo(ratio),
+        reason: '$what on $where',
+      );
+    }
+  }
+}
+
+const Map<String, GlazeThemeData> _highContrast = {
+  'highContrastDark': GlazeThemes.highContrastDark,
+  'highContrastLight': GlazeThemes.highContrastLight,
+};
+
 void main() {
+  test('eight presets under their own names are all different', () {
+    const presets = GlazeThemes.byName;
+    expect(presets, {
+      'oneDark': GlazeThemes.oneDark,
+      'githubDark': GlazeThemes.githubDark,
+      'githubLight': GlazeThemes.githubLight,
+      'vsCodeDark': GlazeThemes.vsCodeDark,
+      'vsCodeLight': GlazeThemes.vsCodeLight,
+      'sepia': GlazeThemes.sepia,
+      'highContrastDark': GlazeThemes.highContrastDark,
+      'highContrastLight': GlazeThemes.highContrastLight,
+    });
+    final names = presets.keys.toList();
+    for (var i = 0; i < names.length; i++) {
+      for (var j = i + 1; j < names.length; j++) {
+        expect(
+          presets[names[i]],
+          isNot(equals(presets[names[j]])),
+          reason: '${names[i]} and ${names[j]}',
+        );
+      }
+    }
+  });
+
+  test('contrast ratio follows the definition', () {
+    const black = Color(0xFF000000);
+    const white = Color(0xFFFFFFFF);
+    expect(_contrast(black, white), closeTo(21, 0.001));
+    expect(_contrast(const Color(0xFF777777), white), closeTo(4.48, 0.01));
+  });
+
+  for (final MapEntry(key: name, value: theme) in _highContrast.entries) {
+    test('$name keeps 7 to 1 for code under every fill', () {
+      _expectCodeContrast(theme, 7);
+    });
+
+    test('$name keeps 7 to 1 in the gutter and the header', () {
+      final gutter = theme.gutter;
+      final block = theme.block;
+      final pairs = {
+        'line number': (gutter.textStyle.color!, gutter.backgroundColor),
+        'active number': (
+          gutter.activeTextStyle.color!,
+          gutter.backgroundColor,
+        ),
+        'added mark': (gutter.addedColor, gutter.backgroundColor),
+        'deleted mark': (gutter.deletedColor, gutter.backgroundColor),
+        'header text': (
+          block.headerTextStyle.color!,
+          block.headerBackgroundColor,
+        ),
+        'header icon': (block.iconColor, block.headerBackgroundColor),
+      };
+      for (final MapEntry(key: what, value: (color, background))
+          in pairs.entries) {
+        expect(
+          _contrast(color, background),
+          greaterThanOrEqualTo(7),
+          reason: what,
+        );
+      }
+    });
+
+    test('$name marks kinds by more than color', () {
+      final tokens = theme.tokens;
+      expect(tokens.keyword?.fontWeight, FontWeight.w700);
+      expect(tokens.comment?.fontStyle, FontStyle.italic);
+      expect(tokens.docComment?.fontStyle, FontStyle.italic);
+      expect(tokens.markupLink?.decoration, TextDecoration.underline);
+      expect(
+        theme.overlays.unmatchedBracketStyle.decoration,
+        TextDecoration.underline,
+      );
+      expect(
+        theme.overlays.activeSearchMatchStyle.decoration,
+        TextDecoration.underline,
+      );
+      final search = theme.overlays.searchMatchStyle;
+      expect(search.decoration, TextDecoration.underline);
+      expect(search.decorationStyle, TextDecorationStyle.dotted);
+    });
+  }
+
+  test('sepia keeps 4.5 to 1 for code under every fill', () {
+    _expectCodeContrast(GlazeThemes.sepia, 4.5);
+    final gutter = GlazeThemes.sepia.gutter;
+    expect(
+      _contrast(gutter.textStyle.color!, gutter.backgroundColor),
+      greaterThanOrEqualTo(4.5),
+    );
+  });
+
+  test('neighbouring kinds of the new presets differ in color', () {
+    for (final theme in [GlazeThemes.sepia, ..._highContrast.values]) {
+      final tokens = theme.tokens;
+      final colors = {
+        tokens.keyword?.color,
+        tokens.type?.color,
+        tokens.function?.color,
+        tokens.string?.color,
+        tokens.number?.color,
+        tokens.comment?.color,
+        tokens.constant?.color,
+      };
+      expect(colors, hasLength(7));
+      expect(colors, isNot(contains(null)));
+    }
+  });
+
   test('toTable maps all 31 TokenKind values consistently', () {
     final table = GlazeThemes.oneDark.tokens.toTable();
     for (final kind in TokenKind.values) {
