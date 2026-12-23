@@ -151,14 +151,11 @@ final class GlazeSpanBuilder {
   final TextStyle? _ownTextStyle;
   final GlazeBracketPalette? _ownRainbowBrackets;
 
-  /// Active theme configuration.
-  ///
-  /// Throws a [StateError] for a builder made by [GlazeSpanBuilder.styles]
-  /// that was not given a theme since.
-  GlazeThemeData get theme =>
-      _theme ?? (throw StateError('This GlazeSpanBuilder has no theme.'));
+  /// Active theme configuration; `null` for a builder made by
+  /// [GlazeSpanBuilder.styles] until it is given one.
+  GlazeThemeData? get theme => _theme;
 
-  set theme(GlazeThemeData next) => _theme = next;
+  set theme(GlazeThemeData next) => updateTheme(next);
 
   TextStyle? get _textStyle {
     final current = _theme;
@@ -205,22 +202,6 @@ final class GlazeSpanBuilder {
       _cachedTokens = next.tokens;
       _table = next.tokens.toTable();
     }
-  }
-
-  TokenTable<TextStyle?> _currentTable() {
-    final current = _theme;
-    if (current == null) {
-      return _table;
-    }
-    if (!identical(current.tokens, _cachedTokens)) {
-      if (current.tokens != _cachedTokens) {
-        _cachedTokens = current.tokens;
-        _table = current.tokens.toTable();
-      } else {
-        _cachedTokens = current.tokens;
-      }
-    }
-    return _table;
   }
 
   /// Builds a [TextSpan] for [text] and its packed [tokens].
@@ -606,7 +587,7 @@ final class GlazeSpanBuilder {
     }
     final hasOverlays = overlays != null && overlays.isNotEmpty;
     final runCount = _collector.count;
-    final table = _currentTable();
+    final table = _table;
 
     // Fast path: wholly plain line without overlays or bracket coloring.
     if (runCount == 0 && !hasOverlays) {

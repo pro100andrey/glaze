@@ -40,12 +40,23 @@ void main() {
 
   test('a builder from styles has a theme only once it is given one', () {
     final builder = GlazeSpanBuilder.styles(const GlazeTokenStyles());
-    expect(() => builder.theme, throwsStateError);
+    expect(builder.theme, isNull);
     builder.updateTheme(GlazeThemes.githubDark);
     expect(builder.theme, GlazeThemes.githubDark);
     final span = builder.buildHighlightedLine(snap, 0);
     expect(
       span,
+      GlazeSpanBuilder(GlazeThemes.githubDark).buildHighlightedLine(snap, 0),
+    );
+  });
+
+  test('setting the theme changes the token styles of the next line', () {
+    final builder = GlazeSpanBuilder(GlazeThemes.oneDark)
+      ..buildHighlightedLine(snap, 0)
+      ..theme = GlazeThemes.githubDark;
+    expect(builder.theme, GlazeThemes.githubDark);
+    expect(
+      builder.buildHighlightedLine(snap, 0),
       GlazeSpanBuilder(GlazeThemes.githubDark).buildHighlightedLine(snap, 0),
     );
   });
