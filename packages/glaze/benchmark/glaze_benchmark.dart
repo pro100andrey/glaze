@@ -94,6 +94,10 @@ void main() {
   final mdText = repeatToLines(mdChunk, _targetLines);
   final graphqlText = repeatToLines(graphqlChunk, _targetLines);
   final makeText = repeatToLines(makeChunk, _targetLines);
+  final solidityText = repeatToLines(solidityChunk, _targetLines);
+  final juliaText = repeatToLines(juliaChunk, _targetLines);
+  final clojureText = repeatToLines(clojureChunk, _targetLines);
+  final erlangText = repeatToLines(erlangChunk, _targetLines);
   // No `*/` is left, so every line stays inside the comment.
   final unclosedText = '/*\n${dartText.replaceAll('*/', '* ')}';
 
@@ -182,6 +186,34 @@ void main() {
       _targetLines,
       makeText.length,
       () => makefileLanguage.highlight(makeText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
+    ),
+    _measure(
+      'solidity batch highlight',
+      _targetLines,
+      solidityText.length,
+      () => solidityLanguage.highlight(solidityText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
+    ),
+    _measure(
+      'julia batch highlight',
+      _targetLines,
+      juliaText.length,
+      () => juliaLanguage.highlight(juliaText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
+    ),
+    _measure(
+      'clojure batch highlight',
+      _targetLines,
+      clojureText.length,
+      () => clojureLanguage.highlight(clojureText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
+    ),
+    _measure(
+      'erlang batch highlight',
+      _targetLines,
+      erlangText.length,
+      () => erlangLanguage.highlight(erlangText).runCount,
       minLinesPerMs: _minGuardLinesPerMs,
     ),
     _measure(

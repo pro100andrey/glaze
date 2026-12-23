@@ -146,3 +146,135 @@ const cssChunk = '''
 
 :root { --gap: 8px; }
 ''';
+
+/// Solidity.
+const solidityChunk = '''
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+
+/// @title A vault
+/** @dev More. */
+contract Vault is ERC20, Ownable {
+    using SafeERC20 for IERC20;
+
+    mapping(address => uint256) public balances;
+    bytes32 private constant SALT = keccak256(unicode"héllo");
+    bytes data = hex"deadbeef";
+
+    event Deposit(address indexed from, uint256 amount);
+    error TooSmall(uint256 min);
+
+    modifier onlyHolder() { require(balances[msg.sender] > 0, 'no funds'); _; }
+
+    constructor() ERC20("Vault", "VLT") Ownable(msg.sender) {}
+
+    function deposit() external payable {
+        if (msg.value < 1 ether) revert TooSmall(1_000 gwei);
+        balances[msg.sender] += msg.value;
+        emit Deposit(msg.sender, msg.value);
+        Token t = new Token(address(this), block.timestamp + 2 days, 0xdEaD, 1e18);
+        assembly { let x := sload(0x0) }
+    }
+}
+''';
+
+/// Julia.
+const juliaChunk = r'''
+#!/usr/bin/env julia
+#= outer #= inner =#
+still comment =#
+module Shapes
+using LinearAlgebra: norm
+export Circle, area!
+
+"""
+Docstring with $x and `code`.
+"""
+abstract type Shape end
+struct Circle{T<:Real} <: Shape
+    r::T
+end
+const UNIT = Circle(1.0)
+area(c::Circle) = π * c.r^2
+function area!(out, shapes; scale=2im)
+    for (i, s) in enumerate(shapes)
+        out[i] = area(s) * scale
+    end
+    A = out'; b = A' * A'
+    c = 'a'; d = '\n'; e = ['x':'z'; 'q']
+    @printf("total %.2f: %s $(sum(out) + length("a)")) %d\n", out[end])
+    r = r"\d+"i; w = raw"c:\n $x"; v = v"1.2.3"
+    run(`echo $b $(UNIT.r)`)
+    x != 0x1F && y ≤ 1_000 && return :done
+    Dict(:a => nothing, :b => [1:end], c => x ? y : z)
+    sum.(out) .|> sqrt, 2x, 1.5e-3, 1f0, α′ + ∇f(x)
+end
+end # module
+''';
+
+/// Clojure.
+const clojureChunk = r'''
+(ns my.app.core
+  "Docs over
+  two lines with \" quote."
+  (:require [clojure.string :as str]
+            [my.db :refer [query]]))
+
+;; A comment
+(def ^:private limit 0xFF)
+(def chars [\a \newline \u0041 \( \" \;])
+(def re #"\d+\.\d*")
+
+(defrecord User [id name])
+
+(defn greet
+  "Says hi."
+  [{:keys [::user/name] :as u} & more]
+  (let [s (str/join ", " more)
+        n (count s)]
+    (when-not (nil? name)
+      (println "hi" name (.toUpperCase s) (String/valueOf 1/2) -3.5M))
+    #_(println "gone"
+        {:a [1 2 ";)"]})
+    #_ :x
+    (map #(inc %1) `(a ~b ~@c))
+    @state #'greet '(1 2) ##Inf #{1} #inst "2026" #?(:clj 1 :cljs 2)
+    (-> s str/trim (.length))
+    [true false nil]))
+''';
+
+/// Erlang.
+const erlangChunk = r'''
+%%% @author me
+%%% Module text.
+-module(shapes).
+-behaviour(gen_server).
+-export([start_link/0, area/1]).
+-include_lib("kernel/include/logger.hrl").
+-define(SIZE, 16#FF).
+-record(circle, {r = 1.0 :: float()}).
+-moduledoc """
+Docs with "quotes".
+""".
+
+%% @doc Computes the area.
+%% Over two lines.
+-spec area(#circle{}) -> float().
+area(#circle{r = R}) when R > 0 ->
+    math:pi() * R * R;   % trailing
+area(_Other) ->
+    erlang:error({badarg, ?MODULE, ?SIZE, 'Quoted Atom', $a, $\n, $%, $"}).
+
+handle_call({get, Key}, _From, State = #{}) ->
+    Value = maps:get(Key, State, undefined),
+    Bin = <<"bin", Value:8/unsigned>>,
+    Fun = fun lists:reverse/1,
+    F2 = fun(X) when is_atom(X) andalso X =/= ok -> X end,
+    io:format("~p ~s~n", [Bin, State#circle.r]),
+    Text = """
+    hello "world"
+    """,
+    {reply, ok, State}.
+''';
