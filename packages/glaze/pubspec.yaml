@@ -1,6 +1,6 @@
 name: glaze
 description: >-
-  Fast incremental syntax highlighting in pure Dart: 59 languages, no
+  Fast incremental syntax highlighting in pure Dart: 67 languages, no
   dependencies, no regular expressions. Works on the VM, AOT, JavaScript, and
   WebAssembly.
 version: 0.1.0

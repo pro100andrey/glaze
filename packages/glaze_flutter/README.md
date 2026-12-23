@@ -1,23 +1,33 @@
 # glaze_flutter
 
-Code blocks, a virtualized code viewer, a highlighting `TextField` controller,
-search, and themes for Flutter, built on [`glaze`][glaze]: 59 languages, pure
-Dart, no regular expressions.
+Code blocks, a virtualized code viewer, a code editor, search, and themes for
+Flutter, built on [`glaze`][glaze]: 67 languages, pure Dart, no regular
+expressions.
 
-![Code viewer with search and bracket colors](doc/images/code_view.png)
+![Code viewer with search and bracket colors](https://raw.githubusercontent.com/pro100andrey/glaze/main/packages/glaze_flutter/doc/images/code_view.png)
 
 - **Large files.** `GlazeCodeView` builds and highlights visible lines only, so
   100,000 lines scroll like 100.
+- **Editor.** `GlazeCodeField` has line numbers, bracket completion and
+  matching, and keys for indent and comments.
 - **Live text.** Typing and streamed answers re-highlight only what changed.
 - **Search.** Matches in the text, next and previous, scroll to match.
 - **Diffs.** Line colors, two columns of line numbers, and `+` / `−` marks.
-- **Themes.** Seven presets, or yours as a `ThemeExtension`.
+- **Themes.** Eight presets, VS Code color themes, or yours as a
+  `ThemeExtension`.
 - **All platforms.** Android, iOS, web, Windows, macOS, and Linux.
 
 ## Getting started
 
 ```console
 flutter pub add glaze_flutter
+```
+
+Or in `pubspec.yaml`:
+
+```yaml
+dependencies:
+  glaze_flutter: ^0.2.0
 ```
 
 ```dart
@@ -29,14 +39,15 @@ const block = GlazeCodeBlock(
 );
 ```
 
-![Code blocks in four languages and themes](doc/images/code_blocks.png)
+![Code blocks in four languages and themes](https://raw.githubusercontent.com/pro100andrey/glaze/main/packages/glaze_flutter/doc/images/code_blocks.png)
 
 | To show | Use |
 | --- | --- |
 | a short snippet in text | `GlazeText` |
 | a framed block with a copy button | `GlazeCodeBlock` |
 | a whole file | `GlazeCodeView`, or `SliverGlazeCode` in your scroll view |
-| a text field with highlighting | `GlazeEditingController` |
+| code to edit | `GlazeCodeField` |
+| highlighting in your own `TextField` | `GlazeEditingController` |
 | text that arrives in chunks | `GlazeStreamController` |
 
 Give a widget that takes text a `language`, a file `path`, or a Markdown `fence`
@@ -83,18 +94,44 @@ void find() => search
 
 ## Edit
 
-`GlazeEditingController` is a `TextEditingController`, so any `TextField` works:
+![A code editor with line numbers, a marked bracket pair, and a wrapped line](https://raw.githubusercontent.com/pro100andrey/glaze/main/packages/glaze_flutter/doc/images/code_field.png)
+
+```dart
+import 'package:flutter/widgets.dart';
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+final controller = GlazeEditingController(
+  text: 'void main() {\n  print("hi");\n}\n',
+  language: dartLanguage,
+);
+
+Widget editor() => GlazeCodeField(controller: controller, expands: true);
+```
+
+`controller.text` is the code; dispose the controller when you are done. It
+completes brackets and quotes, indents new lines, marks the matching bracket,
+and, in a long text, colors the lines around the visible ones. To know before
+you choose it:
+
+- Tab indents and Ctrl+/ (Cmd+/ on Apple) comments. To leave the field with the
+  keyboard, press Escape and then Tab.
+- Like a `TextField`, it needs a `Material` above it.
+- There is no `tabSize`, and no one-line field (`maxLines: 1`).
+- Your `inputFormatters` see a change before the typing formatter does.
+- Fields that share one controller color everything between what they show.
+
+In your own `TextField`, use the controller alone, or add the same
+[typing and line commands](doc/guide.md#your-own-textfield):
 
 ```dart
 import 'package:glaze_flutter/glaze_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
-final controller = GlazeEditingController(
-  text: 'final greeting = "hi";',
-  language: dartLanguage,
+Widget plainEditor(GlazeEditingController controller) => TextField(
+  controller: controller,
+  maxLines: null,
+  inputFormatters: [GlazeTypingFormatter(controller)],
 );
-
-Widget editor() => TextField(controller: controller, maxLines: null);
 ```
 
 ## Stream
@@ -114,7 +151,7 @@ void onChunk(String chunk) => stream.append(chunk);
 
 ## Show a diff
 
-![A diff with two columns of line numbers](doc/images/diff.png)
+![A diff with two columns of line numbers](https://raw.githubusercontent.com/pro100andrey/glaze/main/packages/glaze_flutter/doc/images/diff.png)
 
 ```dart
 import 'package:flutter/widgets.dart';
@@ -169,14 +206,29 @@ Widget themed(BuildContext context, Widget child) => GlazeTheme(
 );
 ```
 
-Presets: `dark`, `light`, `oneDark`, `githubDark`, `githubLight`, `vsCodeDark`,
-and `vsCodeLight`. `GlazeText`, `GlazeCodeBlock`, `GlazeCodeView`, and
-`SliverGlazeCode` have a `theme` parameter, too. The
-[guide](doc/guide.md#your-own-theme) shows how to build your own.
+Eight presets: `oneDark`, `githubDark`, `githubLight`, `vsCodeDark`,
+`vsCodeLight`, `sepia`, `highContrastDark`, and `highContrastLight`. `dark` and
+`light` stand for two of them, and `GlazeThemes.byName` lists all.
+`GlazeText`, `GlazeCodeBlock`, `GlazeCodeView`, `SliverGlazeCode`, and
+`GlazeCodeField` have a `theme` parameter, too.
+
+![Sepia, two high-contrast presets, and an imported VS Code theme](https://raw.githubusercontent.com/pro100andrey/glaze/main/packages/glaze_flutter/doc/images/themes.png)
+
+`parseVsCodeTheme` reads the text of a VS Code color theme. All keywords get one
+color, since there is one kind of keyword:
+
+```dart
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+GlazeThemeData imported(String json) => parseVsCodeTheme(json);
+```
+
+The [guide](doc/guide.md#your-own-theme) shows how to build your own.
 
 ## More
 
-- [Guide](doc/guide.md): themes, selection, controllers, and behavior to know.
+- [Guide](doc/guide.md): editing, token taps, tabs, themes, HTML, and behavior
+  to know.
 - [Example](example/main.dart): an app with all of the above.
 - [Issues](https://github.com/pro100andrey/glaze/issues): bugs and requests.
 

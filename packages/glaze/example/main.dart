@@ -1,11 +1,15 @@
 /// Minimal example showing batch snapshots, zero-closure horizontal clipping,
-/// live incremental editing, and `TokenTable` lookup in `glaze`.
+/// live incremental editing, `TokenTable` lookup, language detection, HTML
+/// output, and a language described by data in `glaze`.
 library;
 
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:glaze/detect.dart';
 import 'package:glaze/glaze.dart';
+import 'package:glaze/html.dart';
+import 'package:glaze/lexer.dart';
 
 final _ansiColors = TokenTable<String>(
   '',
@@ -35,6 +39,14 @@ void _printSpan(_RunPrinter state, int start, int end, TokenKind kind) {
     state.out.write('\x1B[${code}m$slice\x1B[0m');
   }
 }
+
+final Language _demoLanguage = DataLexer(
+  words: {
+    TokenKind.keyword: ['let', 'show'],
+  },
+  lineComments: ['--'],
+  strings: [const StringDelimiter("'")],
+).toLanguage(name: 'demo', extensions: ['demo']);
 
 void main() {
   const sample = '''
@@ -73,4 +85,15 @@ final count = 55;
     'isCaughtUp=${live.isCaughtUp}',
   );
   live.dispose();
+
+  // 4. The language of a text without a name, or `null` when unsure.
+  final found = detectLanguage('SELECT name FROM users WHERE id = 1;');
+  // 5. HTML with a class for each token kind.
+  stdout
+    ..writeln('Detected: ${found?.language.name}')
+    ..writeln(renderHtml(snapshot, endLine: 2));
+
+  // 6. A language described by data.
+  final demo = _demoLanguage.highlight("let x = 'hi' -- greet");
+  stdout.writeln(demo.runsOf(0).map((run) => run.kind.name).join(' '));
 }

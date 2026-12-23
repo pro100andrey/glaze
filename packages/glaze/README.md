@@ -1,27 +1,36 @@
 # glaze
 
-Fast syntax highlighting in pure Dart: 59 languages, incremental, no
+Fast syntax highlighting in pure Dart: 67 languages, incremental, no
 dependencies.
 
 ![Code blocks in four languages and themes][blocks]
 
 - **Fast.** Highlights millions of lines per second on one core; see
   [Benchmarks](#benchmarks).
-- **Incremental.** An edit re-lexes only the lines it affects. Scrolling and
-  typing in a file of 100,000 lines cost the same as in a short one.
+- **Incremental.** An edit re-lexes only the lines it affects. Highlighting a
+  scroll or an edit in a file of 100,000 lines costs the same as in a short one.
 - **Runs everywhere.** Dart VM, AOT, JavaScript, and WebAssembly. No runtime
   dependencies and no regular expressions.
 - **Accurate.** Nested languages (Markdown fences, `<script>` and `<style>`,
   JSX, string interpolation, heredocs), multi-line strings and comments.
 - **UI-agnostic.** You get token kinds and offsets, and decide how to draw them.
+- **HTML and detection.** Two extra libraries write HTML and guess the
+  language of a text.
 
-For Flutter widgets, themes, an editing controller, and search, use
+For Flutter widgets, themes, a code editor, and search, use
 [`glaze_flutter`][flutter], which is built on this package.
 
 ## Getting started
 
 ```console
 dart pub add glaze
+```
+
+Or in `pubspec.yaml`:
+
+```yaml
+dependencies:
+  glaze: ^0.2.0
 ```
 
 Highlight a string and read the runs of each line:
@@ -64,6 +73,22 @@ void main() {
   print(languages.named('unknown').name); // text
 }
 ```
+
+When neither the name nor the first line says it, `detectLanguage` judges the
+text itself:
+
+```dart
+import 'package:glaze/detect.dart';
+
+void main() {
+  final found = detectLanguage('def greet(name):\n    print(f"hi {name}")\n');
+  print(found?.language.name); // python
+  print(found?.method.name); // content
+}
+```
+
+It is a guess: it answers `null` when nothing fits or two languages fit about
+as well. Pass `fileName` when you have one.
 
 ## Large files
 
@@ -144,24 +169,46 @@ void main() {
 In a hot loop use `visitLineRuns` instead of `forEachRun`: it takes a static
 function and your own state, so it allocates no closure.
 
+## HTML
+
+```dart
+import 'package:glaze/glaze.dart';
+import 'package:glaze/html.dart';
+
+void main() {
+  final code = dartLanguage.highlight('final x = 1;');
+  print('<pre class="glz">\n${renderHtml(code)}</pre>');
+}
+```
+
+Each run is a `span` with a class such as `glz-keyword`, or with an inline
+style if you pass `styles`. `writeHtml` writes a range of lines to a
+`StringSink`. The `pre` element is yours, and there are no rainbow brackets.
+[`glaze_flutter`][flutter] turns its themes into the stylesheet.
+
 ## Languages
 
-59, and `Language.plain` for text without highlighting:
+67 languages, and `Language.plain` for text without highlighting:
 
 - **Systems & Core**: `c`, `cpp`, `csharp`, `java`, `kotlin`, `groovy`,
   `swift`, `dart`, `javascript`, `typescript`, `tsx`, `rust`, `go`, `gomod`,
-  `python`, `zig`, `objc`, `scala`, `glsl`, `wgsl`
+  `python`, `zig`, `objc`, `scala`, `solidity`, `glsl`, `wgsl`
 - **Functional & Scripting**: `ruby`, `lua`, `bash`, `elixir`, `haskell`,
-  `ocaml`, `fsharp`, `reason`, `powershell`, `perl`, `r`
+  `ocaml`, `fsharp`, `reason`, `powershell`, `perl`, `r`, `julia`, `clojure`,
+  `erlang`, `batch`
 - **Data, API & Infrastructure**: `json`, `yaml`, `toml`, `ini`, `dotenv`,
-  `sql`, `protobuf`, `graphql`, `hcl`, `nix`, `just`
+  `sql`, `protobuf`, `graphql`, `hcl`, `nix`, `just`, `nginx`
 - **Low-level & Diff**: `assembly`, `ld`, `diff`
 - **Web, Markup, Build & Diagnostics**: `css`, `scss` (with Less), `html`,
   `php`, `vue`, `svelte` (with Astro), `cmake`, `dockerfile`, `makefile`,
-  `meson`, `markdown`, `http`, `log`, `gitignore` (with `.gitattributes` &
-  `CODEOWNERS`)
+  `meson`, `markdown`, `latex`, `http`, `log`, `gitignore` (with
+  `.gitattributes` & `CODEOWNERS`)
+- **Any other code**: `generic` colors comments, strings, numbers, and common
+  keywords
 
-Something missing? A lexer is one class; see
+Each one also says its comment markers, brackets, and quotes in
+`Language.editing`. Something missing? Describe a language by data with
+`DataLexer`, or write a lexer; see
 [Custom languages](doc/custom_languages.md).
 
 ## Benchmarks

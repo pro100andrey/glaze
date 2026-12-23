@@ -6,7 +6,7 @@ void main() {
 }
 
 /// Interactive demo showcasing `GlazeText`, `GlazeCodeBlock`, `GlazeCodeView`,
-/// `GlazeSearchController`, `GlazeStreamController`, and
+/// `GlazeSearchController`, `GlazeStreamController`, `GlazeCodeField`, and
 /// `GlazeEditingController`.
 final class GlazeExampleApp extends StatefulWidget {
   /// Creates the example app.
@@ -18,6 +18,7 @@ final class GlazeExampleApp extends StatefulWidget {
 
 class _GlazeExampleAppState extends State<GlazeExampleApp> {
   var _dark = true;
+  var _tapped = 'Tap a token of the large file';
   final _search = GlazeSearchController();
   final _stream = GlazeStreamController(
     fence: 'dart',
@@ -87,12 +88,17 @@ class _GlazeExampleAppState extends State<GlazeExampleApp> {
               GlazeCodeBlock(
                 streamController: _stream,
                 showLineNumbers: true,
+                tabSize: 4,
               ),
-              TextField(controller: _editing, maxLines: 4),
+              GlazeCodeField(controller: _editing, maxLines: 6),
+              Text(_tapped),
               Expanded(
                 child: GlazeCodeView.highlighted(
                   _largeSnapshot,
                   searchController: _search,
+                  onTokenTap: (token) => setState(
+                    () => _tapped = '${token.kind.name}: ${token.text}',
+                  ),
                 ),
               ),
             ],
