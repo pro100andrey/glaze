@@ -331,6 +331,19 @@ void main() {
     });
   });
 
+  group('Kotlin shebang', () {
+    const bang = '#!/usr/bin/env kotlin';
+
+    test('is a comment on the first line only', () {
+      expect(_of('kotlin', TokenKind.comment, '$bang\nval a = 1'), [bang]);
+      expect(_of('kotlin', TokenKind.comment, 'a()\n$bang', 1), isEmpty);
+    });
+
+    test('skipLine agrees', () {
+      _fuzz('kotlin', const ['#!', '#', '!', '/', '*', '"', ' ', 'a', '\n']);
+    });
+  });
+
   group('C++ modules', () {
     test('module and import start a directive', () {
       const keywords = {

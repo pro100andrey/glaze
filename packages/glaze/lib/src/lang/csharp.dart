@@ -60,7 +60,7 @@ final class _CSharpLexer extends CFamilyLexer {
         rawTriples: true,
         csharpStrings: true,
         preprocessor: true,
-        shebang: true,
+        firstLineShebang: true,
       );
 
   @override

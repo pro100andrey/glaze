@@ -123,6 +123,7 @@ abstract base class CFamilyLexer extends Lexer {
     this.hashMacros = false,
     this.includes = false,
     this.shebang = false,
+    this.firstLineShebang = false,
     this.cppRawStrings = false,
     this.lineContinuation = false,
     this.cppAttributes = false,
@@ -171,8 +172,12 @@ abstract base class CFamilyLexer extends Lexer {
   /// Whether `#include <header>` highlights the header as a string.
   final bool includes;
 
-  /// Whether `#!` on line 0 is a comment.
+  /// Whether `#!` at the start of a line outside any other construct is a
+  /// comment, as a script in a fenced block begins below the first line.
   final bool shebang;
+
+  /// Whether `#!` is a comment on the first line of the source only.
+  final bool firstLineShebang;
 
   /// Whether C++ `R"delim(...)delim"` raw strings are enabled.
   final bool cppRawStrings;
@@ -225,9 +230,7 @@ abstract base class CFamilyLexer extends Lexer {
     var frame = start;
     if (frame == null &&
         s.pos == 0 &&
-        shebang &&
-        // C# takes it on the first line of the file only.
-        (!csharpStrings || s.isFirstLine) &&
+        (shebang || firstLineShebang && s.isFirstLine) &&
         s.current == chHash &&
         s.peek(1) == chBang) {
       s.emitRest(TokenKind.comment);

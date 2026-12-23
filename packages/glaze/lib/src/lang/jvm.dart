@@ -16,7 +16,7 @@ const javaLanguage = Language(
 );
 
 /// Kotlin: nested block comments, soft keywords, raw triple-quoted strings,
-/// and `$name`/`${code}` string templates.
+/// `$name`/`${code}` string templates, and the `#!` first line of a script.
 const kotlinLanguage = Language(
   name: 'kotlin',
   aliases: ['kt', 'kts'],
@@ -143,6 +143,7 @@ final class _KotlinLexer extends CFamilyLexer {
         tripleQuotes: true,
         rawTriples: true,
         annotations: true,
+        firstLineShebang: true,
       );
 
   @override
