@@ -278,3 +278,121 @@ handle_call({get, Key}, _From, State = #{}) ->
     """,
     {reply, ok, State}.
 ''';
+
+/// LaTeX.
+const latexChunk = r'''
+\documentclass[11pt,a4paper]{article}
+\usepackage{amsmath,graphicx}
+% A comment with 50% in it.
+\newcommand{\R}{\mathbb{R}}
+
+\begin{document}
+\section{Areas of \emph{plane} shapes}\label{sec:areas}
+The area of a circle with radius $r$ is $\pi r^2$, see~\cite{euclid} and
+Section~\ref{sec:areas}. It costs 5\% more than $$ A = a \times b $$ here.
+
+\begin{equation*}
+  A = \int_0^r 2 \pi x \, dx = \frac{\pi r^2}{1} \text{ for all } r \in \R
+\end{equation*}
+
+\begin{itemize}
+  \item[first] The \textbf{first} item with \verb|a$b%c| in it.
+  \item The second item, \url{https://example.com/a%20b}.
+\end{itemize}
+
+\begin{lstlisting}[language=Python]
+def area(r):  # not LaTeX: $ % \foo
+    return 3.14 * r * r
+\end{lstlisting}
+
+\begin{figure}[ht]
+  \includegraphics[width=0.8\textwidth]{figures/circle}
+  \caption{A circle.}
+\end{figure}
+\end{document}
+''';
+
+/// nginx.
+const nginxChunk = r'''
+# The main server.
+user www-data;
+worker_processes auto;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    log_format main '$remote_addr - $remote_user [$time_local] '
+                    '"$request" $status $body_bytes_sent';
+    client_max_body_size 10m;
+    keepalive_timeout 65s;
+    gzip on;
+
+    upstream backend {
+        server 127.0.0.1:8080 weight=5;
+        server unix:/run/app.sock backup;
+    }
+
+    server {
+        listen 443 ssl;
+        server_name example.com ~^(?<sub>.+)\.example\.org$;
+        root /var/www/html;
+
+        location = /health { return 204; }
+        location ~* \.(png|jpg|css|js)$ {
+            expires 30d;
+            access_log off;
+        }
+        location / {
+            if ($http_user_agent ~* (bot|crawler)) {
+                return 403;
+            }
+            proxy_set_header Host $host;
+            proxy_pass http://${backend}$request_uri;
+        }
+        location /lua {
+            content_by_lua_block {
+                local name = ngx.var.arg_name or "world" -- default }
+                ngx.say("hello {", name, "}")
+            }
+        }
+    }
+}
+''';
+
+/// Batch.
+const batchChunk = r'''
+@echo off
+setlocal EnableDelayedExpansion
+rem Build the project and copy the output.
+:: Usage: build.bat [config]
+
+set "CONFIG=%~1"
+if "%CONFIG%"=="" set CONFIG=Release
+set "OUT=%~dp0out\%CONFIG%"
+set /a COUNT=0
+
+if not exist "%OUT%" mkdir "%OUT%" >nul 2>&1
+for /f "tokens=1,2 delims== " %%a in ('type settings.ini') do (
+    set "KEY_%%a=%%b"
+    set /a COUNT+=1
+)
+for %%f in (src\*.c) do call :compile "%%~nxf"
+echo Compiled !COUNT! files to %OUT% ^
+  and more
+
+if errorlevel 1 (
+    echo Build failed with %errorlevel% 1>&2
+    exit /b 1
+) else (
+    goto :done
+)
+
+:compile
+cl /nologo /c "src\%~1" /Fo"%OUT%\%~n1.obj" || exit /b 1
+exit /b 0
+
+:done
+endlocal
+''';
