@@ -529,7 +529,7 @@ void main() {
           ),
         ),
       );
-      final controller = _controller('f(x)', theme: theme as GlazeThemeData);
+      final controller = _controller('f(x)', theme: theme);
       final search = GlazeSearchController()..attachSource(controller.document);
       addTearDown(search.dispose);
       controller

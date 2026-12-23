@@ -9,7 +9,7 @@ void main() {
   test('a builder from styles builds what a builder from a theme does', () {
     final theme = GlazeThemes.oneDark.copyWith(
       rainbowBrackets: GlazeBracketPalette.dark,
-    ) as GlazeThemeData;
+    );
     final styles = GlazeSpanBuilder.styles(
       theme.tokens,
       textStyle: theme.textStyle,
