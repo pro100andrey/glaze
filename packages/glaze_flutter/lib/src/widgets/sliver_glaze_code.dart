@@ -27,6 +27,8 @@ import '../theme/glaze_theme_data.dart';
 import 'glaze_code_view_controller.dart';
 import 'glaze_line.dart';
 import 'glaze_line_decoration.dart';
+import 'glaze_token.dart';
+import 'token_tap.dart';
 
 /// Reusable virtualized sliver rendering lines from at most one source:
 /// `code`, `utf8Bytes`, `highlighted`, `highlighter`, or `streamController`.
@@ -56,6 +58,7 @@ final class SliverGlazeCode extends StatefulWidget {
     this.overlaysForLine,
     this.lineDecorationOf,
     this.onLineTap,
+    this.onTokenTap,
     this.checkpointsPerFrame = 8,
     this.metricsController,
     super.key,
@@ -86,6 +89,7 @@ final class SliverGlazeCode extends StatefulWidget {
     this.overlaysForLine,
     this.lineDecorationOf,
     this.onLineTap,
+    this.onTokenTap,
     this.checkpointsPerFrame = 8,
     this.metricsController,
     super.key,
@@ -115,6 +119,7 @@ final class SliverGlazeCode extends StatefulWidget {
     this.overlaysForLine,
     this.lineDecorationOf,
     this.onLineTap,
+    this.onTokenTap,
     this.checkpointsPerFrame = 8,
     this.metricsController,
     super.key,
@@ -144,6 +149,7 @@ final class SliverGlazeCode extends StatefulWidget {
     this.overlaysForLine,
     this.lineDecorationOf,
     this.onLineTap,
+    this.onTokenTap,
     this.checkpointsPerFrame = 8,
     this.metricsController,
     super.key,
@@ -177,6 +183,7 @@ final class SliverGlazeCode extends StatefulWidget {
     this.overlaysForLine,
     this.lineDecorationOf,
     this.onLineTap,
+    this.onTokenTap,
     this.checkpointsPerFrame = 8,
     this.metricsController,
     super.key,
@@ -255,6 +262,12 @@ final class SliverGlazeCode extends StatefulWidget {
 
   /// Optional callback invoked when a line number in the gutter is tapped.
   final ValueChanged<int>? onLineTap;
+
+  /// Optional callback invoked when a token of the code is tapped.
+  ///
+  /// A drag, a long press, and a tap beside the text do not call it. Each tap
+  /// of a double tap does. A tap detector around the view gets the tap too.
+  final ValueChanged<GlazeToken>? onTokenTap;
 
   /// Checkpoints caught up per frame when running an internal [Highlighter].
   final int checkpointsPerFrame;
@@ -589,6 +602,18 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
     return _ownedHighlighter!.lineLength(line);
   }
 
+  void _handleTokenTap(int line, int column) {
+    final token = glazeTokenAt(
+      line,
+      column,
+      highlighted: widget.highlighted,
+      highlighter: _activeHighlighter,
+    );
+    if (token != null) {
+      widget.onTokenTap?.call(token);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = widget.theme ?? GlazeTheme.of(context);
@@ -643,6 +668,7 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
     final shift = widget.horizontalOffset;
     final onTap = widget.onLineTap;
     final decorationOf = widget.lineDecorationOf;
+    final onToken = widget.onTokenTap == null ? null : _handleTokenTap;
     final bracketsEnabled =
         (widget.rainbowBrackets ?? theme.rainbowBrackets != null) &&
         theme.rainbowBrackets != null;
@@ -766,6 +792,13 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
         selectionController: widget.selectionController,
         selectionColor: theme.overlays.selectionColor,
       );
+      if (onToken != null) {
+        codeWidget = GlazeTokenTapTarget(
+          line: index,
+          onTap: onToken,
+          child: codeWidget,
+        );
+      }
       if (shift != null && !widget.softWrap) {
         codeWidget = GlazeHorizontalShift(offset: shift, child: codeWidget);
       }

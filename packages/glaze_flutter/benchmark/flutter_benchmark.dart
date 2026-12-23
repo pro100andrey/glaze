@@ -163,4 +163,78 @@ void main() {
       '  code block 300 chunks:     ${streamMs.toStringAsFixed(2)} ms',
     );
   });
+
+  testWidgets('GlazeEditingController layout with a range of colors', (
+    tester,
+  ) async {
+    final buf = StringBuffer();
+    for (var i = 0; i < 10000; i++) {
+      buf.writeln('final row$i = foo($i, "item"); // note ($i)');
+    }
+    final controller = GlazeEditingController(
+      text: buf.toString(),
+      language: dartLanguage,
+      theme: GlazeThemes.oneDark,
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+    final context = tester.element(find.byType(SizedBox).first);
+    const style = TextStyle(fontSize: 13);
+    controller.coloredLines = (first: 5000, last: 5119);
+    TextSpan build() => controller.buildTextSpan(
+      context: context,
+      withComposing: true,
+      style: style,
+    );
+    build();
+    await tester.pumpAndSettle();
+
+    int layout(TextSpan span) {
+      final painter = TextPainter(text: span, textDirection: TextDirection.ltr);
+      final watch = Stopwatch()..start();
+      painter.layout(maxWidth: 800);
+      watch.stop();
+      painter.dispose();
+      return watch.elapsedMicroseconds;
+    }
+
+    final colored = <int>[];
+    final plain = <int>[];
+    var runs = 0;
+    for (var i = 0; i < 7; i++) {
+      final at = controller.document.lineStart(5060);
+      controller.value = TextEditingValue(
+        text: controller.text.replaceRange(at, at, 'x'),
+        selection: TextSelection.collapsed(offset: at + 1),
+      );
+      final ranged = build();
+      runs = 0;
+      ranged.visitChildren((_) {
+        runs++;
+        return true;
+      });
+      final bare = TextSpan(text: controller.text, style: style);
+      // In turn, so that neither is always the one laid out first.
+      if (i.isEven) {
+        colored.add(layout(ranged));
+        plain.add(layout(bare));
+      } else {
+        plain.add(layout(bare));
+        colored.add(layout(ranged));
+      }
+    }
+    colored.sort();
+    plain.sort();
+    final ratio = colored[colored.length >> 1] / plain[plain.length >> 1];
+    stdout.writeln(
+      '  layout 10k lines, 120 colored: '
+      '${(colored[colored.length >> 1] / 1000).toStringAsFixed(2)} ms, '
+      'without colors: '
+      '${(plain[plain.length >> 1] / 1000).toStringAsFixed(2)} ms '
+      '(ratio=${ratio.toStringAsFixed(2)}, spans=$runs)',
+    );
+    // More than one span a line, or the range was not colored.
+    expect(runs, greaterThan(500));
+    expect(ratio, lessThanOrEqualTo(1.5));
+  });
 }
