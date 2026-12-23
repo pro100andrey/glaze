@@ -47,6 +47,13 @@ const _minScore = 14;
 /// language that has hints.
 const _minHintScore = 8;
 
+/// What a certain string or a telling shape adds, past anything that the other
+/// strings can reach.
+const _certain = 1000;
+
+/// The smallest lead over the best unrelated language that is an answer.
+const _minLead = 3;
+
 /// The most that keywords add to the score of a language with hints.
 const _keywordCap = 8;
 
@@ -56,7 +63,8 @@ const _keywordCap = 8;
 /// [text], both through [registry] ([LanguageRegistry.standard] by default).
 /// Then the start of the text, at most 4096 code units, is judged by the
 /// strings typical of each language and by the keywords its lexer finds.
-/// Prose, lists of numbers, and blank text give no answer.
+/// Prose, lists of numbers, and blank text give no answer, and neither does a
+/// text that two unrelated languages fit about as well.
 ///
 /// Only the [candidates] can be the answer; by default they are the languages
 /// of [registry]. [Language.plain] and a language named `generic` never are.
@@ -102,8 +110,10 @@ Detection? detectLanguage(
 }
 
 /// The part of [text] that is read: without a byte order mark, at most
-/// [_sampleLimit] units, cut after a line end and never inside a surrogate
-/// pair.
+/// [_sampleLimit] units, never cut inside a surrogate pair.
+///
+/// A longer text is cut after a line end, unless that would leave less than
+/// half of the limit, as in minified code.
 String detectionSample(String text) {
   final start = text.isNotEmpty && text.codeUnitAt(0) == 0xFEFF ? 1 : 0;
   if (text.length <= _sampleLimit) {
@@ -113,7 +123,8 @@ String detectionSample(String text) {
   while (end > start && text.codeUnitAt(end - 1) != 0x0A) {
     end--;
   }
-  if (end == start) {
+  // A long last line would leave next to nothing: read into it instead.
+  if (end - start < _sampleLimit ~/ 2) {
     final last = text.codeUnitAt(_sampleLimit - 1);
     end = last >= 0xD800 && last < 0xDC00 ? _sampleLimit - 1 : _sampleLimit;
   }
@@ -146,6 +157,9 @@ final class _Sample {
   /// line: a bare list is as likely prose.
   var _items = 0;
 
+  /// Whether the last line that is not indented opens a Makefile rule.
+  var _rule = false;
+
   /// Lines that are indented or hold a character that prose rarely has.
   var _codeLines = 0;
 
@@ -158,6 +172,7 @@ final class _Sample {
     var start = 0;
     // Where the closing line of the open fence starts, or `-1`.
     var fence = -1;
+    var comment = false;
     while (start <= length) {
       var next = text.indexOf('\n', start);
       if (next < 0) {
@@ -177,6 +192,7 @@ final class _Sample {
         continue;
       }
       if (start != fence && text.startsWith('```', start)) {
+        _count(LineShape.fence);
         final close = text.indexOf('\n```', next);
         fence = close < 0 ? -1 : close + 1;
       }
@@ -188,6 +204,15 @@ final class _Sample {
       while (to > from && _isBlank(text.codeUnitAt(to - 1))) {
         to--;
       }
+      if (comment) {
+        comment = !_closes(from, to);
+        from = to;
+      } else if (text.startsWith('//', from)) {
+        from = to;
+      } else if (_opensComment(from, next)) {
+        comment = !_closes(from + 2, to);
+        from = to;
+      }
       if (to > from) {
         out.write(text.substring(from, to));
         _measure(from, to, indented: from > start);
@@ -196,13 +221,68 @@ final class _Sample {
       start = next + 1;
     }
     _plain = _Haystack(out.toString());
+    if (_isRecord()) {
+      _count(LineShape.record);
+    }
     if (_shapes[LineShape.mapping.index] > 0) {
       _shapes[LineShape.mapping.index] += _items;
     }
   }
 
+  /// Whether a block comment starts at [from]. A lone `/*` is a pattern or a
+  /// string, unless the comment is closed or goes on with a `*`.
+  bool _opensComment(int from, int next) {
+    if (!text.startsWith('/*', from)) {
+      return false;
+    }
+    if (text.indexOf('*/', from + 2) >= 0) {
+      return true;
+    }
+    var i = next + 1;
+    while (i < text.length && _isBlank(text.codeUnitAt(i))) {
+      i++;
+    }
+    return text.startsWith('*', i);
+  }
+
+  bool _closes(int from, int to) {
+    final at = text.indexOf('*/', from);
+    return at >= 0 && at < to;
+  }
+
+  /// Whether the text opens like a JSON object or array of objects and goes on
+  /// with quoted keys, on one line or many.
+  bool _isRecord() {
+    var i = 1;
+    final plain = _plain.text;
+    var braces = 0;
+    var object = false;
+    while (i < plain.length) {
+      final c = plain.codeUnitAt(i);
+      if (c == 0x7B) {
+        object = true;
+      } else if (c != 0x5B && c != 0x0A && !_isBlank(c)) {
+        break;
+      }
+      if (++braces > 8) {
+        return false;
+      }
+      i++;
+    }
+    return object &&
+        i < plain.length &&
+        plain.codeUnitAt(i) == 0x22 &&
+        _plain.count('":', 3) == 3 &&
+        _plain.count(';\n', 1) == 0;
+  }
+
   /// Counts the line `[from, to)`, which is not blank.
   void _measure(int from, int to, {required bool indented}) {
+    if (!indented) {
+      _rule = _isRule(from, to);
+    } else if (_rule && text.codeUnitAt(_bounds[_bounds.length - 2]) == 0x09) {
+      _count(LineShape.recipe);
+    }
     final first = text.codeUnitAt(from);
     if (first == 0x23 || text.startsWith('//', from)) {
       return;
@@ -265,6 +345,42 @@ final class _Sample {
     }
   }
 
+  /// Whether `[from, to)` is `target:` or `target: prerequisites`.
+  bool _isRule(int from, int to) {
+    var i = from;
+    while (i < to) {
+      final c = text.codeUnitAt(i);
+      // . - / % $ ( )
+      if (!_isWord(c) &&
+          c != 0x2E &&
+          c != 0x2D &&
+          c != 0x2F &&
+          c != 0x25 &&
+          c != 0x24 &&
+          c != 0x28 &&
+          c != 0x29) {
+        break;
+      }
+      i++;
+    }
+    final name = i - from;
+    while (i < to && _isBlank(text.codeUnitAt(i))) {
+      i++;
+    }
+    if (name == 0 || i >= to || text.codeUnitAt(i) != 0x3A) {
+      return false;
+    }
+    final last = text.codeUnitAt(to - 1);
+    return last != 0x7B &&
+        last != 0x3B &&
+        !(i + 1 < to && text.codeUnitAt(i + 1) == 0x3D) &&
+        !text.startsWith('public', from) &&
+        !text.startsWith('private', from) &&
+        !text.startsWith('protected', from) &&
+        !text.startsWith('default', from) &&
+        !text.startsWith('else', from);
+  }
+
   void _count(LineShape shape) => _shapes[shape.index]++;
 
   bool _hasCodeUnit(int from, int to) {
@@ -296,16 +412,22 @@ final class _Sample {
     }
     final states = StateTable();
     final scanner = TokenScanner('', states, registry);
+    final names = {for (final language in candidates) language.name};
     Language? best;
     var bestScore = _minScore - 1;
-    String? bestBase;
+    // The best score of a language that is not related to [best].
+    var runnerUp = 0;
     for (final language in candidates) {
       final hints = languageHints[language.name];
       var score = 0;
       if (hints != null) {
+        if (!_hasOwnSign(hints, names)) {
+          continue;
+        }
         score = _hintScore(hints);
-        // Keywords cannot lift it past the best one, so the lexer can rest.
-        if (score < _minHintScore || score + _keywordCap < bestScore) {
+        // Keywords cannot lift it near the best one, so the lexer can rest.
+        if (score < _minHintScore ||
+            score + _keywordCap <= bestScore - _minLead) {
           continue;
         }
         score += _keywords(language, scanner);
@@ -314,67 +436,115 @@ final class _Sample {
         final keywords = _keywords(language, scanner);
         score = keywords < 4 ? 0 : keywords * 3;
       }
+      final related = best != null && _related(best.name, language.name);
       final wins =
           score > bestScore ||
-          (score == bestScore && bestBase == language.name);
+          (score == bestScore &&
+              best != null &&
+              languageHints[best.name]?.base == language.name);
       if (wins) {
+        if (best != null && !related) {
+          runnerUp = bestScore;
+        }
         best = language;
         bestScore = score;
-        bestBase = hints?.base;
+      } else if (score > runnerUp && !related) {
+        runnerUp = score;
       }
     }
-    return best;
+    return bestScore - runnerUp < _minLead ? null : best;
   }
 
-  /// What the typical strings and the shape of the lines say for [hints].
-  int _hintScore(LanguageHints hints) {
+  /// Whether one of the two languages extends the other.
+  static bool _related(String a, String b) => _extends(a, b) || _extends(b, a);
+
+  static bool _extends(String name, String base) {
+    for (var h = languageHints[name]; h != null; h = languageHints[h.base]) {
+      if (h.base == base) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Whether a language that extends another shows something of its own, which
+  /// it must when what it extends is a candidate too.
+  bool _hasOwnSign(LanguageHints hints, Set<String> names) {
+    if (!names.contains(hints.base)) {
+      return true;
+    }
+    final proof = languageHints[hints.proof];
+    if (proof != null && _own(proof) < 10) {
+      return false;
+    }
+    return _own(hints) > 0;
+  }
+
+  /// The score of the certain, sure, and likely strings of [hints] alone.
+  int _own(LanguageHints hints) {
     final plain = hints.caseless ? _folded : _plain;
-    final strings = _strings(hints, plain);
-    var score = strings;
-    final shape = hints.shape;
-    var shaped = 0;
-    if (shape != null && _lines > 1) {
-      final share = _shapes[shape.index] * 100 ~/ _lines;
-      // Assignments are everywhere in code, so most lines must be one.
-      if (share >= (shape == LineShape.declaration ? 30 : 60)) {
-        shaped = share * 3 ~/ 10;
-      }
-    }
-    // Weak strings only support something better.
-    if (score == 0 && shaped == 0) {
-      return 0;
-    }
-    score += shaped;
-    // A language with no string of its own here is no better than its base,
-    // so what rules the base out rules it out too.
-    final base = languageHints[hints.base];
-    final inherited = base != null && strings == _strings(base, plain);
-    for (LanguageHints? h = hints; h != null; h = languageHints[h.base]) {
-      for (final hint in h.weak) {
-        score += _weight(plain, hint, 2);
-      }
-      if (h == hints || inherited) {
-        for (final hint in h.never) {
-          if (plain.count(hint, 1) > 0) {
-            score -= 8;
-          }
-        }
-      }
-    }
-    return score;
-  }
-
-  /// The score of the sure and likely strings of [hints] and of its base.
-  int _strings(LanguageHints hints, _Haystack plain) {
     var score = 0;
+    for (final hint in hints.certain) {
+      score += _weight(plain, hint, 10);
+    }
     for (final hint in hints.sure) {
       score += _weight(plain, hint, 10);
     }
     for (final hint in hints.likely) {
       score += _weight(plain, hint, 5);
     }
-    final base = languageHints[hints.base];
-    return base == null ? score : score + _strings(base, plain);
+    return score;
+  }
+
+  /// What the typical strings and the shape of the lines say for [hints].
+  int _hintScore(LanguageHints hints) {
+    final plain = hints.caseless ? _folded : _plain;
+    var score = 0;
+    var rank = 0;
+    for (LanguageHints? h = hints; h != null; h = languageHints[h.base]) {
+      score += _own(h);
+      if (h.rank > rank && h.certain.any((hint) => plain.count(hint, 1) > 0)) {
+        rank = h.rank;
+      }
+    }
+    final shape = hints.shape;
+    if (shape != null) {
+      final count = _shapes[shape.index];
+      switch (shape) {
+        case LineShape.recipe || LineShape.record || LineShape.fence:
+          // Code in braces has labels with tabbed lines under them too.
+          if (count > 0 &&
+              (shape != LineShape.recipe || plain.count('{\n', 1) == 0)) {
+            rank = rank < hints.rank ? hints.rank : rank;
+            score += 20;
+          }
+        case LineShape.mapping ||
+            LineShape.assignment ||
+            LineShape.environment ||
+            LineShape.declaration:
+          final share = _lines > 1 ? count * 100 ~/ _lines : 0;
+          // Assignments are everywhere in code, so most lines must be one.
+          if (share >= (shape == LineShape.declaration ? 30 : 60)) {
+            score += share * 3 ~/ 10;
+          }
+      }
+    }
+    // Weak strings only support something better.
+    if (score == 0) {
+      return 0;
+    }
+    score += rank * _certain;
+    for (LanguageHints? h = hints; h != null; h = languageHints[h.base]) {
+      for (final hint in h.weak) {
+        score += _weight(plain, hint, 2);
+      }
+    }
+    for (final hint in hints.never) {
+      if (plain.count(hint, 1) > 0) {
+        score -= 8;
+      }
+    }
+    return score;
   }
 
   /// [weight] for the first place [hint] is found and half of it for each of

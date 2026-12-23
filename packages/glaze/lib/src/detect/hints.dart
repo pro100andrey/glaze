@@ -7,21 +7,29 @@ library;
 /// The typical strings of one language.
 ///
 /// The detector searches for them in the text with the indentation and the
-/// trailing blanks of every line removed, so `\n` at the start of a string
+/// trailing blanks of every line removed, and without `//` and `/* */`
+/// comments that start a line and fenced Markdown blocks, so `\n` at the start of a string
 /// means "a line starts with" and at the end "a line ends with". A string that
 /// starts or ends with a letter, digit, or `_` does not match inside a longer
 /// word.
 final class LanguageHints {
   /// Creates the hints of one language.
   const LanguageHints({
+    this.certain = const [],
     this.sure = const [],
     this.likely = const [],
     this.weak = const [],
     this.never = const [],
     this.base,
+    this.proof,
+    this.rank = 1,
     this.caseless = false,
     this.shape,
   });
+
+  /// Strings that name the language alone: a language with one of them is
+  /// ahead of every language without.
+  final List<String> certain;
 
   /// Strings that next to no other language has.
   final List<String> sure;
@@ -38,6 +46,13 @@ final class LanguageHints {
   /// The name of the language this one extends: its hints count here too, and
   /// it wins a tie.
   final String? base;
+
+  /// The name of another language whose own strings must also be found.
+  final String? proof;
+
+  /// How the [certain] strings weigh against those of another language found
+  /// in the same text: the higher one wins.
+  final int rank;
 
   /// Whether case does not matter. The strings are then written in lowercase.
   final bool caseless;
@@ -59,11 +74,23 @@ enum LineShape {
 
   /// `name: value;`.
   declaration,
+
+  /// A tabbed line under a `target:` line. One is enough.
+  recipe,
+
+  /// Not a line: the whole text opens as JSON does.
+  record,
+
+  /// A code fence that is not indented. One is enough.
+  fence,
 }
 
 /// Hints by `Language.name`.
 const languageHints = <String, LanguageHints>{
   'c': LanguageHints(
+    certain: [
+      '\n#include ',
+    ],
     sure: [
       '\ntypedef struct',
       'malloc(',
@@ -86,6 +113,11 @@ const languageHints = <String, LanguageHints>{
     never: ['\nimport ', '\nfunction ', '\ndef '],
   ),
   'cpp': LanguageHints(
+    never: [
+      '\n#import ',
+      'NSString',
+      '@"',
+    ],
     base: 'c',
     sure: [
       'std::',
@@ -102,8 +134,36 @@ const languageHints = <String, LanguageHints>{
     weak: ['auto '],
   ),
   'objc': LanguageHints(
+    rank: 2,
+    certain: [
+      '@autoreleasepool',
+      '@selector(',
+      '[super ',
+      'id<',
+      'NSString*',
+      'NSString *',
+      'NSError*',
+      'NSData*',
+      '__bridge ',
+      'objc_arc',
+      '(nonatomic',
+
+      '\n#import ',
+      '\n@implementation ',
+      '\n@interface ',
+      '\n@protocol ',
+      '\n@class ',
+    ],
     base: 'c',
     sure: [
+      '@selector(',
+      '@autoreleasepool',
+      ' nil]',
+      'NSWindow',
+      'NSView',
+      'NSObject',
+      'instancetype',
+
       '\n@interface ',
       '\n@implementation ',
       '\n@property',
@@ -111,7 +171,7 @@ const languageHints = <String, LanguageHints>{
       'NSString',
       '@"',
     ],
-    likely: ['\n- (', '\n+ (', '\n@end\n', ' alloc]'],
+    likely: ['BOOL ', ' YES;', ' NO;', '\n- (', '\n+ (', '\n@end\n', ' alloc]'],
   ),
   'java': LanguageHints(
     sure: [
@@ -144,6 +204,9 @@ const languageHints = <String, LanguageHints>{
     ],
   ),
   'csharp': LanguageHints(
+    certain: [
+      '\nusing System;\n',
+    ],
     sure: [
       '\nusing System',
       '\nnamespace ',
@@ -216,6 +279,10 @@ const languageHints = <String, LanguageHints>{
   ),
   'groovy': LanguageHints(
     sure: [
+      '\napply plugin: ',
+      '\napply from: ',
+      '\nandroid {\n',
+
       '\nplugins {\n',
       '\ndependencies {\n',
       '\nrepositories {\n',
@@ -232,7 +299,31 @@ const languageHints = <String, LanguageHints>{
     never: ['\nfun ', '\nend\n', '\nfunc ', ':\n'],
   ),
   'swift': LanguageHints(
+    certain: [
+      '\nimport Foundation\n',
+      '\nimport UIKit\n',
+      '\nimport SwiftUI\n',
+      '\nimport XCTest\n',
+      '\nimport Cocoa\n',
+      '\nimport AppKit\n',
+      '\nimport FlutterMacOS\n',
+      '\nimport PackageDescription\n',
+      '\nimport Flutter\n',
+      '\nimport WebKit\n',
+      '\n@testable import ',
+    ],
     sure: [
+      ': XCTestCase {',
+      'XCTAssert',
+      'unowned let ',
+      'unowned var ',
+      'weak var ',
+      '@MainActor',
+      '@escaping ',
+      '@objc',
+      '\noverride func ',
+      '\nguard ',
+
       '\nimport Foundation',
       '\nimport SwiftUI',
       '\nimport UIKit',
@@ -244,6 +335,13 @@ const languageHints = <String, LanguageHints>{
       r'\(',
     ],
     likely: [
+      'func ',
+      'init(',
+      ' -> ',
+      'try?',
+      'if let ',
+      '= nil',
+
       '\nfunc ',
       '\nlet ',
       '\nstruct ',
@@ -258,7 +356,19 @@ const languageHints = <String, LanguageHints>{
     never: [';\n', '\nfun ', '\nfunction ', '\npackage ', '\ndef '],
   ),
   'dart': LanguageHints(
+    certain: [
+      "\nimport 'package:",
+      "\nimport 'dart:",
+      "\nexport 'package:",
+      ".dart';\n",
+    ],
     sure: [
+      '\nsealed class ',
+      '\nmixin ',
+      '\nextension type ',
+      '\nlate final ',
+      'required this.',
+
       "\nimport 'package:",
       "\nimport 'dart:",
       'Widget build(',
@@ -268,6 +378,10 @@ const languageHints = <String, LanguageHints>{
       'Future<void>',
     ],
     likely: [
+      'late ',
+      '\nextension ',
+      '\nabstract ',
+
       '\nfinal ',
       '\n@override\n',
       'required this.',
@@ -281,6 +395,12 @@ const languageHints = <String, LanguageHints>{
   ),
   'javascript': LanguageHints(
     sure: [
+      '.prototype.',
+      ' = function(',
+      '!function(',
+      '(function(',
+      '=function(',
+
       'console.log(',
       '= require(',
       'module.exports',
@@ -289,6 +409,11 @@ const languageHints = <String, LanguageHints>{
       'addEventListener(',
     ],
     likely: [
+      '\nvar ',
+      'function(',
+      'className=',
+      'return (\n',
+
       '\nconst ',
       '\nfunction ',
       '\nasync function ',
@@ -301,10 +426,22 @@ const languageHints = <String, LanguageHints>{
       r'`${',
       '\nimport ',
     ],
-    weak: ['this.', 'new ', ');\n', '{\n', r'${'],
-    never: ['\ndef ', '\nfn ', '\nfunc ', '\nfun ', '\npublic ', '\n#include'],
+    weak: ['var ', '/>', 'this.', 'new ', ');\n', '{\n', r'${'],
+    never: [
+      r'$this->',
+      '\nend\n',
+      '\nlocal ',
+      ' <- ',
+      '\ndef ',
+      '\nfn ',
+      '\nfunc ',
+      '\nfun ',
+      '\npublic ',
+      '\n#include',
+    ],
   ),
   'typescript': LanguageHints(
+    proof: 'typescript',
     base: 'javascript',
     sure: [
       '\ninterface ',
@@ -332,6 +469,7 @@ const languageHints = <String, LanguageHints>{
     weak: ['?: '],
   ),
   'tsx': LanguageHints(
+    proof: 'typescript',
     base: 'typescript',
     sure: [
       'className=',
@@ -346,6 +484,9 @@ const languageHints = <String, LanguageHints>{
     likely: ['return (\n', '\n<', '/>\n', '={'],
   ),
   'python': LanguageHints(
+    certain: [
+      '\nif __name__ == ',
+    ],
     sure: [
       '\ndef ',
       '\nasync def ',
@@ -373,9 +514,22 @@ const languageHints = <String, LanguageHints>{
       'f"',
     ],
     weak: [':\n', ' in ', ' not ', ' and '],
-    never: ['{\n', ';\n', '\nfunction ', '\nend\n', '\nconst '],
+    never: [
+      '\nfunc ',
+      '\nguard ',
+      '\nuse ',
+      '\nmodule ',
+      '{\n',
+      ';\n',
+      '\nfunction ',
+      '\nend\n',
+      '\nconst ',
+    ],
   ),
   'ruby': LanguageHints(
+    certain: [
+      '\n# frozen_string_literal: ',
+    ],
     sure: [
       "\nrequire '",
       '\nattr_reader ',
@@ -424,6 +578,9 @@ const languageHints = <String, LanguageHints>{
     never: [';\n', '{\n\n', '\ndef ', '\nimport ', '!='],
   ),
   'go': LanguageHints(
+    certain: [
+      '\npackage main\n',
+    ],
     sure: [
       '\npackage main\n',
       '\nfunc ',
@@ -443,7 +600,7 @@ const languageHints = <String, LanguageHints>{
       '\nvar ',
     ],
     weak: ['return ', '{\n', 'string', 'nil'],
-    never: [';\n', '\nfun ', '\nfunction ', '\ndef ', '\nclass '],
+    never: ['\n@', ';\n', '\nfun ', '\nfunction ', '\ndef ', '\nclass '],
   ),
   'gomod': LanguageHints(
     sure: ['\nrequire (\n', '\nmodule github.com/', '// indirect'],
@@ -451,6 +608,10 @@ const languageHints = <String, LanguageHints>{
     never: [';\n', '{\n', ' = '],
   ),
   'rust': LanguageHints(
+    certain: [
+      '\nuse std::',
+      '\n#[derive(',
+    ],
     sure: [
       '\nfn ',
       '\npub fn ',
@@ -479,6 +640,9 @@ const languageHints = <String, LanguageHints>{
     never: ['\nfunction ', '\ndef ', '\nimport ', '\nfunc '],
   ),
   'zig': LanguageHints(
+    certain: [
+      '= @import("std")',
+    ],
     sure: [
       '@import(',
       '\npub fn ',
@@ -580,6 +744,9 @@ const languageHints = <String, LanguageHints>{
     never: [';;', '\nfun ', '\ndef ', '\nlet () ='],
   ),
   'php': LanguageHints(
+    certain: [
+      '\n<?php',
+    ],
     sure: ['<?php', r'$this->', '\nnamespace App', '\nuse App\\'],
     likely: [
       '\necho ',
@@ -594,7 +761,17 @@ const languageHints = <String, LanguageHints>{
     never: ['\ndef ', '\nimport ', '\nfunc '],
   ),
   'perl': LanguageHints(
+    certain: [
+      '\nuse strict;',
+      '\nuse warnings;',
+      '\n=head1 ',
+      '\nour \$VERSION',
+    ],
     sure: [
+      '\nour ',
+      '\n=head2 ',
+      '\n=cut\n',
+
       '\nuse strict;',
       '\nuse warnings;',
       '\nmy \$',
@@ -603,7 +780,17 @@ const languageHints = <String, LanguageHints>{
       ' =~ ',
       '\nforeach my ',
     ],
-    likely: ['\nsub ', '\nchomp', r' my $', '<STDIN>', 'keys %'],
+    likely: [
+      r'my $',
+      '\npackage ',
+      r'$_[',
+      ' qw(',
+      '\nsub ',
+      '\nchomp',
+      r' my $',
+      '<STDIN>',
+      'keys %',
+    ],
     weak: [';\n', '{\n'],
     never: ['\ndef ', '\nfunc ', '\nimport '],
   ),
@@ -614,6 +801,12 @@ const languageHints = <String, LanguageHints>{
     never: [';\n', '\ndef ', '\nlet '],
   ),
   'powershell': LanguageHints(
+    rank: 2,
+    certain: [
+      r'\n$ErrorActionPreference',
+      '\nparam(\n',
+      '\nadd-type ',
+    ],
     caseless: true,
     sure: [
       'write-host ',
@@ -675,7 +868,16 @@ const languageHints = <String, LanguageHints>{
     never: ['\nSELECT ', '{\n', ';\n'],
   ),
   'makefile': LanguageHints(
+    shape: LineShape.recipe,
+    certain: [
+      '\n.PHONY:',
+    ],
     sure: [
+      '\nifeq (',
+      r'$(shell ',
+      r' = $(',
+      r':= $(',
+
       '\n.PHONY:',
       r'$(CC)',
       r'$@',
@@ -686,7 +888,18 @@ const languageHints = <String, LanguageHints>{
       '\n%.o:',
       '\nifeq (',
     ],
-    likely: [' := ', ' ?= ', r'$(', '\n@', '\nall:', '\nclean:', '\nendif\n'],
+    likely: [
+      '\ninclude ',
+      '\nifdef ',
+      '\nifndef ',
+      ' := ',
+      ' ?= ',
+      r'$(',
+      '\n@',
+      '\nall:',
+      '\nclean:',
+      '\nendif\n',
+    ],
     never: [';\n', '{\n', '\ndef '],
   ),
   'just': LanguageHints(
@@ -695,6 +908,9 @@ const languageHints = <String, LanguageHints>{
     never: [';\n', r'$(CC)', '{\n'],
   ),
   'cmake': LanguageHints(
+    certain: [
+      '\ncmake_minimum_required',
+    ],
     caseless: true,
     sure: [
       'cmake_minimum_required',
@@ -731,7 +947,20 @@ const languageHints = <String, LanguageHints>{
       '\nlimit ',
     ],
     weak: [' from ', ' where ', ' set ', ' as ', ' on ', ';\n'],
-    never: ['{\n', '\nimport ', '\ndef ', '=> ', '==', 'proto3'],
+    never: [
+      '.\n',
+      '\n## ',
+      '\n### ',
+      '\n# ',
+      '](',
+      '\n```',
+      '{\n',
+      '\nimport ',
+      '\ndef ',
+      '=> ',
+      '==',
+      'proto3',
+    ],
   ),
   'graphql': LanguageHints(
     sure: ['\ntype Query', '\ntype Mutation', '\nquery ', '\nmutation ', '!]!'],
@@ -747,6 +976,9 @@ const languageHints = <String, LanguageHints>{
     never: [';\n', '\nfunc ', '\ndef ', '\nfunction '],
   ),
   'protobuf': LanguageHints(
+    certain: [
+      '\nsyntax = "proto',
+    ],
     sure: [
       '\nsyntax = "proto',
       '\nmessage ',
@@ -796,6 +1028,13 @@ const languageHints = <String, LanguageHints>{
   'css': LanguageHints(
     shape: LineShape.declaration,
     sure: [
+      '{margin:',
+      '{display:',
+      '{color:',
+      ';display:',
+      ';color:',
+      '{padding:',
+
       '\nbody {\n',
       '\n@media ',
       '\n:root {\n',
@@ -807,7 +1046,18 @@ const languageHints = <String, LanguageHints>{
       '\nwidth: ',
       '\nborder: ',
     ],
-    likely: ['px;', 'rem;', ':hover', '\n.', '\nbackground', 'var(--', '%;'],
+    likely: [
+      ';}',
+      '{position:',
+      ';width:',
+      'px;',
+      'rem;',
+      ':hover',
+      '\n.',
+      '\nbackground',
+      'var(--',
+      '%;',
+    ],
     weak: ['{\n', ';\n', '\n}\n'],
     never: ['\nfunction ', '\ndef ', '\nconst ', r'$', '@include ', r'($'],
   ),
@@ -826,6 +1076,10 @@ const languageHints = <String, LanguageHints>{
     likely: ['\n\$', r': $', r' $'],
   ),
   'html': LanguageHints(
+    certain: [
+      '\n<!DOCTYPE html',
+      '\n<!doctype html',
+    ],
     sure: [
       '<!DOCTYPE html',
       '<!doctype html',
@@ -869,10 +1123,11 @@ const languageHints = <String, LanguageHints>{
     likely: ['\nexport let ', ' bind:value'],
   ),
   'json': LanguageHints(
+    shape: LineShape.record,
     sure: ['\n{\n"', '\n[\n{\n', '{"'],
     likely: ['\n"', '": "', '": ', '": {\n', '": [', '},\n', '",\n'],
     weak: ['\n{\n', '\n[\n', '\n}\n', ' true', ' false', ' null'],
-    never: [';\n', ' = ', '\n//', '\nconst ', "\n'", '(\n', '\ndef '],
+    never: ['\nvar ', ';\n', ' = ', '\n//', '\nconst ', "\n'", '(\n', '\ndef '],
   ),
   'yaml': LanguageHints(
     shape: LineShape.mapping,
@@ -907,11 +1162,18 @@ const languageHints = <String, LanguageHints>{
     never: [';\n', '{\n', '; then', '\nfi\n', '\nif ', '\necho ', r'$('],
   ),
   'diff': LanguageHints(
+    rank: 3,
+    certain: [
+      '\n@@ -',
+      '\ndiff --git ',
+    ],
     sure: ['\ndiff --git ', '\n@@ -', '\n+++ ', '\n--- a/'],
     likely: ['\n--- '],
     weak: ['\n+', '\n-'],
   ),
   'markdown': LanguageHints(
+    rank: 3,
+    shape: LineShape.fence,
     sure: ['\n## ', '\n### ', '\n```', '](http', '\n| --'],
     likely: ['\n# ', '\n> ', '**', ']('],
     weak: ['`', '\n- ', '\n1. '],
@@ -933,6 +1195,20 @@ const languageHints = <String, LanguageHints>{
     never: ['{\n', '\ndef '],
   ),
   'glsl': LanguageHints(
+    rank: 2,
+    certain: [
+      '\nvec2 ',
+      '\nvec3 ',
+      '\nvec4 ',
+      '(vec3 ',
+
+      '\n#version ',
+      'gl_Position',
+      'gl_FragColor',
+      '\nuniform ',
+      'sampler2D',
+      '\nprecision ',
+    ],
     sure: [
       '\n#version ',
       'gl_Position',
@@ -963,6 +1239,12 @@ const languageHints = <String, LanguageHints>{
     never: [';\n', '{\n', '\ndef '],
   ),
   'assembly': LanguageHints(
+    rank: 2,
+    certain: [
+      '\n.globl ',
+      '\n.section ',
+      '\n.text\n',
+    ],
     caseless: true,
     sure: [
       '\nsection .',

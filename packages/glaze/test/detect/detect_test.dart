@@ -6,6 +6,7 @@ import 'package:glaze/src/detect/hints.dart';
 import 'package:test/test.dart';
 
 import 'corpus.dart';
+import 'kinds.dart';
 import 'tuning.dart';
 
 String? nameOf(String text, {Iterable<Language>? candidates}) =>
@@ -111,6 +112,42 @@ void main() {
       }
     }
 
+    for (final (name, what, text) in kinds) {
+      test('names $name: $what', () {
+        expect(nameOf(text), name);
+      });
+    }
+
+    test('does not judge a text by what its comments quote', () {
+      const code =
+          'int scale(int value);\nint main(void) {\n'
+          '  printf("%d", scale(1));\n  return 0;\n}\n';
+      expect(nameOf(code), 'c');
+      expect(
+        nameOf('// Unlike `[super init]` or `@selector(run)`.\n$code'),
+        'c',
+      );
+      expect(nameOf('/*\nimport Foundation\nimport XCTest\n*/\n$code'), 'c');
+      expect(
+        nameOf('/*\n * As `[super init]` does it.\n$code'),
+        'c',
+        reason: 'closed past the cut',
+      );
+    });
+
+    test('reads minified JSON, however long its line', () {
+      final long = '{"a":"x",${'"key":"value",' * 600}"z":1}';
+      expect(long.length, greaterThan(4096));
+      expect(nameOf(long), 'json');
+      expect(nameOf('[\n$long\n]'), 'json');
+    });
+
+    test('keeps silent when two languages are close', () {
+      const twin = Language(name: 'twin', lexer: _Forth());
+      expect(nameOf(forthText, candidates: [forth]), 'forth');
+      expect(nameOf(forthText, candidates: [forth, twin]), isNull);
+    });
+
     for (final MapEntry(:key, :value) in prose.entries) {
       test('gives no answer for $key', () {
         expect(detectLanguage(value), isNull);
@@ -126,7 +163,12 @@ void main() {
       const text = '# Title\n\nRun it:\n\n```python\n$python```\n';
       expect(nameOf(text), 'markdown');
       expect(nameOf(text.replaceAll('\n', '\r\n')), 'markdown');
-      expect(nameOf('```\n$python'), 'python', reason: 'never closed');
+      expect(nameOf('```\n$python'), 'markdown', reason: 'closed past the cut');
+      expect(
+        nameOf('def f():\n    """\n    ```\n    x\n    ```\n    """\n$python'),
+        'python',
+        reason: 'an indented fence',
+      );
     });
 
     test('does not take a base language for the one extending it', () {
@@ -199,6 +241,7 @@ void main() {
         expect(languageHints, contains(value.base), reason: key);
       }
       for (final hint in [
+        ...value.certain,
         ...value.sure,
         ...value.likely,
         ...value.weak,
