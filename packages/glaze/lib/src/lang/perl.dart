@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
+import '../kernel/regex_closer.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
 import '../kernel/token.dart';
@@ -244,10 +245,7 @@ final class _PerlLexer extends Lexer {
         } else {
           s.emitLength(TokenKind.operator, 1);
         }
-      } else if (c == chStar &&
-          regexOk &&
-          _isPunctuationVariable(s.peek(1)) &&
-          s.peek(1) != chStar) {
+      } else if (c == chStar && regexOk && _punctuationGlob(s)) {
         s.emitLength(TokenKind.variable, 2); // the glob `*"`
         value = true;
       } else if (isIdentStartUnit(c)) {
@@ -539,18 +537,29 @@ final class _PerlLexer extends Lexer {
             });
   }
 
+  /// How far back [_afterPrint] looks for the start of a block, so a line of
+  /// many blocks takes linear time.
+  static const _handleReach = 256;
+
   /// Whether a file handle right after `print`, `printf` or `say` precedes
   /// [TokenScanner.pos]: `print FH<<EOF`, `print {$fh} <<EOF`.
   static bool _afterPrint(TokenScanner s) {
     var i = s.pos;
     if (s.unitAt(i - 1) == chCloseBrace) {
-      while (i > 0 && s.unitAt(i - 1) != chOpenBrace) {
+      final stop = i > _handleReach ? i - _handleReach : 0;
+      var depth = 0;
+      do {
         i--;
-      }
-      if (i == 0) {
+        final u = s.unitAt(i);
+        if (u == chCloseBrace) {
+          depth++;
+        } else if (u == chOpenBrace) {
+          depth--;
+        }
+      } while (depth > 0 && i > stop);
+      if (depth > 0) {
         return false;
       }
-      i--;
     } else {
       while (i > 0 && isIdentPartUnit(s.unitAt(i - 1))) {
         i--;
@@ -571,6 +580,20 @@ final class _PerlLexer extends Lexer {
         (s.isWord(from, end, 'print') ||
             s.isWord(from, end, 'printf') ||
             s.isWord(from, end, 'say'));
+  }
+
+  /// Whether the `*` at [TokenScanner.pos] starts the glob of a punctuation
+  /// variable, and not `2**$n` or `*$handle`.
+  static bool _punctuationGlob(TokenScanner s) {
+    final name = s.peek(1);
+    if (name == chStar ||
+        !_isPunctuationVariable(name) ||
+        s.peek(-1) == chStar) {
+      return false;
+    }
+    final after = s.peek(2);
+    return !_isSigil(name) ||
+        !(isIdentPartUnit(after) || after == chOpenBrace || _isSigil(after));
   }
 
   /// Whether [u] makes a `*` right after it a product (or a power) and not
@@ -719,21 +742,11 @@ final class _PerlLexer extends Lexer {
   }
 
   static int _scanRegexClose(TokenScanner s, int from) {
-    final len = s.length;
-    var inClass = false;
-    for (var i = from; i < len; i++) {
-      final u = s.unitAt(i);
-      if (u == chBackslash) {
-        i++;
-      } else if (u == chOpenBracket) {
-        inClass = true;
-      } else if (u == chCloseBracket) {
-        inClass = false;
-      } else if (u == chSlash && !inClass) {
-        return i;
-      }
+    var closer = s.lexerScratch;
+    if (closer is! RegexCloser) {
+      s.lexerScratch = closer = RegexCloser();
     }
-    return -1;
+    return closer.find(s, from);
   }
 
   static int _pairClose(int open) => switch (open) {

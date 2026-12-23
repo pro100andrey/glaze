@@ -8,6 +8,7 @@ import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
 import '../kernel/lexer_common.dart';
+import '../kernel/regex_closer.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
 import '../kernel/token.dart';
@@ -217,9 +218,9 @@ final class _Line {
   var _lastClose = -2;
   var _tagEnd = 0;
   var _tagDotted = false;
-  var _hasRegexEnds = false;
-  Int32List? _regexOut;
-  Int32List? _regexInside;
+  final _regexCloser = RegexCloser();
+  // The first `/` or `<` at or after an earlier position.
+  var _markupAt = -1;
 
   void reset(
     TokenScanner scanner,
@@ -233,7 +234,7 @@ final class _Line {
     _lastClose = -2;
     _tagEnd = 0;
     _tagDotted = false;
-    _hasRegexEnds = false;
+    _markupAt = -1;
   }
 
   LexStateNode? interpolation(LexStateNode frame) {
@@ -258,10 +259,7 @@ final class _Line {
   }
 
   LexStateNode? code() {
-    if (skip &&
-        !s.isBalancedGuest &&
-        s.indexOfChar(chSlash, s.pos) < 0 &&
-        s.indexOfChar(chLess, s.pos) < 0) {
+    if (skip && !s.isBalancedGuest && !_hasMarkup()) {
       while (!s.atEnd) {
         s.emit(TokenKind.plain, s.scanOutsideTable(_jsQuoteBacktickStop));
         if (s.atEnd) {
@@ -819,9 +817,20 @@ final class _Line {
       kind = typeOrPlain;
     }
     s.emit(kind, end);
+    if (kind == TokenKind.type && (tag & _reservedBit) != 0) {
+      return false; // `void` is an operator, too
+    }
     return kind != TokenKind.keyword ||
         s.isWord(start, end, 'this') ||
         s.isWord(start, end, 'super');
+  }
+
+  /// Whether a `/` or `<` follows on the line.
+  bool _hasMarkup() {
+    if (_markupAt < s.pos) {
+      _markupAt = s.scanUntil2(chSlash, chLess);
+    }
+    return _markupAt < s.length;
   }
 
   bool _isCall(int end) {
@@ -831,69 +840,8 @@ final class _Line {
   }
 
   int _regexEnd() {
-    if (!_hasRegexEnds) {
-      final close = _scanRegex(s, s.pos + 1);
-      if (close >= 0) {
-        return s.scanIdentifier(close + 1);
-      }
-      _buildRegexTable();
-      _hasRegexEnds = true;
-      return -1;
-    }
-    final close = _regexOut![s.pos + 1];
+    final close = _regexCloser.find(s, s.pos + 1);
     return close < 0 ? -1 : s.scanIdentifier(close + 1);
-  }
-
-  static int _scanRegex(TokenScanner s, int from) {
-    var inClass = false;
-    final len = s.length;
-    for (var i = from; i < len; i++) {
-      switch (s.unitAt(i)) {
-        case chBackslash:
-          i++;
-        case chOpenBracket:
-          inClass = true;
-        case chCloseBracket:
-          inClass = false;
-        case chSlash when !inClass:
-          return i;
-      }
-    }
-    return -1;
-  }
-
-  void _buildRegexTable() {
-    final n = s.length;
-    final needed = n + 2;
-    var out = _regexOut;
-    var inside = _regexInside;
-    if (out == null || out.length < needed) {
-      out = Int32List(needed);
-      inside = Int32List(needed);
-      _regexOut = out;
-      _regexInside = inside;
-    }
-    out.fillRange(0, needed, -1);
-    inside!.fillRange(0, needed, -1);
-    for (var i = n - 1; i >= 0; i--) {
-      switch (s.unitAt(i)) {
-        case chBackslash:
-          out[i] = out[i + 2];
-          inside[i] = inside[i + 2];
-        case chOpenBracket:
-          out[i] = inside[i + 1];
-          inside[i] = inside[i + 1];
-        case chCloseBracket:
-          out[i] = out[i + 1];
-          inside[i] = out[i + 1];
-        case chSlash:
-          out[i] = i;
-          inside[i] = inside[i + 1];
-        default:
-          out[i] = out[i + 1];
-          inside[i] = inside[i + 1];
-      }
-    }
   }
 
   LexStateNode? string(LexStateNode frame) {

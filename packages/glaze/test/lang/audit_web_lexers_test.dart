@@ -318,6 +318,18 @@ void main() {
     }
   });
 
+  test('typescript: a regular expression may follow void', () {
+    const source = r'void /a\/*/.test(x);';
+    final states = StateTable();
+    final lexed = TokenScanner(source, states);
+    final skipped = TokenScanner(source, states)..skipTokens = true;
+    const lexer = typescriptLanguage;
+    expect(lexer.lexer.lexLine(lexed, StateId.root), StateId.root);
+    expect(lexer.lexer.skipLine(skipped, StateId.root), StateId.root);
+    final (lines, _) = _lex(typescriptLanguage, source);
+    expect(lines.single, contains(r'/a\/*/:regex'));
+  });
+
   test('css: a value in an attribute selector is a string in any quotes', () {
     for (final value in ['"x"', "'x'", '"a]b"']) {
       final (lines, _) = _lex(cssLanguage, 'a[href=$value i] { }');

@@ -86,6 +86,8 @@ final class _Line {
   bool lineComments;
   var _stopFrom = -1;
   var _stop = -1;
+  // Quotes, one bit each, that no string on the rest of the line closes.
+  var _unclosed = 0;
 
   void reset(
     TokenScanner scanner,
@@ -97,6 +99,7 @@ final class _Line {
     this.lineComments = lineComments;
     _stopFrom = -1;
     _stop = -1;
+    _unclosed = 0;
   }
 
   LexStateNode? comment(LexStateNode frame) {
@@ -131,6 +134,9 @@ final class _Line {
           i++;
         } else if (stops && inside == len) {
           inside = i;
+          if (_unclosed & _quoteBit(quote) != 0) {
+            break;
+          }
         }
         i++;
         continue;
@@ -158,6 +164,7 @@ final class _Line {
       i++;
     }
     if (quote != 0) {
+      _unclosed |= _quoteBit(quote);
       i = inside;
     }
     _stopFrom = from;
@@ -261,10 +268,13 @@ final class _Line {
     }
   }
 
+  static int _quoteBit(int quote) => quote == chQuote ? 1 : 2;
+
   /// Emits the string at [TokenScanner.pos]. One that does not close on the
   /// line leaves the end of its declaration alone, like [_nextStop].
   void _string() {
     final quote = s.current;
+    final bit = _quoteBit(quote);
     final len = s.length;
     var stop = len;
     var i = s.pos + 1;
@@ -279,10 +289,14 @@ final class _Line {
         if (stop == len &&
             (c == chOpenBrace || c == chSemicolon || c == chCloseBrace)) {
           stop = i;
+          if (_unclosed & bit != 0) {
+            break;
+          }
         }
         i++;
       }
     }
+    _unclosed |= bit;
     s.emit(TokenKind.string, stop);
   }
 

@@ -249,8 +249,9 @@ final class _HtmlLexer extends Lexer {
           if (skip) {
             s.emit(TokenKind.string, close + 1);
           } else {
-            final firstAmp = s.indexOfChar(chAmp, s.pos + 1);
-            if (firstAmp < 0 || firstAmp >= close) {
+            // Up to the quote only: a tag may have many attributes.
+            final firstAmp = s.scanUntil2(chAmp, c, s.pos + 1);
+            if (firstAmp >= close) {
               s.emit(TokenKind.string, close + 1);
               continue;
             }
@@ -264,11 +265,7 @@ final class _HtmlLexer extends Lexer {
                   s.emitLength(TokenKind.string, 1);
                 }
               } else {
-                final nextAmp = s.indexOfChar(chAmp, s.pos + 1);
-                s.emit(
-                  TokenKind.string,
-                  nextAmp >= 0 && nextAmp < close ? nextAmp : close,
-                );
+                s.emit(TokenKind.string, s.scanUntil2(chAmp, c, s.pos + 1));
               }
             }
             s.emitLength(TokenKind.string, 1);

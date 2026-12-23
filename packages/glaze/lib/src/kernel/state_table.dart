@@ -180,6 +180,9 @@ final class StateTable {
     hash = (hash * 31 + (text.hashCode & 0x3FFFFFFF)) & 0x3FFFFFFF;
     hash = (hash * 31 + (parent?._hash ?? 0)) & 0x3FFFFFFF;
     hash = (hash * 31 + (guest?._hash ?? 0)) & 0x3FFFFFFF;
+    // Flags may differ in their upper bits only, and slots are the lower ones.
+    hash ^= hash >>> 15;
+    hash ^= hash >>> 7;
     final slot = hash & _bucketMask;
     for (var n = _buckets[slot]; n != null; n = n._next) {
       if (n.mode == mode &&

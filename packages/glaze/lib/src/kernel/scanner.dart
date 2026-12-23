@@ -196,6 +196,7 @@ final class TokenScanner {
   }
 
   void _begin(bool first) {
+    _lineId = ++_lineIds;
     _first = first;
     _pos = 0;
     _words = _ownWords;
@@ -207,6 +208,15 @@ final class TokenScanner {
     _exited = false;
     _balance = 0;
   }
+
+  /// A number that is new for every line, and for every part of one that
+  /// [embed] shows a guest as a line of its own.
+  ///
+  /// With it a lexer can keep what it learned about a line, for example that a
+  /// look-ahead found nothing, while hosts and guests take turns on the line.
+  int get lineId => _lineId;
+  var _lineId = 0;
+  var _lineIds = 0;
 
   /// Whether this is the first line of its source (for `#!` or front matter).
   bool get isFirstLine => _first;
@@ -1140,6 +1150,7 @@ final class TokenScanner {
     final outerExit = _exit;
     final outerBalance = _balance;
     final outerExited = _exited;
+    final outerId = _lineId;
     var rawEnd = fullLength;
     switch (exit) {
       case RawEmbedExit():
@@ -1158,6 +1169,9 @@ final class TokenScanner {
       _made = null;
     }
     final shift = rebase ? _pos : 0;
+    if (rawEnd < fullLength || shift > 0) {
+      _lineId = ++_lineIds;
+    }
     final kept = _out - _base;
     final keptKind = _lastKind;
     if (shift > 0) {
@@ -1179,6 +1193,7 @@ final class TokenScanner {
       _shiftTokens(_base + kept, shift, keptKind);
     }
     final flags = exit is BalancedEmbedExit ? _balance : frame.flags;
+    _lineId = outerId;
     _embedDepth--;
     _len = fullLength;
     _made = fullMade;

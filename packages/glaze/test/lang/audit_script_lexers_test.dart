@@ -161,6 +161,35 @@ void main() {
   });
 
   group('quadratic', () {
+    test('a look-ahead that fails is not repeated', () {
+      // Each took seconds to minutes in a line of this length.
+      const units = [
+        ('bash', r'[${'), ('bash', r'"${'), ('bash', r'$((a b '), //
+        ('perl', '/['), ('perl', r'\/'), ('perl', '}<<E '),
+        ('javascript', r"'\("), ('javascript', r'\/'),
+        ('svelte', '{/[}'), ('css', r'{\"~'), ('scss', r"$a\'${a:a"),
+        ('html', ' a="1"'), ('ruby', '{{%'), ('ruby', '%(('),
+      ];
+      for (final (name, unit) in units) {
+        final head = name == 'html' ? '<a' : '';
+        final line = head + unit * (60000 ~/ unit.length);
+        for (final skip in [false, true]) {
+          final states = StateTable();
+          final scanner = TokenScanner(line, states)..skipTokens = skip;
+          final lexer = _lang(name).lexer;
+          final clock = Stopwatch()..start();
+          skip
+              ? lexer.skipLine(scanner, StateId.root)
+              : lexer.lexLine(scanner, StateId.root);
+          expect(
+            clock.elapsedMilliseconds,
+            lessThan(1500),
+            reason: '$name $unit skip: $skip',
+          );
+        }
+      }
+    });
+
     test('a long run of [ is linear', () {
       for (final name in ['log', 'powershell', 'gitignore']) {
         final line = '[' * 65000;
@@ -331,6 +360,24 @@ void main() {
       }
     });
 
+    test('a power or a handle is not the glob of a punctuation variable', () {
+      for (final (source, name) in [
+        (r'my $p = 2**$n;', r'$n'),
+        (r'my $p = $x**$y;', r'$y'),
+        (r'*$self->{fh};', r'$self'),
+        (r'local *$name;', r'$name'),
+        (r'*$_{CODE};', r'$_'),
+      ]) {
+        final line = _lex('perl', source).single;
+        expect(line, contains((TokenKind.variable, name)), reason: source);
+      }
+      expect(_kind('perl', '*" = 1;', 0, '*"'), TokenKind.variable);
+    });
+
+    test('a file handle in braces may have braces', () {
+      _expectCode('perl', "print {\$x->{fh}}<<EOF;\ndon't\nEOF");
+    });
+
     test('a sub named like a quote operator is called with &', () {
       _expectCode('perl', r'my @r = &s($x);', word: r'my $zz');
       _expectCode('perl', 'my @r = &y;', word: r'my $zz');
@@ -367,6 +414,16 @@ void main() {
   });
 
   group('bash expansions', () {
+    test('a shift in the head of a loop is not a heredoc', () {
+      const head = 'for ((i = 1; i < (1 << n); i++))';
+      for (final source in ['$head; do', '$head do', '$head\ndo', '$head {']) {
+        _expectCode('bash', '$source\necho 1');
+        final first = _lex('bash', source).first;
+        expect(first, contains((TokenKind.variable, 'i')), reason: source);
+      }
+      expect(_kind('bash', '$head do', 0, 'do'), TokenKind.keyword);
+    });
+
     test('a closing paren in a value does not make a case pattern', () {
       for (final source in const [
         r'x="${a//\)/]}"',

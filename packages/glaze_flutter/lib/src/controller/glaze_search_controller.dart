@@ -4,6 +4,7 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
 
@@ -448,6 +449,9 @@ final class GlazeSearchController extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Whether [refreshInBuild] holds the notification back.
+  var _held = false;
+
   /// Returns [GlazeLineOverlay] entries for [line] in O(log M), returning
   /// `const []` when no matches fall on [line].
   List<GlazeLineOverlay> overlaysForLine(int line, GlazeOverlayTheme theme) {
@@ -633,12 +637,36 @@ final class GlazeSearchController extends ChangeNotifier {
   }
 
   @override
+  void notifyListeners() {
+    if (!_held) {
+      super.notifyListeners();
+    }
+  }
+
+  @override
   void dispose() {
     _disposed = true;
     _searchGeneration++;
     _watch(null);
     super.dispose();
   }
+}
+
+/// Searches again like [GlazeSearchController.refresh] while widgets are being
+/// built, and tells the listeners of [controller] after the frame: they may not
+/// be marked dirty before.
+void refreshInBuild(GlazeSearchController controller) {
+  controller._held = true;
+  try {
+    controller.refresh();
+  } finally {
+    controller._held = false;
+  }
+  SchedulerBinding.instance.addPostFrameCallback((_) {
+    if (!controller._disposed) {
+      controller.notifyListeners();
+    }
+  });
 }
 
 _Found _searchLines({

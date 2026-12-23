@@ -17,6 +17,55 @@ List<(String, Color?, Color?)> runs(TextSpan span) {
 }
 
 void main() {
+  testWidgets(
+    'text set while building reports search matches after the frame',
+    (
+      tester,
+    ) async {
+      final search = GlazeSearchController();
+      final controller = GlazeEditingController(
+        text: 'a',
+        language: Language.plain,
+        searchController: search,
+      );
+      addTearDown(controller.dispose);
+      addTearDown(search.dispose);
+      search
+        ..attachHighlighter(controller.highlighter)
+        ..setQuery('a');
+      final text = ValueNotifier('a');
+      addTearDown(text.dispose);
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Column(
+            children: [
+              ListenableBuilder(
+                listenable: search,
+                builder: (_, _) => Text('${search.matches.length} found'),
+              ),
+              ValueListenableBuilder(
+                valueListenable: text,
+                builder: (_, value, _) {
+                  if (controller.text != value) {
+                    controller.text = value;
+                  }
+                  return const SizedBox();
+                },
+              ),
+            ],
+          ),
+        ),
+      );
+      text.value = 'a a a';
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(search.matches, hasLength(3));
+      await tester.pump();
+      expect(find.text('3 found'), findsOneWidget);
+    },
+  );
+
   Future<List<(String, Color?, Color?)> Function()> builder(
     WidgetTester tester,
     GlazeEditingController controller,

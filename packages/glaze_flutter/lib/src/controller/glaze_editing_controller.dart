@@ -250,7 +250,13 @@ final class GlazeEditingController extends TextEditingController {
     if (nextText != _syncedText) {
       _syncDocument(nextText);
       final search = _searchController;
-      if (search != null && search.query.isNotEmpty) {
+      if (search == null || search.query.isEmpty) {
+        return;
+      }
+      if (_isBuilding) {
+        _overlaysStale = true;
+        refreshInBuild(search);
+      } else {
         _refreshingSearch = true;
         try {
           search.refresh();
@@ -381,13 +387,18 @@ final class GlazeEditingController extends TextEditingController {
     }
   }
 
+  /// Whether a frame is being built, when listeners may not be marked dirty.
+  static bool get _isBuilding {
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    return phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks;
+  }
+
   void _scheduleNotify() {
     if (_disposed || _notifyScheduled) {
       return;
     }
-    final phase = SchedulerBinding.instance.schedulerPhase;
-    if (phase == SchedulerPhase.persistentCallbacks ||
-        phase == SchedulerPhase.midFrameMicrotasks) {
+    if (_isBuilding) {
       _notifyScheduled = true;
       SchedulerBinding.instance.addPostFrameCallback((_) {
         _notifyScheduled = false;

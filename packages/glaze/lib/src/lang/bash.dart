@@ -34,7 +34,7 @@ const bashLanguage = Language(
 
 const _command = 0; // $(...) guest
 const _backquote = 1;
-const _arithmetic = 2; // flags: nested parens
+const _arithmetic = 2; // flags: nested parens; text: 'for' in a loop head
 const _double = 3;
 const _single = 4;
 const _ansi = 5;
@@ -287,6 +287,7 @@ final class _Line {
     expectIn = false;
     _parens = 1;
     _noPatternBefore = 0;
+    _noCloseBracket = false;
     _depthFrame = null;
     _depthKnown = 0;
     _depthNested = 0;
@@ -307,6 +308,7 @@ final class _Line {
   // which has no `(` as a rule, but not after `*(a|b)`.
   var _parens = 1;
   var _noPatternBefore = 0;
+  var _noCloseBracket = false; // on the rest of the line
 
   LexStateNode? _depthFrame;
   var _depthKnown = 0;
@@ -399,9 +401,17 @@ final class _Line {
         }
         commandStarts = false;
       } else if (c == chOpenParen) {
-        if (commandStarts && next == chOpenParen && _calculates(s.pos)) {
-          s.emitLength(TokenKind.punctuation, 2);
-          return s.states.node(_arithmetic, parent: current);
+        if (next == chOpenParen) {
+          final loop = expectIn && !commandStarts; // `for ((;;))`
+          if (loop || commandStarts && _calculates(s.pos)) {
+            expectIn = false;
+            s.emitLength(TokenKind.punctuation, 2);
+            return s.states.node(
+              _arithmetic,
+              text: loop ? 'for' : '',
+              parent: current,
+            );
+          }
         }
         if (s.balance()) {
           return current;
@@ -857,6 +867,10 @@ final class _Line {
     return null;
   }
 
+  /// Brackets deeper than this are not matched ahead of the lexer, so a line of
+  /// many unclosed ones takes linear time.
+  static const _maxScanDepth = 16;
+
   /// Whether the `((` at [open] starts arithmetic rather than a subshell in a
   /// subshell or in a substitution, as in `$((cd a; ls) | wc)`.
   bool _calculates(int open) {
@@ -865,7 +879,9 @@ final class _Line {
     for (var i = open; i < len; i++) {
       final u = s.unitAt(i);
       if (u == chOpenParen) {
-        depth++;
+        if (++depth > _maxScanDepth) {
+          break;
+        }
       } else if (u == chCloseParen) {
         depth--;
         if (depth == 1) {
@@ -915,8 +931,9 @@ final class _Line {
     if (at == name && at < len && _isSpecialParameter(s.unitAt(at))) {
       at++;
     }
-    if (s.unitAt(at) == chOpenBracket) {
+    if (s.unitAt(at) == chOpenBracket && !_noCloseBracket) {
       final close = s.indexOfChar(chCloseBracket, at);
+      _noCloseBracket = close < 0;
       at = close < 0 ? at : close + 1;
     }
     final inHeredoc = outer?.mode == _heredoc;
@@ -1016,7 +1033,9 @@ final class _Line {
       }
       if (!inSingle && !inDouble) {
         if (unit == chOpenBrace) {
-          depth++;
+          if (++depth > _maxScanDepth) {
+            break;
+          }
           if (i > open && s.unitAt(i - 1) == chDollar) {
             nested++;
           }
@@ -1143,7 +1162,7 @@ final class _Line {
       } else if (c == chCloseParen) {
         if (current.flags == 0 && s.peek(1) == chCloseParen) {
           s.emitLength(TokenKind.punctuation, 2);
-          commandStarts = false;
+          commandStarts = current.text.isNotEmpty; // `do` may follow at once
           return current.parent;
         }
         s.emitLength(TokenKind.punctuation, 1);

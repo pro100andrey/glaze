@@ -27,6 +27,37 @@ Language _language(
 );
 
 void main() {
+  test('TokenScanner.lineId differs per line and per embedded line', () {
+    final states = StateTable();
+    final scanner = TokenScanner('', states)..reset('a');
+    final first = scanner.lineId;
+    scanner.reset('a');
+    final second = scanner.lineId;
+    expect(second, isNot(first));
+    final guest = _LineIdLexer();
+    final frame = states.node(1);
+    const balanced = BalancedEmbedExit(openChar: 0x28, closeChar: 0x29);
+    scanner.embed(guest, frame, balanced);
+    expect(guest.seen.removeLast(), second);
+    scanner
+      ..reset(' a')
+      ..emit(TokenKind.plain, 1);
+    final third = scanner.lineId;
+    scanner.embed(guest, frame, balanced, rebase: true);
+    expect(guest.seen.single, isNot(anyOf(first, second, third)));
+    expect(scanner.lineId, third);
+  });
+
+  test('StateTable: frames that differ in high flag bits are found fast', () {
+    final states = StateTable();
+    final clock = Stopwatch()..start();
+    for (var i = 0; i < 30000; i++) {
+      states.node(1, flags: i << 15);
+    }
+    expect(states.length, 30001);
+    expect(clock.elapsedMilliseconds, lessThan(1000));
+  });
+
   group('TokenScanner', () {
     test('indexFrom finds nothing past the end of the line', () {
       const source = 'ab /* cd\nef */ gh --> i';
@@ -179,4 +210,14 @@ void main() {
       expect(registry.fork().byName('json'), same(jsonLanguage));
     });
   });
+}
+
+final class _LineIdLexer extends Lexer {
+  final seen = <int>[];
+
+  @override
+  StateId lexLine(TokenScanner s, StateId state) {
+    seen.add(s.lineId);
+    return StateId.root;
+  }
 }
