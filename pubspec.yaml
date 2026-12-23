@@ -13,3 +13,4 @@ workspace:
 dev_dependencies:
   pro_lints: ^6.2.0
   xtask: ^0.6.0
+  xtask_kit: ^0.3.0

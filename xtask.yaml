@@ -60,3 +60,9 @@ tasks:
     desc: compile and run AOT throughput and VM Service allocation benchmarks
     needs: [get]
     do: bench
+
+  # By hand only, so in no gate: an upload cannot be taken back.
+  publish-glaze:
+    desc: publish packages/glaze to pub.dev using xtask_kit
+    needs: [validate, format, analyze, test-glaze]
+    do: publish-glaze

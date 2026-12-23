@@ -4,9 +4,18 @@ library;
 import 'dart:io';
 
 import 'package:xtask/xtask.dart';
+import 'package:xtask_kit/xtask_kit.dart';
 
 Future<void> main(List<String> args) async {
-  exitCode = await runXtask(args, verbs: {'bench': _bench});
+  exitCode = await runXtask(
+    args,
+    verbs: {
+      'bench': _bench,
+      'publish-glaze': pubPublish(
+        const PubPackage('packages/glaze', alreadyServed: AlreadyServed.skip),
+      ),
+    },
+  );
 }
 
 Future<int> _bench(VerbContext c) async {
