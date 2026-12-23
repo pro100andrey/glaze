@@ -130,8 +130,8 @@ void main() {
       expect(nameOf('/*\nimport Foundation\nimport XCTest\n*/\n$code'), 'c');
       expect(
         nameOf('/*\n * As `[super init]` does it.\n$code'),
-        'c',
-        reason: 'closed past the cut',
+        isNull,
+        reason: 'the comment goes on past the end',
       );
     });
 
