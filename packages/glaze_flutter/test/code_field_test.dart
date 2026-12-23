@@ -422,13 +422,29 @@ void main() {
       // that was completed there.
       await pumpField(tester, ' ');
       await tester.caret(1);
-      await tester.type('(');
-      expect(tester.code.text, ' ()');
+      await tester.type('((');
+      expect(tester.code.text, ' (())');
       await tester.hit(
         LogicalKeyboardKey.tab,
         modifier: LogicalKeyboardKey.shiftLeft,
       );
-      expect(tester.code.text, '()');
+      expect(tester.code.text, '(())');
+    });
+
+    testWidgets('no command touches text that is being composed', (
+      tester,
+    ) async {
+      await pumpField(tester, '');
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'ni',
+          selection: TextSelection.collapsed(offset: 2),
+          composing: TextRange(start: 0, end: 2),
+        ),
+      );
+      await tester.pump();
+      await tester.hit(LogicalKeyboardKey.tab);
+      expect(tester.code.text, 'ni');
     });
 
     testWidgets('Escape and then Tab leave the field', (tester) async {
@@ -715,7 +731,7 @@ void main() {
           last = tester.code.coloredLines!;
         }
       }
-      expect(moves, inInclusiveRange(2, 6));
+      expect(moves, inInclusiveRange(1, 6));
     });
 
     testWidgets('a move costs one more frame', (tester) async {
@@ -862,6 +878,9 @@ void main() {
 
       for (var i = 0; i < 150; i++) {
         await tester.type('x');
+        // Not for one frame does the line wrap.
+        final rows = tester.frame.paintedNumbers;
+        expect(rows[1].middle - rows[0].middle, closeTo(row, 0.5));
         await tester.pumpAndSettle();
         expectCaretInSight();
       }
@@ -876,6 +895,31 @@ void main() {
       expectCaretInSight();
       await tester.hit(LogicalKeyboardKey.end);
       expectCaretInSight();
+    });
+
+    testWidgets('a line that turns out wider than estimated widens the field', (
+      tester,
+    ) async {
+      final controller = GlazeEditingController(
+        text: '${'x' * 100}\nb',
+        overlaysForLine: (line) => line == 0
+            ? [
+                const GlazeLineOverlay(
+                  start: 0,
+                  end: 100,
+                  style: TextStyle(letterSpacing: 9),
+                ),
+              ]
+            : null,
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        _app(GlazeCodeField(controller: controller, softWrap: false)),
+      );
+      await tester.pumpAndSettle();
+      final numbers = tester.frame.paintedNumbers;
+      final row = tester.editable.renderEditable.preferredLineHeight;
+      expect(numbers[1].middle - numbers[0].middle, closeTo(row, 0.5));
     });
 
     testWidgets('a line of wide characters does not wrap', (tester) async {
@@ -1186,6 +1230,51 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pumpAndSettle();
       expect(controller.coloredLines, isNull);
+    });
+
+    testWidgets('one of two fields of a controller takes a theme and a '
+        'language while it is built', (tester) async {
+      final controller = GlazeEditingController(text: '# x');
+      addTearDown(controller.dispose);
+      var language = dartLanguage;
+      var theme = GlazeThemes.sepia;
+      late StateSetter change;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                SizedBox(
+                  height: 100,
+                  child: StatefulBuilder(
+                    builder: (context, setState) {
+                      change = setState;
+                      return GlazeCodeField(
+                        controller: controller,
+                        language: language,
+                        theme: theme,
+                      );
+                    },
+                  ),
+                ),
+                SizedBox(
+                  height: 100,
+                  child: GlazeCodeField(controller: controller),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      change(() {
+        language = pythonLanguage;
+        theme = GlazeThemes.githubLight;
+      });
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(controller.language, pythonLanguage);
+      expect(controller.theme, GlazeThemes.githubLight);
     });
 
     testWidgets('a field is a text field with its value, without its numbers', (

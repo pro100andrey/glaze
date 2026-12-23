@@ -481,21 +481,32 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
   }
 
   void _handleWrappedLine(int line) {
+    // Bounded, as some text wraps at any width.
     if (_widthScheduled || _widthScale > 8) {
       return;
     }
-    final needed = measureCodeWidth(
-      _controller.document.readLine(line),
-      _style,
-      _scaler,
-    );
-    // A line much shorter than the field has a break of its own.
-    if (needed < _contentWidth * 0.75) {
+    final text = _controller.document.readLine(line);
+    if (_hasOwnBreak(text)) {
       return;
     }
-    final grown = (needed + 8) / _contentWidth;
-    _widthScale *= grown > 1.1 ? grown : 1.1;
+    final needed = measureCodeWidth(text, _style, _scaler) + 8;
+    final grown = needed / _contentWidth;
+    _widthScale *= grown > 1.25 ? grown : 1.25;
     _rebuild();
+  }
+
+  /// Whether [line] takes several rows however wide the field is.
+  static bool _hasOwnBreak(String line) {
+    for (var i = 0; i < line.length; i++) {
+      final unit = line.codeUnitAt(i);
+      if (unit >= 0x0B && unit <= 0x0D ||
+          unit == 0x85 ||
+          unit == 0x2028 ||
+          unit == 0x2029) {
+        return true;
+      }
+    }
+    return false;
   }
 
   void _handleVisibleLines(int first, int last) =>
