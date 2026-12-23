@@ -61,6 +61,8 @@ const _triple = 2;
 const _verbatim = 4;
 const _noEscape = 8;
 const _interpolates = 16;
+const _slashy = 32; // Groovy `/.../`
+const _dollarSlashy = 64; // Groovy `$/.../$`
 const _hashesShift = 8;
 const _dollarsShift = 12;
 
@@ -121,6 +123,7 @@ abstract base class CFamilyLexer extends Lexer {
     this.hashMacros = false,
     this.includes = false,
     this.shebang = false,
+    this.firstLineShebang = false,
     this.cppRawStrings = false,
     this.lineContinuation = false,
     this.cppAttributes = false,
@@ -129,6 +132,8 @@ abstract base class CFamilyLexer extends Lexer {
     this.objcLiterals = false,
     this.digitSeparators = false,
     this.hashComments = false,
+    this.slashyStrings = false,
+    this.modules = false,
   });
 
   /// Whether `/* ... */` block comments nest.
@@ -167,8 +172,12 @@ abstract base class CFamilyLexer extends Lexer {
   /// Whether `#include <header>` highlights the header as a string.
   final bool includes;
 
-  /// Whether `#!` on line 0 is a comment.
+  /// Whether `#!` at the start of a line outside any other construct is a
+  /// comment, as a script in a fenced block begins below the first line.
   final bool shebang;
+
+  /// Whether `#!` is a comment on the first line of the source only.
+  final bool firstLineShebang;
 
   /// Whether C++ `R"delim(...)delim"` raw strings are enabled.
   final bool cppRawStrings;
@@ -195,6 +204,13 @@ abstract base class CFamilyLexer extends Lexer {
   /// Whether `#` starts a line comment, as in protobuf text format.
   final bool hashComments;
 
+  /// Whether Groovy `/.../` and `$/.../$` strings are enabled.
+  final bool slashyStrings;
+
+  /// Whether `module` and `import` are keywords where they start a C++ module
+  /// directive.
+  final bool modules;
+
   /// Combined role bitmask table for this language's identifiers.
   WordTable get words;
 
@@ -214,7 +230,7 @@ abstract base class CFamilyLexer extends Lexer {
     var frame = start;
     if (frame == null &&
         s.pos == 0 &&
-        shebang &&
+        (shebang || firstLineShebang && s.isFirstLine) &&
         s.current == chHash &&
         s.peek(1) == chBang) {
       s.emitRest(TokenKind.comment);
@@ -242,7 +258,7 @@ abstract base class CFamilyLexer extends Lexer {
     }
     while (carried != null &&
         carried.mode == _string &&
-        carried.flags & (_triple | _verbatim) == 0) {
+        carried.flags & (_triple | _verbatim | _slashy | _dollarSlashy) == 0) {
       carried = carried.parent;
     }
     return carried;
@@ -331,6 +347,13 @@ abstract base class CFamilyLexer extends Lexer {
       }
       typeNext = false;
       if (isIdentStartUnit(c)) {
+        // `im` of `import`, `mo` of `module`.
+        if ((c == 0x69 && s.peek(1) == 0x6D ||
+                c == 0x6D && s.peek(1) == 0x6F) &&
+            modules &&
+            _moduleWord(s)) {
+          continue;
+        }
         final raw = skip
             ? _skipNameOrPrefix(s)
             : _nameOrPrefix(s, afterIntroducer);
@@ -393,6 +416,9 @@ abstract base class CFamilyLexer extends Lexer {
           }
           s.emitLength(kind, 2);
           return s.states.node(_comment, flags: 2 | (doc ? 1 : 0));
+        } else if (slashyStrings && _opensSlashy(s)) {
+          s.emitLength(TokenKind.regex, 1);
+          return s.states.node(_string, flags: _slashy | _interpolates);
         } else {
           s.emitLength(TokenKind.operator, 1);
         }
@@ -422,6 +448,12 @@ abstract base class CFamilyLexer extends Lexer {
           return string;
         }
         _annotation(s);
+      } else if (c == chDollar &&
+          slashyStrings &&
+          s.peek(1) == chSlash &&
+          _mayOpenDollarSlashy(s.peek(-1))) {
+        s.emitLength(TokenKind.string, 2);
+        return s.states.node(_string, flags: _dollarSlashy | _interpolates);
       } else if (c == chDollar && csharpStrings) {
         final string = _csharpString(s);
         if (string != null) {
@@ -571,6 +603,9 @@ abstract base class CFamilyLexer extends Lexer {
     required bool skip,
   }) {
     final f = frame.flags;
+    if (f & (_slashy | _dollarSlashy) != 0) {
+      return _slashyBody(s, frame, skip: skip);
+    }
     final quote = f & _double != 0 ? chDoubleQuote : chQuote;
     final triple = f & _triple != 0;
     final verbatim = f & _verbatim != 0;
@@ -651,31 +686,9 @@ abstract base class CFamilyLexer extends Lexer {
           s.emit(TokenKind.escape, _escapeEnd(s, s.pos + 1 + hashes));
         }
       } else if (c == chDollar) {
-        final next = s.peek(1);
-        if (next == chOpenBrace) {
-          s.emitLength(TokenKind.interpolation, 2);
-          if (s.embedBalanced(this, _braces, skip: skip)) {
-            s.emitLength(TokenKind.interpolation, 1);
-            continue;
-          }
-          return s.states.node(
-            _interpolation,
-            flags: s.embedBalance,
-            parent: frame,
-            inner: s.states[s.embedGuest],
-          );
-        }
-        if (isAsciiIdentStartUnit(next)) {
-          var idEnd = _scanAsciiIdentPart(s, s.pos + 1);
-          while (dottedTemplates &&
-              idEnd + 1 < len &&
-              s.unitAt(idEnd) == chDot &&
-              isAsciiIdentStartUnit(s.unitAt(idEnd + 1))) {
-            idEnd = _scanAsciiIdentPart(s, idEnd + 1);
-          }
-          s.emit(TokenKind.variable, idEnd);
-        } else {
-          s.emitLength(TokenKind.string, 1);
+        final opened = _template(s, frame, TokenKind.string, skip: skip);
+        if (opened != null) {
+          return opened;
         }
       } else if (c == chOpenBrace) {
         if (doubled && s.peek(1) == chOpenBrace) {
@@ -710,6 +723,231 @@ abstract base class CFamilyLexer extends Lexer {
       }
     }
     return frame;
+  }
+
+  /// Lexes the `$` at [TokenScanner.pos] in a string of [frame]: `$name`,
+  /// `${code}`, or else one unit of [literal]. Returns the frame of code that
+  /// goes on past the line.
+  LexStateNode? _template(
+    TokenScanner s,
+    LexStateNode frame,
+    TokenKind literal, {
+    required bool skip,
+  }) {
+    final next = s.peek(1);
+    if (next == chOpenBrace) {
+      s.emitLength(TokenKind.interpolation, 2);
+      if (s.embedBalanced(this, _braces, skip: skip)) {
+        s.emitLength(TokenKind.interpolation, 1);
+        return null;
+      }
+      return s.states.node(
+        _interpolation,
+        flags: s.embedBalance,
+        parent: frame,
+        inner: s.states[s.embedGuest],
+      );
+    }
+    if (isAsciiIdentStartUnit(next)) {
+      var end = _scanAsciiIdentPart(s, s.pos + 1);
+      while (dottedTemplates &&
+          end + 1 < s.length &&
+          s.unitAt(end) == chDot &&
+          isAsciiIdentStartUnit(s.unitAt(end + 1))) {
+        end = _scanAsciiIdentPart(s, end + 1);
+      }
+      s.emit(TokenKind.variable, end);
+    } else {
+      s.emitLength(literal, 1);
+    }
+    return null;
+  }
+
+  /// The body of a `/.../` or `$/.../$` string of Groovy.
+  LexStateNode? _slashyBody(
+    TokenScanner s,
+    LexStateNode frame, {
+    required bool skip,
+  }) {
+    final dollarSlashy = frame.flags & _dollarSlashy != 0;
+    final kind = dollarSlashy ? TokenKind.string : TokenKind.regex;
+    while (!s.atEnd) {
+      s.emit(
+        kind,
+        dollarSlashy
+            ? s.scanUntil2(chSlash, chDollar)
+            : s.scanUntil3(chSlash, chBackslash, chDollar),
+      );
+      if (s.atEnd) {
+        break;
+      }
+      final c = s.current;
+      final next = s.peek(1);
+      if (c == chSlash) {
+        if (!dollarSlashy) {
+          s.emitLength(kind, 1);
+          return frame.parent;
+        }
+        if (next == chDollar) {
+          s.emitLength(kind, 2);
+          return frame.parent;
+        }
+        s.emitLength(kind, 1);
+      } else if (c == chBackslash) {
+        // `\/` is the only escape; the rest belongs to the pattern.
+        if (next == chSlash) {
+          s.emitLength(TokenKind.escape, 2);
+        } else {
+          s.emit(kind, s.characterEnd(s.pos + 1));
+        }
+      } else if (dollarSlashy && (next == chDollar || next == chSlash)) {
+        s.emitLength(TokenKind.escape, 2);
+      } else {
+        final opened = _template(s, frame, kind, skip: skip);
+        if (opened != null) {
+          return opened;
+        }
+      }
+    }
+    return frame;
+  }
+
+  /// Whether the `/` at [TokenScanner.pos] starts a string rather than divides.
+  ///
+  /// It does where a value is expected, and only if the line has the closing
+  /// `/`. A string of several lines needs more, so that no wrong guess colors
+  /// the rest of a file: `~/`, or a `/` that ends the line after `=`, `(`,
+  /// `,`, `:` or `[`.
+  bool _opensSlashy(TokenScanner s) {
+    var i = s.pos - 1;
+    while (i >= 0 && isBlankUnit(s.unitAt(i))) {
+      i--;
+    }
+    if (!_expectsValue(s, i)) {
+      return false;
+    }
+    final memo = _LineMemo.of(s);
+    final none = memo?.noCloseFrom;
+    if (none == null || s.pos < none) {
+      var depth = 0;
+      for (var j = s.pos + 1; j < s.length; j++) {
+        final u = s.unitAt(j);
+        if (u == chBackslash) {
+          j++;
+        } else if (u == chDollar && s.unitAt(j + 1) == chOpenBrace) {
+          depth++;
+          j++;
+        } else if (u == chCloseBrace && depth > 0) {
+          depth--;
+        } else if (u == chSlash && depth == 0) {
+          return true;
+        }
+      }
+      // Searching again from each `/` of the line is quadratic.
+      memo?.noCloseFrom = s.pos;
+    }
+    return s.peek(-1) == 0x7E ||
+        i >= 0 && _isOpener(s.unitAt(i)) && s.skipBlanks(s.pos + 1) >= s.length;
+  }
+
+  /// `=`, `(`, `,`, `:` and `[`.
+  static bool _isOpener(int unit) => switch (unit) {
+    0x3D || 0x28 || 0x2C || 0x3A || 0x5B => true,
+    _ => false,
+  };
+
+  /// Whether a `$/` after [before] opens a string. Elsewhere it is the end of a
+  /// pattern, as in `.*$/`.
+  static bool _mayOpenDollarSlashy(int before) =>
+      before < 0 ||
+      isBlankUnit(before) ||
+      _isOpener(before) ||
+      before == chOpenBrace ||
+      before == chPlus ||
+      before == 0x7E;
+
+  /// Whether a value may follow the unit at [at], the last one before a `/`
+  /// that is no blank.
+  bool _expectsValue(TokenScanner s, int at) {
+    // At the start of a line, `/ x` goes on with a division.
+    if (at < 0) {
+      return !isBlankUnit(s.peek(1));
+    }
+    final u = s.unitAt(at);
+    if (isIdentPartUnit(u)) {
+      var start = at;
+      while (start > 0 && isIdentPartUnit(s.unitAt(start - 1))) {
+        start--;
+      }
+      final member = start > 0 && s.unitAt(start - 1) == chDot;
+      final end = at + 1;
+      return !member &&
+          (s.isWord(start, end, 'return') ||
+              s.isWord(start, end, 'case') ||
+              s.isWord(start, end, 'in') ||
+              s.isWord(start, end, 'assert') ||
+              s.isWord(start, end, 'else') ||
+              s.isWord(start, end, 'throw'));
+    }
+    return switch (u) {
+      // `i++ / 2` divides.
+      chPlus || chMinus => s.unitAt(at - 1) != u,
+      // Also `{`, and no `}`: a closure is a value.
+      _ => u < 128 && _beforeValue(u),
+    };
+  }
+
+  static bool _beforeValue(int unit) => switch (unit) {
+    0x3D || 0x28 || 0x5B || 0x7B || 0x2C || 0x3B || 0x3A || 0x21 => true,
+    0x26 || 0x7C || 0x3F || 0x2A || 0x25 || 0x3C || 0x3E || 0x7E => true,
+    0x5E => true,
+    _ => false,
+  };
+
+  /// Lexes `module` or `import` as a keyword where it starts a directive: at
+  /// the start of a line, or after `export` there, and before a name, a
+  /// string, `<header>`, `:` or `;`.
+  bool _moduleWord(TokenScanner s) {
+    final end = s.scanIdentifier();
+    final isImport = s.isWord(s.pos, end, 'import');
+    if (!isImport && !s.isWord(s.pos, end, 'module')) {
+      return false;
+    }
+    if (!_atLineStart(s)) {
+      final lead = s.skipBlanks(0);
+      if (!s.isWord(lead, s.scanIdentifier(lead), 'export') ||
+          s.skipBlanks(lead + 6) != s.pos) {
+        return false;
+      }
+    }
+    final next = s.skipBlanks(end);
+    final u = s.unitAt(next);
+    var header = -1;
+    if (isImport && u == chLess) {
+      final close = s.indexOfChar(chGreater, next);
+      if (close >= 0) {
+        // `import<int>(x);` calls a template.
+        final after = s.unitAt(s.skipBlanks(close + 1));
+        if (after != chOpenParen) {
+          header = close + 1;
+        }
+      }
+    }
+    final names =
+        next > end && isIdentStartUnit(u) || isImport && u == chDoubleQuote;
+    if (header < 0 &&
+        !names &&
+        u != chSemicolon &&
+        !(u == chColon && s.unitAt(next + 1) != chColon)) {
+      return false;
+    }
+    s.emit(TokenKind.keyword, end);
+    if (header >= 0) {
+      s
+        ..emit(TokenKind.plain, next)
+        ..emit(TokenKind.string, header);
+    }
+    return true;
   }
 
   static bool _hashesAt(TokenScanner s, int offset, int count) {

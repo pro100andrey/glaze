@@ -19,8 +19,8 @@ import '../kernel/word_table.dart';
 /// when a quoted delimiter matches a registered language (e.g. `<<'JSON'`).
 const bashLanguage = Language(
   name: 'bash',
-  aliases: ['sh', 'shell', 'zsh'],
-  extensions: ['sh', 'bash', 'zsh'],
+  aliases: ['sh', 'shell', 'zsh', 'ksh', 'shellscript'],
+  extensions: ['sh', 'bash', 'zsh', 'ksh'],
   fileNames: [
     'pkgbuild',
     '.bashrc',
@@ -52,6 +52,9 @@ const _plainQuote = 1;
 // Flags of [_case]: 0 inside the commands of a branch.
 const _subject = 1; // before `in`
 const _pattern = 2; // before the `)` of a pattern, plus 2 per nested paren
+
+// Text of a [_case] frame that holds one pattern outside `$(...)` and no block.
+const _lonePattern = 'lone';
 
 const _stripTabs = 1;
 const _literal = 2;
@@ -310,6 +313,7 @@ final class _Line {
   // which has no `(` as a rule, but not after `*(a|b)`.
   var _parens = 1;
   var _noPatternBefore = 0;
+  var _richPattern = false;
   var _noCloseBracket = false; // on the rest of the line
 
   LexStateNode? _depthFrame;
@@ -455,6 +459,9 @@ final class _Line {
           _nested == 0 &&
           _parens == 1 &&
           _casePattern()) {
+        if (_richPattern) {
+          return s.states.node(_case, flags: _pattern, text: _lonePattern);
+        }
         commandStarts = true;
       } else {
         final opened = _word(current);
@@ -470,10 +477,11 @@ final class _Line {
     return current;
   }
 
-  /// Lexes a `case` pattern inside `$(...)` through its `)`, which must not end
+  /// Lexes a `case` pattern through its `)`, which inside `$(...)` must not end
   /// the substitution.
   LexStateNode? pattern(LexStateNode start) {
     var frame = start;
+    final lone = frame.text == _lonePattern;
     var first = true;
     while (!s.atEnd) {
       final c = s.current;
@@ -481,7 +489,8 @@ final class _Line {
         s.emit(TokenKind.plain, s.skipBlanks());
         continue;
       }
-      if (c == chHash && _wordStarts(s.peek(-1))) {
+      // A lone pattern is known to end on this line, so `#` is no comment.
+      if (c == chHash && !lone && _wordStarts(s.peek(-1))) {
         s.emitRest(TokenKind.comment);
       } else if (c == chBackslash) {
         _escape();
@@ -508,18 +517,19 @@ final class _Line {
         frame = frame.withFlags(frame.flags - _pattern);
         if (frame.flags < _pattern) {
           commandStarts = true;
-          return frame;
+          return lone ? frame.parent : frame;
         }
       } else if (c == chSemicolon || c == chAmp) {
         // Not a pattern: the code is unfinished.
         commandStarts = false;
-        return frame.withFlags(0);
+        return lone ? frame.parent : frame.withFlags(0);
       } else if (c == chBar || c == chLess || c == chGreater) {
         s.emitLength(TokenKind.operator, 1);
       } else {
         final from = s.pos;
         final end = _scanWordEnd(from);
         if (first &&
+            !lone &&
             _wordStarts(s.peek(-1)) &&
             s.isWord(from, end, 'esac') &&
             (end == s.length || _endsWord(s.unitAt(end)))) {
@@ -669,7 +679,10 @@ final class _Line {
     return frame;
   }
 
+  /// Offset after the `)` of the pattern at [TokenScanner.pos], or `-1`. Sets
+  /// [_richPattern] when the pattern has more to it than names and `|`.
   int _patternEnd() {
+    _richPattern = false;
     final n = s.length;
     var i = s.pos;
     if (i < n && s.unitAt(i) == chOpenParen) {
@@ -682,12 +695,26 @@ final class _Line {
           break;
         }
         if (_isPlain(u)) {
+          _richPattern = _richPattern || u == chBacktick;
           i++;
         } else if (i > s.pos && s.unitAt(i - 1) == chEquals) {
           _noPatternBefore = i; // the value of an assignment
           return -1;
         } else {
+          _richPattern = true;
           i = _partEnd(i);
+        }
+      }
+      // `@(a|b)` and its kin, whose parens are part of the pattern.
+      if (i > s.pos &&
+          i < n &&
+          s.unitAt(i) == chOpenParen &&
+          _isGlobMark(s.unitAt(i - 1))) {
+        final end = _groupEnd(i, code: false);
+        if (end >= 0) {
+          _richPattern = true;
+          i = end;
+          continue;
         }
       }
       var j = i;
@@ -707,6 +734,37 @@ final class _Line {
       _noPatternBefore = i;
       return -1;
     }
+  }
+
+  static bool _isGlobMark(int u) => switch (u) {
+    chAt || chStar || chPlus || chQuestion || chBang => true,
+    _ => false,
+  };
+
+  /// Offset after the `)` that closes the `(` at [open], or `-1`. Only [code],
+  /// as in `$(...)`, has blanks and operators between the words of a group.
+  int _groupEnd(int open, {required bool code}) {
+    var depth = 0;
+    var i = open;
+    while (i < s.length) {
+      final u = s.unitAt(i);
+      if (u == chOpenParen) {
+        depth++;
+        i++;
+      } else if (u == chCloseParen) {
+        i++;
+        if (--depth == 0) {
+          return i;
+        }
+      } else if (!code && u != chBar && !_inPattern(u)) {
+        return -1;
+      } else if (code && u == chDollar && s.unitAt(i + 1) == chOpenParen) {
+        i++; // counted here: [_partEnd] would scan it again
+      } else {
+        i = _isPlain(u) ? i + 1 : _partEnd(i);
+      }
+    }
+    return -1;
   }
 
   static bool _isPlain(int u) =>
@@ -738,9 +796,15 @@ final class _Line {
       final close = _braceEnd(from + 1, plainQuote: false);
       return close < 0 ? s.length : close;
     }
+    if (u == chDollar && s.unitAt(from + 1) == chOpenParen) {
+      final end = _groupEnd(from + 1, code: true);
+      return end < 0 ? s.length : end;
+    }
     return from + 1;
   }
 
+  /// Whether a pattern starts at [TokenScanner.pos]. Lexes it through its `)`
+  /// too, unless it is a [_richPattern], which [pattern] does.
   bool _casePattern() {
     if (s.pos < _noPatternBefore) {
       return false;
@@ -748,6 +812,9 @@ final class _Line {
     final end = _patternEnd();
     if (end < 0) {
       return false;
+    }
+    if (_richPattern) {
+      return true;
     }
     while (s.pos < end - 1) {
       final c = s.current;
@@ -758,11 +825,11 @@ final class _Line {
         );
       } else {
         // Bounded by the pattern, not the line.
-        var nextBar = _partEnd(s.pos);
-        while (nextBar < end - 1 && s.unitAt(nextBar) != chBar) {
-          nextBar = _partEnd(nextBar);
+        var bar = s.pos + 1;
+        while (bar < end - 1 && s.unitAt(bar) != chBar) {
+          bar++;
         }
-        s.emit(TokenKind.plain, nextBar);
+        s.emit(TokenKind.plain, bar);
       }
     }
     s.emitLength(TokenKind.punctuation, 1);
