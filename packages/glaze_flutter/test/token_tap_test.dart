@@ -402,6 +402,48 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
 
+  testWidgets('a mouse may move on the character it pressed', (tester) async {
+    const line = "sum('😀');";
+    final taps = <GlazeToken>[];
+    await tester.pumpWidget(
+      app(
+        GlazeCodeView(
+          code: line,
+          language: dartLanguage,
+          selectable: false,
+          onTokenTap: taps.add,
+        ),
+      ),
+    );
+    Future<void> press(List<Offset> path) async {
+      final gesture = await tester.startGesture(
+        path.first,
+        kind: PointerDeviceKind.mouse,
+      );
+      for (final point in path.skip(1)) {
+        await gesture.moveTo(point);
+      }
+      await gesture.up();
+    }
+
+    final inside = at(tester, line, 0, across: 0.3);
+    await press([inside, inside + const Offset(3, 0)]);
+    expect(taps.map((t) => t.text), ['sum']);
+
+    // Across the middle of a pair, where the caret changes sides.
+    await press([
+      at(tester, line, 5, units: 2, across: 0.4),
+      at(tester, line, 5, units: 2, across: 0.6),
+    ]);
+    expect(taps.map((t) => t.text), ['sum', "'😀'"]);
+
+    taps.clear();
+    final next = at(tester, line, 1);
+    await press([inside, next]);
+    await press([inside, next, inside]);
+    expect(taps, isEmpty);
+  });
+
   testWidgets(
     'a double click selects the word',
     (tester) async {

@@ -55,6 +55,7 @@ final class _RenderTokenTap extends RenderProxyBox {
   // The pointer that may still turn out to be a tap.
   int? _pointer;
   Offset _origin = Offset.zero;
+  int? _pressed;
   Timer? _hold;
 
   void update(
@@ -82,7 +83,7 @@ final class _RenderTokenTap extends RenderProxyBox {
     if (event is PointerDownEvent) {
       if (_pointer == null &&
           event.buttons == kPrimaryButton &&
-          _columnAt(event.position) != null) {
+          (_pressed = _columnAt(event.position)) != null) {
         _pointer = event.pointer;
         _origin = event.position;
         // A long press is not a tap.
@@ -93,9 +94,7 @@ final class _RenderTokenTap extends RenderProxyBox {
     if (event.pointer != _pointer) {
       return;
     }
-    if (event is PointerCancelEvent ||
-        (event.position - _origin).distance >
-            computeHitSlop(event.kind, settings)) {
+    if (event is PointerCancelEvent || _strayed(event)) {
       _forget();
     } else if (event is PointerUpEvent) {
       _forget();
@@ -104,6 +103,17 @@ final class _RenderTokenTap extends RenderProxyBox {
         onTap(_line, column);
       }
     }
+  }
+
+  /// Whether the pointer went too far for the press to stay a tap.
+  bool _strayed(PointerEvent event) {
+    // The slop of a mouse is one pixel, less than a click may move. It may go
+    // anywhere on the character it was pressed on instead.
+    if (event.kind == PointerDeviceKind.mouse) {
+      return _columnAt(event.position) != _pressed;
+    }
+    return (event.position - _origin).distance >
+        computeHitSlop(event.kind, settings);
   }
 
   @override

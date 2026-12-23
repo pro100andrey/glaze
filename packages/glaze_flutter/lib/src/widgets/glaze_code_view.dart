@@ -268,7 +268,7 @@ final class GlazeCodeView extends StatefulWidget {
   /// Optional callback invoked when a token of the code is tapped.
   ///
   /// A drag, a long press, and a tap beside the text do not call it. Each tap
-  /// of a double tap does.
+  /// of a double tap does. A tap detector around the view gets the tap too.
   final ValueChanged<GlazeToken>? onTokenTap;
 
   /// Checkpoints caught up per frame when running an internal [Highlighter].
