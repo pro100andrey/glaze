@@ -44,6 +44,112 @@ of the platform. No `MaterialApp` is needed.
 `package:flutter/material.dart`, so such an app sets a `GlazeTheme`, as the
 [README](../README.md#themes) shows.
 
+`parseVsCodeTheme` follows `include` through `resolveInclude`, which gets a path
+and returns the text of that file. It throws a `FormatException` for a theme it
+cannot read:
+
+```dart
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+GlazeThemeData imported(Map<String, String> files) => parseVsCodeTheme(
+  files['theme.json']!,
+  resolveInclude: (path) => files[path],
+);
+```
+
+## Your own TextField
+
+`GlazeCodeField` is made of parts that work with any `TextField`:
+`GlazeTypingFormatter` completes pairs and indents new lines,
+`indentSelection`, `outdentSelection`, and `toggleComment` change a
+`TextEditingValue`, and `GlazeEditingController.matchBrackets` marks the bracket
+at the caret and its match. Each command has an `Intent`:
+
+```dart
+import 'package:flutter/services.dart';
+import 'package:glaze_flutter/glaze_flutter.dart';
+import 'package:material_ui/material_ui.dart';
+
+Widget editor(GlazeEditingController controller) => Shortcuts(
+  shortcuts: const {
+    SingleActivator(LogicalKeyboardKey.tab): GlazeIndentIntent(),
+  },
+  child: Actions(
+    actions: {
+      GlazeIndentIntent: CallbackAction<GlazeIndentIntent>(
+        onInvoke: (_) =>
+            controller.value = indentSelection(controller.value),
+      ),
+    },
+    child: TextField(
+      controller: controller..matchBrackets = true,
+      maxLines: null,
+      smartQuotesType: SmartQuotesType.disabled,
+      smartDashesType: SmartDashesType.disabled,
+      inputFormatters: [GlazeTypingFormatter(controller)],
+    ),
+  ),
+);
+```
+
+In `GlazeCodeField`, `shortcuts` replaces the keys. Without Tab among them, Tab
+moves the focus:
+
+```dart
+import 'package:flutter/widgets.dart';
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+Widget editor() => GlazeCodeField(
+  language: dartLanguage,
+  shortcuts: {
+    for (final entry in GlazeCodeField.defaultShortcuts.entries)
+      if (entry.value is! GlazeIndentIntent) entry.key: entry.value,
+  },
+);
+```
+
+`findGlazeBrackets` finds the pair at a position of a `Highlighter`, within
+2,000 lines.
+
+## Tapping a token
+
+```dart
+import 'package:flutter/widgets.dart';
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+Widget tappable(Highlighted code) => GlazeCodeView.highlighted(
+  code,
+  onTokenTap: (token) => debugPrint('${token.kind.name} ${token.text}'),
+);
+```
+
+`GlazeCodeBlock` and `SliverGlazeCode` take `onTokenTap`, too.
+
+## Tabs
+
+`GlazeText`, `GlazeCodeBlock`, `GlazeCodeView`, and `SliverGlazeCode` draw tabs
+to their stops with `tabSize`. Columns in taps, selections, search matches, and
+overlays stay those of the source; `GlazeTabStops` maps between them and the
+drawn ones. With a theme of your own type, `GlazeSpanBuilder.styles` builds
+spans from token styles alone.
+
+## HTML
+
+A theme gives the stylesheet for the HTML of `package:glaze/html.dart`. Add
+`glaze` to your dependencies to import it:
+
+```dart
+import 'package:glaze/html.dart';
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+String page(Highlighted code) =>
+    '<style>${GlazeThemes.githubLight.toStylesheet()}</style>\n'
+    '<pre class="glz">\n${renderHtml(code)}</pre>';
+```
+
+For inline styles, pass `toInlineStyles()` as `styles` and `toBaseStyle()` as
+the style of the `pre` element.
+
 ## Sources of a code view
 
 | Constructor | Source |
@@ -105,6 +211,15 @@ are not built. Pass `selectable: false` to turn it off.
 
 ## Behavior to know
 
+- A `GlazeCodeBlock` under a `SelectionArea` copies a selection of several lines
+  as it is in the source. The header is not part of it.
+- A `TextField`, and so `GlazeCodeField`, lays out its whole text after an edit.
+  For a long file that is only read, use `GlazeCodeView`.
+- In a long text, `GlazeCodeField` shows one frame without colors after a jump
+  far away.
+- Without `softWrap`, a line of a long text that was not seen yet may wrap until
+  it is scrolled into view.
+- An editing command shortly after typing is undone together with that typing.
 - Code is laid out left to right, also under a right-to-left `Directionality`.
   The label in the header of a block follows the ambient direction.
 - The web has no isolates. There `GlazeIsolate` and

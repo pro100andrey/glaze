@@ -5,6 +5,8 @@ How `glaze` works inside. You do not need this to use the package; the
 
 One set of stateless lexers serves two engines: `Highlighted`, a flat snapshot
 of a whole source, and `Highlighter`, which lexes lines when they are read.
+`package:glaze/html.dart` and `package:glaze/detect.dart` are libraries of
+their own, so an application that does not import them does not carry them.
 
 ## Lines and states
 
@@ -54,7 +56,7 @@ Every lexer has two passes that must end in the same state:
     `Uint32List(8192)` slabs (direct slab binding and warm-to-active
     promotion), a 4-way flat Clock slot cache with per-slot `(startState,
     endState)` O(1) edit convergence and immediate `isCaughtUp` restoration on
-    state-preserving edits, state-only `skipLine` across all 59 languages,
+    state-preserving edits, state-only `skipLine` across all 67 languages,
     speculative jumps with `onCorrected`, and live `EditableSourceDocument`
     listening.
   - `LanguageRegistry.byFile` and `byNameRange` perform zero-substring

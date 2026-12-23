@@ -1,6 +1,6 @@
 # glaze
 
-Fast syntax highlighting for Dart and Flutter: 59 languages, incremental,
+Fast syntax highlighting for Dart and Flutter: 67 languages, incremental,
 without regular expressions.
 
 ![Code viewer with search and bracket colors](packages/glaze_flutter/doc/images/code_view.png)
@@ -8,13 +8,21 @@ without regular expressions.
 | Package | What it is |
 | --- | --- |
 | [`glaze`](packages/glaze/README.md) | The engine in pure Dart, with no dependencies: tokens for a string, for a large file, or for text that is being edited |
-| [`glaze_flutter`](packages/glaze_flutter/README.md) | Flutter widgets on top of it: code blocks, a viewer for large files, a `TextField` controller, search, diffs, and themes |
+| [`glaze_flutter`](packages/glaze_flutter/README.md) | Flutter widgets on top of it: code blocks, a viewer for large files, a code editor, search, diffs, and themes |
+
+Pure Dart:
 
 ```dart
-// Pure Dart
-final code = dartLanguage.highlight('final count = 42;');
+import 'package:glaze/glaze.dart';
 
-// Flutter
+final code = dartLanguage.highlight('final count = 42;');
+```
+
+Flutter:
+
+```dart
+import 'package:glaze_flutter/glaze_flutter.dart';
+
 const block = GlazeCodeBlock(code: 'final count = 42;', fence: 'dart');
 ```
 

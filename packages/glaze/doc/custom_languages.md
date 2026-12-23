@@ -163,10 +163,13 @@ To put another language inside yours, call `TokenScanner.embed` with a
 Fork the standard registry, so your language is found by name, by extension, and
 in Markdown fences:
 
-<!-- skip: uses notesLanguage from above -->
 ```dart
-final languages = LanguageRegistry.standard.fork()..register(notesLanguage);
+import 'package:glaze/glaze.dart';
 
-final code = markdownLanguage.highlight(source, registry: languages);
-final notes = languages.forFile('today.notes').highlight(text);
+Highlighted highlightWith(Language mine, String markdown) {
+  final languages = LanguageRegistry.standard.fork()..register(mine);
+  return markdownLanguage.highlight(markdown, registry: languages);
+}
 ```
+
+`languages.forFile('today.notes')` then finds `notesLanguage`.

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0
+
+- 67 languages: Solidity, Julia, Clojure, Erlang, LaTeX, nginx, Batch, and
+  `genericLanguage` for code of an unknown one are new.
+- `DataLexer` and `StringDelimiter` describe a language by data.
+- `package:glaze/detect.dart`: `detectLanguage` names the language of a text
+  by its file name, its `#!` line, or its content.
+- `package:glaze/html.dart`: `renderHtml` and `writeHtml`.
+- `Language.editing` holds the comment markers, brackets, and quotes.
+- `CFamilyLexer` has the flags `firstLineShebang`, `slashyStrings`, and
+  `modules`.
+- More names are known, such as `ksh`, `rockspec`, and the `php` and `pypy`
+  interpreters. A known extension now wins over a lower-case file name prefix:
+  `dockerfile.md` is Markdown.
+- Fixed: `case` patterns in Bash, slashy strings in Groovy, code spans inside
+  emphasis, headings, and link texts in Markdown, a `#!` line in C# and Kotlin
+  scripts, `module` and `import` in C++, and `---` doc comments in Lua.
+
 ## 0.1.0
 
 First release.
