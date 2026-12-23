@@ -218,6 +218,35 @@ void main() {
       ]);
     });
 
+    test('a bracket that never closes is not looked for again', () {
+      const units = [
+        r'\section[', r'\lstinline[', r'\mintinline[', r'\mintinline{', //
+        r'\lstinline{', r'\url{',
+      ];
+      for (final unit in units) {
+        // The last `]` closes every `[`, and no `{` follows it.
+        for (final tail in ['', ']']) {
+          final line = unit * (60000 ~/ unit.length) + tail;
+          for (final skip in [false, true]) {
+            final scanner = TokenScanner(line)..skipTokens = skip;
+            final clock = Stopwatch()..start();
+            for (var i = 0; i < 20; i++) {
+              scanner.reset(line);
+              skip
+                  ? latexLanguage.lexer.skipLine(scanner, StateId.root)
+                  : latexLanguage.lexer.lexLine(scanner, StateId.root);
+            }
+            // Reading on to the end of the line takes seconds here.
+            expect(
+              clock.elapsedMilliseconds,
+              lessThan(1500),
+              reason: '$unit$tail skip: $skip',
+            );
+          }
+        }
+      }
+    });
+
     test('environments that are not read', () {
       for (final (name, options, kind) in [
         ('verbatim', '', 'markupCode'),

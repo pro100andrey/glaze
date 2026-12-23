@@ -53,6 +53,10 @@ const _commentEnv = 11;
 const _firstWithOptions = 12;
 const _mintedEnv = 15;
 
+/// How far a `]` or the `}` of a language is looked for, so that a line with
+/// many openers is not read again for each.
+const _lookahead = 256;
+
 final _environmentNames = WordTable.of({
   for (var i = 0; i < _environments.length; i++) _environments[i]: i + 1,
 });
@@ -372,7 +376,7 @@ final class _LatexLexer extends Lexer {
       open = s.skipBlanks();
     }
     if (index == _mintedEnv && s.unitAt(open) == chOpenBrace) {
-      final close = s.indexOfChar(chCloseBrace, open);
+      final close = _languageEnd(s, open);
       if (close >= 0) {
         s
           ..emit(TokenKind.plain, open)
@@ -384,11 +388,11 @@ final class _LatexLexer extends Lexer {
   }
 
   /// The `]` that closes the `[` at [open], ignoring one inside braces, or
-  /// `-1`.
+  /// `-1` if none is near.
   int _closing(TokenScanner s, int open) {
-    final len = s.length;
+    final limit = _limit(s, open);
     var depth = 0;
-    for (var i = open + 1; i < len; i++) {
+    for (var i = open + 1; i < limit; i++) {
       final c = s.unitAt(i);
       if (c == chBackslash) {
         i++;
@@ -397,6 +401,20 @@ final class _LatexLexer extends Lexer {
       } else if (c == chCloseBrace) {
         depth--;
       } else if (c == chCloseBracket && depth <= 0) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  int _limit(TokenScanner s, int open) =>
+      open + _lookahead < s.length ? open + _lookahead : s.length;
+
+  /// The `}` of the `{language}` at [open], or `-1` if none is near.
+  int _languageEnd(TokenScanner s, int open) {
+    final limit = _limit(s, open);
+    for (var i = open + 1; i < limit; i++) {
+      if (s.unitAt(i) == chCloseBrace) {
         return i;
       }
     }
@@ -467,7 +485,7 @@ final class _LatexLexer extends Lexer {
       at = s.skipBlanks();
     }
     if (tag == _mintinline && s.unitAt(at) == chOpenBrace) {
-      final close = s.indexOfChar(chCloseBrace, at);
+      final close = _languageEnd(s, at);
       if (close < 0) {
         return;
       }
