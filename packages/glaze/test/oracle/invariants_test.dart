@@ -1,5 +1,5 @@
 /// Comprehensive invariants, fuzzing, static audits, and cross-mode
-/// equivalence tests covering all 66 built-in languages.
+/// equivalence tests covering all 67 built-in languages.
 @TestOn('vm')
 library;
 
@@ -221,6 +221,10 @@ const _samples = <String, String>{
       'if not exist "%A%" (echo no %1 !n! 100%%) else goto :eof\n'
       'for /f "tokens=1,2" %%a in (\'dir /b\') do echo %%~nxa >nul 2>&1\n'
       'echo a ^\n  rem not ^\n  b\ncall :top ^^\n',
+  'generic':
+      '// c\r\n# c\n-- c\n;; c\n/* c\n*/ <!-- c\n--> x\n'
+      'if (f(a, "s\\n", \'c\')) { x = 0xFF + .5 } // https://a.b\n'
+      'don\'t stop; i--; #fff #12\n"""\ndoc\n""" """"); 🚀 если\n',
 };
 
 const _unicodeChunks = <String>[
@@ -422,9 +426,9 @@ List<String> _libDartFiles() {
 }
 
 void main() {
-  test('registers all 66 built-in languages', () {
-    expect(languages.length, 66);
-    expect(LanguageRegistry.standard.all.length, 67);
+  test('registers all 67 built-in languages', () {
+    expect(languages.length, 67);
+    expect(LanguageRegistry.standard.all.length, 68);
     expect(
       {for (final l in languages) l.name},
       _samples.keys.toSet(),

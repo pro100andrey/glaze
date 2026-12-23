@@ -16,6 +16,7 @@ import 'lang/diff.dart';
 import 'lang/dockerfile.dart';
 import 'lang/elixir.dart';
 import 'lang/erlang.dart';
+import 'lang/generic.dart';
 import 'lang/gitignore.dart';
 import 'lang/go.dart';
 import 'lang/gomod.dart';
@@ -72,6 +73,7 @@ export 'lang/diff.dart';
 export 'lang/dockerfile.dart';
 export 'lang/elixir.dart';
 export 'lang/erlang.dart';
+export 'lang/generic.dart';
 export 'lang/gitignore.dart';
 export 'lang/go.dart';
 export 'lang/gomod.dart';
@@ -115,7 +117,7 @@ export 'lang/toml.dart';
 export 'lang/yaml.dart';
 export 'lang/zig.dart';
 
-/// All 66 built-in languages installed in [LanguageRegistry.standard].
+/// All 67 built-in languages installed in [LanguageRegistry.standard].
 const List<Language> languages = [
   cLanguage,
   cppLanguage,
@@ -183,4 +185,5 @@ const List<Language> languages = [
   latexLanguage,
   nginxLanguage,
   batchLanguage,
+  genericLanguage,
 ];
