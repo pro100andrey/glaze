@@ -263,11 +263,7 @@ abstract base class CFamilyLexer extends Lexer {
       skip: skip,
     );
     if (ended) {
-      final dollars = (string.flags >> _dollarsShift) & 15;
-      s.emitLength(
-        TokenKind.interpolation,
-        interpolation == Interpolation.brace && dollars > 1 ? dollars : 1,
-      );
+      _closeInterpolation(s, (string.flags >> _dollarsShift) & 15);
       return string;
     }
     return s.states.node(
@@ -276,6 +272,17 @@ abstract base class CFamilyLexer extends Lexer {
       parent: string,
       inner: s.states[s.embedGuest],
     );
+  }
+
+  /// Emits the end of an interpolation: as many `}` as the string has
+  /// [dollars], or fewer while they are being typed.
+  void _closeInterpolation(TokenScanner s, int dollars) {
+    var length = 1;
+    if (interpolation == Interpolation.brace && dollars > 1) {
+      final run = s.scanRunOf(chCloseBrace) - s.pos;
+      length = run < dollars ? run : dollars;
+    }
+    s.emitLength(TokenKind.interpolation, length);
   }
 
   LexStateNode? _continuedComment(TokenScanner s, LexStateNode frame) {
@@ -683,7 +690,7 @@ abstract base class CFamilyLexer extends Lexer {
             }
             s.emitLength(TokenKind.interpolation, dollars);
             if (s.embedBalanced(this, _braces, skip: skip)) {
-              s.emitLength(TokenKind.interpolation, dollars > 1 ? dollars : 1);
+              _closeInterpolation(s, dollars);
               continue;
             }
             return s.states.node(

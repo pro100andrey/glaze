@@ -414,6 +414,19 @@ void main() {
     }
   });
 
+  test('C# interpolations may lack a closing brace while being typed', () {
+    for (final source in [
+      'var s = \$\$"""\n{{x}',
+      r'var s = $$""" {{x}',
+      'var s = \$\$"""\n{{x\n} y',
+    ]) {
+      final (lines, _) = _lex(csharpLanguage, source);
+      expect(lines.last, contains('}:interpolation'), reason: source);
+    }
+    final (lines, _) = _lex(csharpLanguage, 'var s = \$\$"""\n{{x}} y');
+    expect(lines.last, contains('}}:interpolation'));
+  });
+
   test('C# raw strings close with as many quotes as opened them', () {
     final (lines, state) = _lex(
       csharpLanguage,

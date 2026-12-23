@@ -39,7 +39,8 @@ const block = GlazeCodeBlock(
 | a text field with highlighting | `GlazeEditingController` |
 | text that arrives in chunks | `GlazeStreamController` |
 
-Every widget takes a `language`, a file `path`, or a Markdown `fence` name.
+Give a widget that takes text a `language`, a file `path`, or a Markdown `fence`
+name. A snapshot, a `Highlighter`, and a stream know their language.
 
 ## View a file
 
@@ -151,10 +152,21 @@ import 'package:material_ui/material_ui.dart';
 final theme = ThemeData(extensions: const [GlazeThemes.githubLight]);
 ```
 
+Here `ThemeData` is that of [`material_ui`][material_ui], which your app needs as
+a dependency. An app on `package:flutter/material.dart` or without Material uses
+`GlazeTheme`, which also sets a theme for a part of the tree:
+
+```dart
+import 'package:flutter/widgets.dart';
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+Widget themed(Widget child) =>
+    GlazeTheme(data: GlazeThemes.githubLight, child: child);
+```
+
 Presets: `dark`, `light`, `oneDark`, `githubDark`, `githubLight`, `vsCodeDark`,
-and `vsCodeLight`. `GlazeTheme` sets a theme for a part of the tree, and every
-widget has a `theme` parameter. The [guide](doc/guide.md#your-own-theme) shows
-how to build your own.
+and `vsCodeLight`. Every widget has a `theme` parameter, too. The
+[guide](doc/guide.md#your-own-theme) shows how to build your own.
 
 ## More
 
@@ -163,3 +175,4 @@ how to build your own.
 - [Issues](https://github.com/pro100andrey/glaze/issues): bugs and requests.
 
 [glaze]: https://pub.dev/packages/glaze
+[material_ui]: https://pub.dev/packages/material_ui

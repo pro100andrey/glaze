@@ -119,7 +119,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   var _streamShowLineNumbers = false;
   var _streamBridgeSpaces = true;
   bool? _streamRainbowBrackets;
-  ValueChanged<int>? _streamOnLineTap;
+  var _streamTappable = false;
 
   @override
   void initState() {
@@ -147,6 +147,10 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
       _streamDirtyFrom = edit.start;
     }
   }
+
+  /// Rows keep this method and not the callback, which is often a new closure
+  /// in every build.
+  void _handleLineTap(int line) => widget.onLineTap?.call(line);
 
   void _resetStreamCache() {
     _streamCodeRows.clear();
@@ -301,7 +305,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
           _streamShowLineNumbers != widget.showLineNumbers ||
           _streamBridgeSpaces != widget.bridgeSpaces ||
           _streamRainbowBrackets != widget.rainbowBrackets ||
-          !identical(_streamOnLineTap, widget.onLineTap)) {
+          _streamTappable != (widget.onLineTap != null)) {
         _resetStreamCache();
         _streamTheme = theme;
         _streamLanguage = language;
@@ -310,7 +314,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         _streamShowLineNumbers = widget.showLineNumbers;
         _streamBridgeSpaces = widget.bridgeSpaces;
         _streamRainbowBrackets = widget.rainbowBrackets;
-        _streamOnLineTap = widget.onLineTap;
+        _streamTappable = widget.onLineTap != null;
       }
       if (_streamCodeRows.length > displayLines) {
         _streamCodeRows.length = displayLines;
@@ -374,7 +378,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
             backgroundColor: gutter.backgroundColor,
             dividerColor: gutter.dividerColor,
             horizontalPadding: gutter.horizontalPadding,
-            onLineIndexTap: widget.onLineTap,
+            onLineIndexTap: widget.onLineTap == null ? null : _handleLineTap,
           );
           if (i < _streamGutterRows.length) {
             _streamGutterRows[i] = gutterRow;
@@ -427,7 +431,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
               backgroundColor: gutter.backgroundColor,
               dividerColor: gutter.dividerColor,
               horizontalPadding: gutter.horizontalPadding,
-              onLineIndexTap: widget.onLineTap,
+              onLineIndexTap: widget.onLineTap == null ? null : _handleLineTap,
             ),
           );
         }

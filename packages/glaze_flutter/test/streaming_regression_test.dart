@@ -6,6 +6,30 @@ import 'package:material_ui/material_ui.dart';
 import 'support.dart';
 
 void main() {
+  testWidgets('a new tap callback keeps the rows and is the one called', (
+    tester,
+  ) async {
+    final stream = GlazeStreamController(initialText: 'a\nb');
+    addTearDown(stream.dispose);
+    final taps = <String>[];
+    Future<void> build(String name) => tester.pumpWidget(
+      app(
+        GlazeCodeBlock(
+          streamController: stream,
+          showLineNumbers: true,
+          onLineTap: (line) => taps.add('$name$line'),
+        ),
+      ),
+    );
+    Widget firstRow() => tester.widget(find.byType(GlazeGutter).first);
+    await build('old');
+    final row = firstRow();
+    await build('new');
+    expect(firstRow(), same(row));
+    await tester.tap(find.byType(GlazeGutter).last);
+    expect(taps, ['new1']);
+  });
+
   testWidgets('a streamed chunk repaints only the rows around it', (
     tester,
   ) async {
