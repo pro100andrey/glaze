@@ -20,6 +20,7 @@ import '../selection/glaze_selection_controller.dart';
 import '../selection/glaze_virtual_selectable.dart';
 import '../span/language_spec.dart';
 import '../span/line_overlay.dart';
+import '../span/span_builder.dart';
 import '../theme/glaze_theme.dart';
 import '../theme/glaze_theme_data.dart';
 import 'glaze_code_view_controller.dart';
@@ -60,6 +61,8 @@ final class GlazeCodeView extends StatefulWidget {
     this.onLineTap,
     this.onTokenTap,
     this.checkpointsPerFrame = 8,
+    this.tabSize = 0,
+    this.hasTextOf,
     super.key,
   }) : assert(
          (code != null ? 1 : 0) +
@@ -91,6 +94,8 @@ final class GlazeCodeView extends StatefulWidget {
     this.onLineTap,
     this.onTokenTap,
     this.checkpointsPerFrame = 8,
+    this.tabSize = 0,
+    this.hasTextOf,
     super.key,
   }) : code = null,
        utf8Bytes = null,
@@ -121,6 +126,8 @@ final class GlazeCodeView extends StatefulWidget {
     this.onLineTap,
     this.onTokenTap,
     this.checkpointsPerFrame = 8,
+    this.tabSize = 0,
+    this.hasTextOf,
     super.key,
   }) : code = null,
        utf8Bytes = null,
@@ -151,6 +158,8 @@ final class GlazeCodeView extends StatefulWidget {
     this.onLineTap,
     this.onTokenTap,
     this.checkpointsPerFrame = 8,
+    this.tabSize = 0,
+    this.hasTextOf,
     super.key,
   }) : code = null,
        utf8Bytes = null,
@@ -185,6 +194,8 @@ final class GlazeCodeView extends StatefulWidget {
     this.onLineTap,
     this.onTokenTap,
     this.checkpointsPerFrame = 8,
+    this.tabSize = 0,
+    this.hasTextOf,
     super.key,
   }) : code = null,
        highlighted = null,
@@ -261,6 +272,21 @@ final class GlazeCodeView extends StatefulWidget {
   /// Optional per-line decoration builder for diff fills, dual numbers, and
   /// gutter marks.
   final GlazeLineDecorationBuilder? lineDecorationOf;
+
+  /// Columns from one tab stop to the next; 0 or less, the default, hands tabs
+  /// to the paragraph as they are.
+  ///
+  /// Every column taken or given by the view stays one of the source text: a
+  /// selection, search matches, overlays and tapped tokens. A copied line has
+  /// its tabs.
+  final int tabSize;
+
+  /// Whether a line has text to copy; without it every line has.
+  ///
+  /// Neither a row without text, such as the head of a part of a diff, nor its
+  /// line break is selected or copied. It is drawn as any other row. The view
+  /// gives it to its [selectionController] with the rest of the source.
+  final bool Function(int line)? hasTextOf;
 
   /// Optional callback invoked when a gutter line number is tapped (0-based).
   final ValueChanged<int>? onLineTap;
@@ -360,6 +386,8 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
       _rebuildOwnedHighlighter();
       _follow(null);
       _extentSource = null;
+    } else if (oldWidget.tabSize != widget.tabSize) {
+      _extentSource = null;
     }
   }
 
@@ -451,13 +479,10 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
             match.line < _resolveLineCount()) {
           final text = _lineText(match.line);
           if (match.start <= text.length) {
-            advance =
-                measureCodeWidth(
-                  text.substring(0, match.start),
-                  style,
-                  scaler,
-                ) /
-                match.start;
+            final before = GlazeTabStops(
+              widget.tabSize,
+            ).drawnText(text.substring(0, match.start));
+            advance = measureCodeWidth(before, style, scaler) / match.start;
           }
         }
         _viewController.scrollToMatch(match, charAdvance: advance);
@@ -507,6 +532,7 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
     _extentSource = source;
     _extentLineCount = lineCount;
     _extentVersion = version;
+    _extent.tabSize = widget.tabSize;
     _extent.rescan(
       lineCount,
       lengthOf: snap?.lineLength ?? highlighter!.lineLength,
@@ -561,6 +587,8 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
         onTokenTap: widget.onTokenTap,
         checkpointsPerFrame: widget.checkpointsPerFrame,
         metricsController: viewController,
+        tabSize: widget.tabSize,
+        hasTextOf: widget.hasTextOf,
       );
     }
     if (widget.streamController case final stream?) {
@@ -583,6 +611,8 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
         onTokenTap: widget.onTokenTap,
         checkpointsPerFrame: widget.checkpointsPerFrame,
         metricsController: viewController,
+        tabSize: widget.tabSize,
+        hasTextOf: widget.hasTextOf,
       );
     }
     return SliverGlazeCode.highlighter(
@@ -604,6 +634,8 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
       onTokenTap: widget.onTokenTap,
       checkpointsPerFrame: widget.checkpointsPerFrame,
       metricsController: viewController,
+      tabSize: widget.tabSize,
+      hasTextOf: widget.hasTextOf,
     );
   }
 

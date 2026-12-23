@@ -251,9 +251,14 @@ final class RenderGlazeVirtualSelectable extends RenderProxyBox
   int get contentLength => _controller.contentLength;
 
   @override
-  SelectedContent? getSelectedContent() => _controller.hasSelection
-      ? SelectedContent(plainText: _controller.selectedText)
-      : null;
+  SelectedContent? getSelectedContent() {
+    if (!_controller.hasSelection) {
+      return null;
+    }
+    // A selection of rows without text must not overwrite the clipboard.
+    final text = _controller.selectedText;
+    return text.isEmpty ? null : SelectedContent(plainText: text);
+  }
 
   @override
   SelectedContentRange? getSelection() => _controller.selectedContentRange;
@@ -323,7 +328,7 @@ final class RenderGlazeVirtualSelectable extends RenderProxyBox
     );
   }
 
-  GlazeTextPosition? _positionAt(Offset global) {
+  GlazeTextPosition? _positionAt(Offset global, {bool word = false}) {
     final local = globalToLocal(global);
     final clamped = localToGlobal(
       Offset(
@@ -352,7 +357,13 @@ final class RenderGlazeVirtualSelectable extends RenderProxyBox
     if (nearest == null) {
       return null;
     }
-    return (line: nearest.line, column: nearest.columnAt(clamped));
+    final line = nearest.line;
+    return (
+      line: line,
+      column: _controller.hasText(line)
+          ? nearest.columnAt(clamped, word: word)
+          : 0,
+    );
   }
 
   bool _autoScroll(Offset global) {
@@ -398,7 +409,7 @@ final class RenderGlazeVirtualSelectable extends RenderProxyBox
       case ClearSelectionEvent():
         _controller.clear();
       case SelectWordSelectionEvent(:final globalPosition):
-        if (_positionAt(globalPosition) case final p?) {
+        if (_positionAt(globalPosition, word: true) case final p?) {
           _controller.takeSelection(p, TextGranularity.word);
         }
       case SelectParagraphSelectionEvent(:final globalPosition):
@@ -406,7 +417,10 @@ final class RenderGlazeVirtualSelectable extends RenderProxyBox
           _controller.takeSelection(p, TextGranularity.paragraph);
         }
       case final SelectionEdgeUpdateEvent edge:
-        final p = _positionAt(edge.globalPosition);
+        final p = _positionAt(
+          edge.globalPosition,
+          word: edge.granularity == TextGranularity.word,
+        );
         if (p == null) {
           return SelectionResult.end;
         }

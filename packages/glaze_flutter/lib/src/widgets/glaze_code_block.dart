@@ -42,6 +42,7 @@ final class GlazeCodeBlock extends StatefulWidget {
     this.rainbowBrackets,
     this.onLineTap,
     this.onTokenTap,
+    this.tabSize = 0,
     super.key,
   }) : assert(maxLines == null || maxLines >= 0, 'maxLines must be >= 0');
 
@@ -96,6 +97,15 @@ final class GlazeCodeBlock extends StatefulWidget {
   /// of a double tap does. A tap detector around the view gets the tap too.
   final ValueChanged<GlazeToken>? onTokenTap;
 
+  /// Columns from one tab stop to the next; 0 or less, the default, hands tabs
+  /// to the paragraph as they are.
+  ///
+  /// The copy button and [onTokenTap] keep to the source text. A selection made
+  /// with an enclosing `SelectionArea` does not: it copies what is drawn, with
+  /// spaces where the source has tabs, and, with or without a tab size, no line
+  /// breaks. Use a `GlazeCodeView` where a selection must copy the source.
+  final int tabSize;
+
   @override
   State<GlazeCodeBlock> createState() => _GlazeCodeBlockState();
 }
@@ -133,6 +143,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   bool? _streamRainbowBrackets;
   var _streamTappable = false;
   var _streamTokenTappable = false;
+  var _streamTabSize = 0;
 
   @override
   void initState() {
@@ -165,6 +176,17 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   /// in every build.
   void _handleLineTap(int line) => widget.onLineTap?.call(line);
 
+  int _sourceColumn(int line, int drawn) {
+    final stream = widget.streamController;
+    // A row may be tapped before it is rebuilt for a shortened stream.
+    if (line >= (stream?.lineCount ?? _cachedSnapshot!.lineCount)) {
+      return drawn;
+    }
+    final text =
+        stream?.highlighter.line(line) ?? _cachedSnapshot!.lineText(line);
+    return glazeSourceColumn(text, drawn, widget.tabSize);
+  }
+
   void _handleTokenTap(int line, int column) {
     final stream = widget.streamController;
     final token = glazeTokenAt(
@@ -191,6 +213,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
       text = GlazeTokenTapTarget(
         line: line,
         onTap: _handleTokenTap,
+        columnOf: widget.tabSize > 0 ? _sourceColumn : null,
         child: text,
       );
     }
@@ -284,7 +307,11 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
     final theme = widget.theme ?? GlazeTheme.of(context);
     final block = theme.block;
     final scaler = MediaQuery.textScalerOf(context);
-    final builder = (_builder ??= GlazeSpanBuilder(theme))..updateTheme(theme);
+    var builder = _builder;
+    if (builder == null || builder.tabSize != widget.tabSize) {
+      builder = _builder = GlazeSpanBuilder(theme, tabSize: widget.tabSize);
+    }
+    builder.updateTheme(theme);
 
     final stream = widget.streamController;
     final Language language;
@@ -351,7 +378,8 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
           _streamBridgeSpaces != widget.bridgeSpaces ||
           _streamRainbowBrackets != widget.rainbowBrackets ||
           _streamTappable != (widget.onLineTap != null) ||
-          _streamTokenTappable != (widget.onTokenTap != null)) {
+          _streamTokenTappable != (widget.onTokenTap != null) ||
+          _streamTabSize != widget.tabSize) {
         _resetStreamCache();
         _streamTheme = theme;
         _streamLanguage = language;
@@ -362,6 +390,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         _streamRainbowBrackets = widget.rainbowBrackets;
         _streamTappable = widget.onLineTap != null;
         _streamTokenTappable = widget.onTokenTap != null;
+        _streamTabSize = widget.tabSize;
       }
       if (_streamCodeRows.length > displayLines) {
         _streamCodeRows.length = displayLines;

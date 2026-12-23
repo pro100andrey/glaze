@@ -263,6 +263,10 @@ final class GlazeCodeViewController {
   }
 
   /// Ensures UTF-16 [column] is visible horizontally when panning is active.
+  ///
+  /// The column is placed at `column * charAdvance`. Where the line has tabs
+  /// drawn to stops or wide characters before [column], give as [charAdvance]
+  /// the width up to [column] divided by it.
   void revealColumn(int column, double charAdvance) {
     if (!horizontalController.hasClients) {
       return;

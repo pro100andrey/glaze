@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
 
+import '../span/span_builder.dart';
 import 'glaze_token.dart';
 
 /// Reports the column of the character a tap on [child] landed on.
@@ -19,6 +20,7 @@ final class GlazeTokenTapTarget extends SingleChildRenderObjectWidget {
     required this.line,
     required this.onTap,
     required super.child,
+    this.columnOf,
     super.key,
   });
 
@@ -28,10 +30,15 @@ final class GlazeTokenTapTarget extends SingleChildRenderObjectWidget {
   /// Called with the line and the column.
   final void Function(int line, int column) onTap;
 
+  /// Turns a column of the drawn line into one of the source text, where they
+  /// differ.
+  final int Function(int line, int drawn)? columnOf;
+
   @override
   RenderObject createRenderObject(BuildContext context) => _RenderTokenTap(
     line,
     onTap,
+    columnOf,
     MediaQuery.maybeGestureSettingsOf(context),
   );
 
@@ -40,16 +47,18 @@ final class GlazeTokenTapTarget extends SingleChildRenderObjectWidget {
     (renderObject as _RenderTokenTap).update(
       line,
       onTap,
+      columnOf,
       MediaQuery.maybeGestureSettingsOf(context),
     );
   }
 }
 
 final class _RenderTokenTap extends RenderProxyBox {
-  _RenderTokenTap(this._line, this.onTap, this.settings);
+  _RenderTokenTap(this._line, this.onTap, this.columnOf, this.settings);
 
   int _line;
   void Function(int line, int column) onTap;
+  int Function(int line, int drawn)? columnOf;
   DeviceGestureSettings? settings;
 
   // The pointer that may still turn out to be a tap.
@@ -61,6 +70,7 @@ final class _RenderTokenTap extends RenderProxyBox {
   void update(
     int line,
     void Function(int line, int column) tap,
+    int Function(int line, int drawn)? column,
     DeviceGestureSettings? gestures,
   ) {
     // A row recycled under the pointer is not the row that was pressed.
@@ -69,6 +79,7 @@ final class _RenderTokenTap extends RenderProxyBox {
     }
     _line = line;
     onTap = tap;
+    columnOf = column;
     settings = gestures;
   }
 
@@ -122,9 +133,16 @@ final class _RenderTokenTap extends RenderProxyBox {
     super.detach();
   }
 
-  /// The column of the character drawn at [global], or null where there is
-  /// none.
+  /// The source column of the character drawn at [global], or null where there
+  /// is none.
   int? _columnAt(Offset global) {
+    final drawn = _drawnColumnAt(global);
+    final source = columnOf;
+    return drawn == null || source == null ? drawn : source(_line, drawn);
+  }
+
+  /// The column of the drawn line at [global].
+  int? _drawnColumnAt(Offset global) {
     RenderObject? node = child;
     while (node is RenderProxyBox) {
       node = node.child;
@@ -171,6 +189,11 @@ final class _RenderTokenTap extends RenderProxyBox {
     return false;
   }
 }
+
+/// The column of [text] whose character covers the column [drawn] of the line
+/// as drawn with [tabSize].
+int glazeSourceColumn(String text, int drawn, int tabSize) =>
+    GlazeTabStops(tabSize).textColumn(text, drawn + 1) - 1;
 
 /// The token at [column] of [line] in [highlighted], or in [highlighter] when
 /// there is no snapshot.

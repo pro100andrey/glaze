@@ -55,20 +55,33 @@ TextRange _wordAround(String text, int offset) {
 
 /// Manages text selection state across both mounted and unmounted rows of a
 /// virtualized code view.
+///
+/// Columns are those of the source text, which `lineTextOf` returns: a tab is
+/// one column however wide it is drawn.
+///
+/// A row for which `hasTextOf` is `false`, such as the head of a part of a diff
+/// or the empty half of a side by side row, is not part of the document:
+/// neither it nor its line break is selected, counted, or copied.
 final class GlazeSelectionController extends ChangeNotifier {
   /// Creates a selection controller backed by `lineCount` and `lineTextOf`.
   ///
   /// Supply `lineLengthOf` to compute `contentLength` and
-  /// `selectedContentRange` without allocating per-line [String] objects.
+  /// `selectedContentRange` without allocating per-line [String] objects. It
+  /// returns the length of what `lineTextOf` returns, so the length of the
+  /// source text and not of the drawn line.
+  ///
+  /// Without `hasTextOf` every line has text.
   GlazeSelectionController({
     required this._lineCount,
     required this._lineTextOf,
     this._lineLengthOf,
+    this._hasTextOf,
   });
 
   int _lineCount;
   String Function(int line) _lineTextOf;
   int Function(int line)? _lineLengthOf;
+  bool Function(int line)? _hasTextOf;
   int? _cachedContentLength;
   (GlazeTextPosition, GlazeTextPosition)? _cachedRangeKey;
   SelectedContentRange? _cachedSelectedRange;
@@ -95,7 +108,21 @@ final class GlazeSelectionController extends ChangeNotifier {
   /// Number of lines in the attached document.
   int get lineCount => _lineCount;
 
+  /// Whether [line] has text to select (package-internal).
+  bool hasText(int line) {
+    final has = _hasTextOf;
+    return has == null || line < 0 || line >= _lineCount || has(line);
+  }
+
+  String _textOf(int line) => hasText(line) ? _lineTextOf(line) : '';
+
+  /// What [line] adds to the document: its text and a line break.
+  int _spanOfLine(int line) => hasText(line) ? _lengthOfLine(line) + 1 : 0;
+
   int _lengthOfLine(int line) {
+    if (!hasText(line)) {
+      return 0;
+    }
     final lenFn = _lineLengthOf;
     return lenFn != null ? lenFn(line) : _lineTextOf(line).length;
   }
@@ -109,7 +136,7 @@ final class GlazeSelectionController extends ChangeNotifier {
     }
     var total = 0;
     for (var i = 0; i < _lineCount; i++) {
-      total += _lengthOfLine(i) + 1;
+      total += _spanOfLine(i);
     }
     return _cachedContentLength = total;
   }
@@ -128,14 +155,14 @@ final class GlazeSelectionController extends ChangeNotifier {
     var sum = 0;
     final limitLow = math.min(low.line, _lineCount);
     for (var i = 0; i < limitLow; i++) {
-      sum += _lengthOfLine(i) + 1;
+      sum += _spanOfLine(i);
     }
-    final startOffset = sum + low.column;
+    final startOffset = sum + (hasText(low.line) ? low.column : 0);
     final limitHigh = math.min(high.line, _lineCount);
     for (var i = limitLow; i < limitHigh; i++) {
-      sum += _lengthOfLine(i) + 1;
+      sum += _spanOfLine(i);
     }
-    final endOffset = sum + high.column;
+    final endOffset = sum + (hasText(high.line) ? high.column : 0);
     _cachedRangeKey = ordered;
     return _cachedSelectedRange = SelectedContentRange(
       startOffset: startOffset,
@@ -145,13 +172,24 @@ final class GlazeSelectionController extends ChangeNotifier {
 
   /// Updates the attached document source and clears any out-of-range edges.
   ///
+  /// The source is replaced whole: a callback left out here is not kept from
+  /// before.
+  ///
   /// Notifications triggered while Flutter is in a build/layout frame are
   /// deferred until a post-frame callback.
   void updateSource({
     required int lineCount,
     required String Function(int line) lineTextOf,
     int Function(int line)? lineLengthOf,
+    bool Function(int line)? hasTextOf,
   }) {
+    // Which rows are painted as selected may have changed.
+    if (hasSelection && (hasTextOf != null || _hasTextOf != null)) {
+      for (final row in _mounted) {
+        row.markNeedsPaint();
+      }
+    }
+    _hasTextOf = hasTextOf;
     final contentChanged = (_lineCount == 0) != (lineCount == 0);
     _lineCount = lineCount;
     _lineTextOf = lineTextOf;
@@ -190,7 +228,7 @@ final class GlazeSelectionController extends ChangeNotifier {
   }
 
   /// Selected text read directly from the backing document, covering off-screen
-  /// unmounted lines and never including gutter digits.
+  /// unmounted lines and never including gutter digits or rows without text.
   String get selectedText {
     final ordered = selectionRange;
     if (ordered == null) {
@@ -199,6 +237,9 @@ final class GlazeSelectionController extends ChangeNotifier {
     final (low, high) = ordered;
     final out = StringBuffer();
     for (var line = low.line; line <= high.line && line < _lineCount; line++) {
+      if (!hasText(line)) {
+        continue;
+      }
       final text = _lineTextOf(line);
       final from = line == low.line ? math.min(low.column, text.length) : 0;
       final to = line == high.line
@@ -217,10 +258,10 @@ final class GlazeSelectionController extends ChangeNotifier {
   /// Returns the selected UTF-16 range on [line], or `null` if unselected.
   ///
   /// An `end` equal to `lineLength + 1` indicates the trailing line break is
-  /// selected too.
+  /// selected too. A row without text has no range.
   TextRange? rangeForLine(int line, int lineLength) {
     final ordered = selectionRange;
-    if (ordered == null) {
+    if (ordered == null || !hasText(line)) {
       return null;
     }
     final (low, high) = ordered;
@@ -260,14 +301,22 @@ final class GlazeSelectionController extends ChangeNotifier {
     if (p.line < 0 || p.line >= _lineCount) {
       return;
     }
-    final text = _lineTextOf(p.line);
-    final range = granularity == TextGranularity.word
-        ? _wordAround(text, p.column)
-        : TextRange(start: 0, end: text.length + 1);
+    final range = _unitAt(p, granularity);
     final a = (line: p.line, column: range.start);
     final b = (line: p.line, column: range.end);
     _seed = (a, b);
     _set(a, b);
+  }
+
+  /// The word or the whole line at [p]; nothing on a row without text.
+  TextRange _unitAt(GlazeTextPosition p, TextGranularity granularity) {
+    if (!hasText(p.line)) {
+      return const TextRange.collapsed(0);
+    }
+    final text = _lineTextOf(p.line);
+    return granularity == TextGranularity.word
+        ? _wordAround(text, p.column)
+        : TextRange(start: 0, end: text.length + 1);
   }
 
   /// Updates the starting drag edge to [p] (package-internal).
@@ -286,10 +335,7 @@ final class GlazeSelectionController extends ChangeNotifier {
       _set(_start ?? p, p);
       return;
     }
-    final text = _lineTextOf(p.line);
-    final range = granularity == TextGranularity.word
-        ? _wordAround(text, p.column)
-        : TextRange(start: 0, end: text.length + 1);
+    final range = _unitAt(p, granularity);
     final lo = (line: p.line, column: range.start);
     final hi = (line: p.line, column: range.end);
     if (_isBefore(lo, seed.$1)) {
@@ -332,7 +378,7 @@ final class GlazeSelectionController extends ChangeNotifier {
       case TextGranularity.line || TextGranularity.paragraph:
         return (line: p.line, column: forward ? _lengthOfLine(clampedLine) : 0);
       case TextGranularity.word when forward:
-        final text = _lineTextOf(clampedLine);
+        final text = _textOf(clampedLine);
         if (p.column < text.length) {
           return (line: p.line, column: _wordAround(text, p.column).end);
         }
@@ -340,7 +386,7 @@ final class GlazeSelectionController extends ChangeNotifier {
         return nextLine >= _lineCount ? p : (line: nextLine, column: 0);
       case TextGranularity.word:
         if (p.column > 0) {
-          final text = _lineTextOf(clampedLine);
+          final text = _textOf(clampedLine);
           return (line: p.line, column: _wordAround(text, p.column - 1).start);
         }
         final prevLine = p.line - 1;
@@ -348,7 +394,7 @@ final class GlazeSelectionController extends ChangeNotifier {
             ? p
             : (line: prevLine, column: _lengthOfLine(prevLine));
       case TextGranularity.character:
-        final text = _lineTextOf(clampedLine);
+        final text = _textOf(clampedLine);
         if (forward && p.column < text.length) {
           return (line: p.line, column: _stepCodePoint(text, p.column, 1));
         }

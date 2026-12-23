@@ -61,6 +61,8 @@ final class SliverGlazeCode extends StatefulWidget {
     this.onTokenTap,
     this.checkpointsPerFrame = 8,
     this.metricsController,
+    this.tabSize = 0,
+    this.hasTextOf,
     super.key,
   }) : assert(
          (code != null ? 1 : 0) +
@@ -92,6 +94,8 @@ final class SliverGlazeCode extends StatefulWidget {
     this.onTokenTap,
     this.checkpointsPerFrame = 8,
     this.metricsController,
+    this.tabSize = 0,
+    this.hasTextOf,
     super.key,
   }) : code = null,
        utf8Bytes = null,
@@ -122,6 +126,8 @@ final class SliverGlazeCode extends StatefulWidget {
     this.onTokenTap,
     this.checkpointsPerFrame = 8,
     this.metricsController,
+    this.tabSize = 0,
+    this.hasTextOf,
     super.key,
   }) : code = null,
        utf8Bytes = null,
@@ -152,6 +158,8 @@ final class SliverGlazeCode extends StatefulWidget {
     this.onTokenTap,
     this.checkpointsPerFrame = 8,
     this.metricsController,
+    this.tabSize = 0,
+    this.hasTextOf,
     super.key,
   }) : code = null,
        utf8Bytes = null,
@@ -186,6 +194,8 @@ final class SliverGlazeCode extends StatefulWidget {
     this.onTokenTap,
     this.checkpointsPerFrame = 8,
     this.metricsController,
+    this.tabSize = 0,
+    this.hasTextOf,
     super.key,
   }) : code = null,
        highlighted = null,
@@ -259,6 +269,21 @@ final class SliverGlazeCode extends StatefulWidget {
   /// Optional per-line decoration builder for diff fills, dual numbers, and
   /// gutter marks.
   final GlazeLineDecorationBuilder? lineDecorationOf;
+
+  /// Columns from one tab stop to the next; 0 or less, the default, hands tabs
+  /// to the paragraph as they are.
+  ///
+  /// Every column taken or given by the sliver stays one of the source text: a
+  /// selection, search matches, overlays and tapped tokens. A copied line has
+  /// its tabs.
+  final int tabSize;
+
+  /// Whether a line has text to copy; without it every line has.
+  ///
+  /// Neither a row without text, such as the head of a part of a diff, nor its
+  /// line break is selected or copied. It is drawn as any other row. It is
+  /// given to the [selectionController] with the rest of the source.
+  final bool Function(int line)? hasTextOf;
 
   /// Optional callback invoked when a line number in the gutter is tapped.
   final ValueChanged<int>? onLineTap;
@@ -602,6 +627,11 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
     return _ownedHighlighter!.lineLength(line);
   }
 
+  // A row may be tapped before it is rebuilt for a shortened document.
+  int _sourceColumn(int line, int drawn) => line < _lineCount
+      ? glazeSourceColumn(_lineText(line), drawn, widget.tabSize)
+      : drawn;
+
   void _handleTokenTap(int line, int column) {
     final token = glazeTokenAt(
       line,
@@ -618,13 +648,19 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
   Widget build(BuildContext context) {
     final theme = widget.theme ?? GlazeTheme.of(context);
     final scaler = MediaQuery.textScalerOf(context);
-    final builder = (_builder ??= GlazeSpanBuilder(theme))..updateTheme(theme);
+    final tabSize = widget.tabSize;
+    final cached = _builder;
+    final builder = cached != null && cached.tabSize == tabSize
+        ? cached
+        : GlazeSpanBuilder(theme, tabSize: tabSize);
+    _builder = builder..updateTheme(theme);
 
     final lineCount = _lineCount;
     widget.selectionController?.updateSource(
       lineCount: lineCount,
       lineTextOf: _lineText,
       lineLengthOf: _lineLength,
+      hasTextOf: widget.hasTextOf,
     );
 
     final style = renderedCodeStyle(context, theme.textStyle);
@@ -669,6 +705,7 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
     final onTap = widget.onLineTap;
     final decorationOf = widget.lineDecorationOf;
     final onToken = widget.onTokenTap == null ? null : _handleTokenTap;
+    final columnOf = tabSize > 0 ? _sourceColumn : null;
     final bracketsEnabled =
         (widget.rainbowBrackets ?? theme.rainbowBrackets != null) &&
         theme.rainbowBrackets != null;
@@ -791,11 +828,14 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
         overflow: widget.softWrap ? TextOverflow.clip : TextOverflow.visible,
         selectionController: widget.selectionController,
         selectionColor: theme.overlays.selectionColor,
+        text: tabSize > 0 ? text : null,
+        tabSize: tabSize,
       );
       if (onToken != null) {
         codeWidget = GlazeTokenTapTarget(
           line: index,
           onTap: onToken,
+          columnOf: columnOf,
           child: codeWidget,
         );
       }

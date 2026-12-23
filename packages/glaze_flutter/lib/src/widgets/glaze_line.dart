@@ -19,6 +19,8 @@ final class GlazeLine extends StatelessWidget {
     this.overflow = TextOverflow.visible,
     this.selectionController,
     this.selectionColor,
+    this.text,
+    this.tabSize = 0,
     super.key,
   });
 
@@ -28,7 +30,8 @@ final class GlazeLine extends StatelessWidget {
   /// Zero-based line index used when [selectionController] is attached.
   final int lineIndex;
 
-  /// Length of the underlying line text in UTF-16 code units.
+  /// Length of the underlying line text in UTF-16 code units, of the source
+  /// text even where [span] has spaces for tabs.
   final int lineLength;
 
   /// Optional line background fill (for example active line or diff tint).
@@ -47,6 +50,13 @@ final class GlazeLine extends StatelessWidget {
   /// Selection highlight color used when [selectionController] is set.
   final Color? selectionColor;
 
+  /// Source text of the line. A selection reads it, and only with a [tabSize]
+  /// above 0.
+  final String? text;
+
+  /// Tab size [span] was built with; 0 or less where it has its tabs.
+  final int tabSize;
+
   @override
   Widget build(BuildContext context) {
     Widget content = Text.rich(
@@ -63,6 +73,8 @@ final class GlazeLine extends StatelessWidget {
         line: lineIndex,
         lineLength: lineLength,
         selectionColor: selectionColor!,
+        text: text,
+        tabSize: tabSize,
         child: content,
       );
     }
