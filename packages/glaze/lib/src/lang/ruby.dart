@@ -15,7 +15,7 @@ import '../kernel/word_table.dart';
 /// `=begin`/`=end` comments, heredocs, and `__END__`.
 const rubyLanguage = Language(
   name: 'ruby',
-  aliases: ['rb', 'gemfile', 'rakefile'],
+  aliases: ['rb', 'gemfile', 'rakefile', 'rake', 'gemspec', 'podspec'],
   extensions: ['rb', 'rake', 'gemspec', 'podspec', 'ru', 'jbuilder'],
   fileNames: [
     'gemfile', 'rakefile', 'podfile', 'fastfile', 'appfile', 'brewfile', //

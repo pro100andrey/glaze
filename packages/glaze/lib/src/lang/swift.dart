@@ -12,6 +12,7 @@ import 'c_family.dart';
 const swiftLanguage = Language(
   name: 'swift',
   extensions: ['swift'],
+  interpreters: ['swift'],
   editing: doubleQuotedCEditing,
   lexer: _SwiftLexer(),
 );

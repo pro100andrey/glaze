@@ -17,7 +17,7 @@ const iniLanguage = Language(
   name: 'ini',
   aliases: ['cfg', 'properties', 'xcconfig', 'editorconfig'],
   extensions: ['ini', 'cfg', 'properties', 'xcconfig', 'editorconfig'],
-  fileNames: ['.editorconfig', '.gitmodules'],
+  fileNames: ['.editorconfig', '.gitmodules', '.gitconfig', '.npmrc'],
   editing: EditingData.hashStyle,
   lexer: _IniLexer(multiline: false),
 );

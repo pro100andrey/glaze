@@ -17,7 +17,10 @@ const jsonLanguage = Language(
   name: 'json',
   aliases: ['jsonc', 'json5', 'arb', 'jsonl', 'ndjson'],
   extensions: ['json', 'jsonc', 'json5', 'arb', 'jsonl', 'ndjson', 'geojson'],
-  fileNames: ['.babelrc', 'flake.lock', 'composer.lock', 'package-lock.json'],
+  fileNames: [
+    '.babelrc', 'package-lock.json', 'flake.lock', 'composer.lock', //
+    'deno.lock', 'bun.lock', 'pipfile.lock',
+  ],
   editing: EditingData(
     quotes: '"',
   ),

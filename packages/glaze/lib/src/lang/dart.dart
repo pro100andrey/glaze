@@ -20,6 +20,7 @@ import '../kernel/word_table.dart';
 const dartLanguage = Language(
   name: 'dart',
   extensions: ['dart'],
+  interpreters: ['dart'],
   editing: EditingData.cStyle,
   lexer: _DartLexer(),
 );

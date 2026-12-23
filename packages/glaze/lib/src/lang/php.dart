@@ -20,6 +20,7 @@ const phpLanguage = Language(
   name: 'php',
   aliases: ['phtml'],
   extensions: ['php', 'phtml'],
+  interpreters: ['php'],
   editing: backtickCEditing,
   lexer: _PhpLexer(),
 );

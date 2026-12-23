@@ -166,8 +166,11 @@ final class LanguageRegistry {
   /// Returns [byName] if found, otherwise [Language.plain].
   Language named(String name) => byName(name) ?? Language.plain;
 
-  /// Detects a language from file [path] using exact base name, prefix match,
-  /// or longest matching extension with zero substring allocations.
+  /// Detects a language from file [path], with no substring allocation.
+  ///
+  /// The exact base name wins, then a prefix if the name starts with a capital
+  /// letter (`Dockerfile.go`), then the longest known extension, then a prefix
+  /// (`dockerfile.dev`).
   Language? byFile(String path) {
     final len = path.length;
     var start = 0;
@@ -185,9 +188,11 @@ final class LanguageRegistry {
     if (fileTag != 0) {
       return _list[fileTag - 1];
     }
-    for (final (prefix, language) in _byPrefix) {
-      if (_startsWithCaseless(path, start, len, prefix)) {
-        return language;
+    final first = path.codeUnitAt(start);
+    if (first >= 0x41 && first <= 0x5A) {
+      final prefixed = _byFilePrefix(path, start, len);
+      if (prefixed != null) {
+        return prefixed;
       }
     }
     for (var i = start + 1; i < len; i++) {
@@ -196,6 +201,15 @@ final class LanguageRegistry {
         if (extTag != 0) {
           return _list[extTag - 1];
         }
+      }
+    }
+    return _byFilePrefix(path, start, len);
+  }
+
+  Language? _byFilePrefix(String path, int start, int end) {
+    for (final (prefix, language) in _byPrefix) {
+      if (_startsWithCaseless(path, start, end, prefix)) {
+        return language;
       }
     }
     return null;

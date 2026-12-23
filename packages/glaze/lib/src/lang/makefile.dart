@@ -18,6 +18,7 @@ const makefileLanguage = Language(
   aliases: ['make', 'mk'],
   extensions: ['mk', 'mak'],
   fileNames: ['makefile', 'gnumakefile', 'bsdmakefile'],
+  interpreters: ['make', 'gmake'],
   editing: EditingData.hashStyle,
   lexer: _MakeLexer(),
 );
