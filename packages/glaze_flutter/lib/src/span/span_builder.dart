@@ -1,5 +1,6 @@
 /// Zero-closure `TextSpan` builder with run coalescing, ASCII space bridging,
-/// rainbow bracket coloring, horizontal clipping, and priority overlay merging.
+/// rainbow bracket coloring, horizontal clipping, priority overlay merging,
+/// and tab stops.
 library;
 
 import 'dart:typed_data';
@@ -21,20 +22,153 @@ final Uint8List _bracketTable = () {
   return table;
 }();
 
+/// Where the tabs of a line stop, and the way between columns of the source
+/// text and columns of the drawn line, in which a tab is spaces up to the next
+/// stop.
+///
+/// Columns are UTF-16 offsets, as everywhere in this package, so a surrogate
+/// pair counts as two and wide characters are not measured. Stops are counted
+/// from the start of the line. A [tabSize] of 0 or less leaves tabs as they
+/// are: each is one column and both sides have the same columns.
+final class GlazeTabStops {
+  /// Creates stops every [tabSize] columns.
+  const GlazeTabStops(this.tabSize);
+
+  /// Columns from one stop to the next; 0 or less for none.
+  final int tabSize;
+
+  /// The drawn column of [column] of [text]. A [column] outside the line is
+  /// taken as its start or its end.
+  int drawnColumn(String text, int column) {
+    final end = column < 0 ? 0 : (column > text.length ? text.length : column);
+    var tab = tabSize > 0 ? text.indexOf('\t') : -1;
+    var added = 0;
+    while (tab >= 0 && tab < end) {
+      added += tabSize - 1 - (tab + added) % tabSize;
+      tab = text.indexOf('\t', tab + 1);
+    }
+    return end + added;
+  }
+
+  /// The column of [text] at the column [drawn] of the drawn line. A [drawn]
+  /// inside the spaces of a tab gives the column after that tab, and one
+  /// outside the line its start or its end.
+  int textColumn(String text, int drawn) {
+    if (drawn <= 0) {
+      return 0;
+    }
+    var tab = tabSize > 0 ? text.indexOf('\t') : -1;
+    var added = 0;
+    while (tab >= 0 && tab + added < drawn) {
+      final wider = tabSize - 1 - (tab + added) % tabSize;
+      if (drawn <= tab + added + 1 + wider) {
+        return tab + 1;
+      }
+      added += wider;
+      tab = text.indexOf('\t', tab + 1);
+    }
+    final column = drawn - added;
+    return column > text.length ? text.length : column;
+  }
+
+  /// The length of the drawn line, found without building it.
+  int drawnLength(String text) => drawnColumn(text, text.length);
+
+  /// The drawn line, as a [GlazeSpanBuilder] with this [tabSize] puts it in
+  /// its spans. It is [text] itself where there is nothing to expand.
+  String drawnText(String text) {
+    final tab = tabSize > 0 ? text.indexOf('\t') : -1;
+    if (tab < 0) {
+      return text;
+    }
+    final out = Uint16List(_room(0, text.length));
+    return String.fromCharCodes(out, 0, _write(out, text, 0, text.length, 0));
+  }
+
+  /// Writes `[start, end)` of [text], which begins at the drawn column
+  /// [column], into [out] and returns how many units it wrote. [out] must hold
+  /// [_room] of them.
+  int _write(Uint16List out, String text, int start, int end, int column) {
+    var length = 0;
+    for (var i = start; i < end; i++) {
+      final unit = text.codeUnitAt(i);
+      if (unit != 0x09) {
+        out[length++] = unit;
+        continue;
+      }
+      var spaces = tabSize - (column + length) % tabSize;
+      while (spaces-- > 0) {
+        out[length++] = 0x20;
+      }
+    }
+    return length;
+  }
+
+  /// The most units `[start, end)` can be written as.
+  int _room(int start, int end) => (end - start) * tabSize;
+}
+
 /// Builds [TextSpan] trees from `glaze` token streams with minimal allocations.
 ///
-/// Style lookup uses a cached [TokenTable] derived from
-/// [GlazeThemeData.tokens]. Token visiting uses a static [LineRunVisitor]
-/// tear-off and reusable scratch lists so per-line rendering allocates zero
-/// closures.
+/// Style lookup uses a cached [TokenTable] derived from the token styles.
+/// Token visiting uses a static [LineRunVisitor] tear-off and reusable scratch
+/// lists so per-line rendering allocates zero closures.
+///
+/// With a [tabSize] above 0 the spans have spaces up to the next stop where a
+/// line has a tab. Columns given to the builder (`startCol`, `endCol` and
+/// overlays) stay those of the source text; [GlazeTabStops] maps between them
+/// and the drawn ones.
 final class GlazeSpanBuilder {
   /// Creates a span builder configured for [theme].
-  GlazeSpanBuilder(this.theme)
-    : _cachedTokens = theme.tokens,
+  GlazeSpanBuilder(GlazeThemeData theme, {this.tabSize = 0})
+    : _theme = theme,
+      _ownTextStyle = null,
+      _ownRainbowBrackets = null,
+      _cachedTokens = theme.tokens,
       _table = theme.tokens.toTable();
 
+  /// Creates a span builder from what it reads of a theme, for a consumer with
+  /// a theme of its own.
+  ///
+  /// With a `null` [textStyle] and no `baseStyle` the spans inherit the style
+  /// around them.
+  GlazeSpanBuilder.styles(
+    GlazeTokenStyles tokens, {
+    TextStyle? textStyle,
+    GlazeBracketPalette? rainbowBrackets,
+    this.tabSize = 0,
+  }) : _theme = null,
+       _ownTextStyle = textStyle,
+       _ownRainbowBrackets = rainbowBrackets,
+       _cachedTokens = tokens,
+       _table = tokens.toTable();
+
+  /// Columns from one tab stop to the next; 0 or less hands tabs to the
+  /// paragraph as they are.
+  final int tabSize;
+
+  GlazeThemeData? _theme;
+  final TextStyle? _ownTextStyle;
+  final GlazeBracketPalette? _ownRainbowBrackets;
+
   /// Active theme configuration.
-  GlazeThemeData theme;
+  ///
+  /// Throws a [StateError] for a builder made by [GlazeSpanBuilder.styles]
+  /// that was not given a theme since.
+  GlazeThemeData get theme =>
+      _theme ?? (throw StateError('This GlazeSpanBuilder has no theme.'));
+
+  set theme(GlazeThemeData next) => _theme = next;
+
+  TextStyle? get _textStyle {
+    final current = _theme;
+    return current == null ? _ownTextStyle : current.textStyle;
+  }
+
+  GlazeBracketPalette? get _palette {
+    final current = _theme;
+    return current == null ? _ownRainbowBrackets : current.rainbowBrackets;
+  }
 
   GlazeTokenStyles _cachedTokens;
   TokenTable<TextStyle?> _table;
@@ -57,11 +191,15 @@ final class GlazeSpanBuilder {
   final _outStarts = <int>[];
   final _outEnds = <int>[];
   final _outStyles = <TextStyle?>[];
+  var _tabText = Uint16List(0);
+  var _tabbed = false;
+  var _sourceColumn = 0;
+  var _drawnColumn = 0;
 
   /// Updates [theme] and refreshes the cached [TokenTable] only when token
   /// styles changed.
   void updateTheme(GlazeThemeData next) {
-    theme = next;
+    _theme = next;
     if (!identical(next.tokens, _cachedTokens) &&
         next.tokens != _cachedTokens) {
       _cachedTokens = next.tokens;
@@ -69,7 +207,11 @@ final class GlazeSpanBuilder {
     }
   }
 
-  TokenTable<TextStyle?> _tableFor(GlazeThemeData current) {
+  TokenTable<TextStyle?> _currentTable() {
+    final current = _theme;
+    if (current == null) {
+      return _table;
+    }
     if (!identical(current.tokens, _cachedTokens)) {
       if (current.tokens != _cachedTokens) {
         _cachedTokens = current.tokens;
@@ -121,7 +263,7 @@ final class GlazeSpanBuilder {
     bool allowUnmatchedBrackets = true,
   }) {
     final (from, limit) = _clipColumns(text, startCol, endCol);
-    final effectiveBase = baseStyle ?? theme.textStyle;
+    final effectiveBase = baseStyle ?? _textStyle;
     if (limit <= from) {
       return (
         span: TextSpan(text: '', style: effectiveBase),
@@ -194,7 +336,7 @@ final class GlazeSpanBuilder {
   }) {
     final text = lineText ?? highlighter.line(line);
     final (from, limit) = _clipColumns(text, startCol, endCol);
-    final effectiveBase = baseStyle ?? theme.textStyle;
+    final effectiveBase = baseStyle ?? _textStyle;
     if (limit <= from) {
       return (
         span: TextSpan(text: '', style: effectiveBase),
@@ -267,7 +409,7 @@ final class GlazeSpanBuilder {
   }) {
     final text = lineText ?? highlighted.lineText(line);
     final (from, limit) = _clipColumns(text, startCol, endCol);
-    final effectiveBase = baseStyle ?? theme.textStyle;
+    final effectiveBase = baseStyle ?? _textStyle;
     if (limit <= from) {
       return (
         span: TextSpan(text: '', style: effectiveBase),
@@ -376,7 +518,7 @@ final class GlazeSpanBuilder {
     bool? rainbowBrackets,
     List<GlazeLineOverlay>? Function(int line)? overlaysForLine,
   }) {
-    final effectiveBase = baseStyle ?? theme.textStyle;
+    final effectiveBase = baseStyle ?? _textStyle;
     final lineCount = highlighted.lineCount;
     if (lineCount == 0) {
       return TextSpan(text: '', style: effectiveBase);
@@ -451,19 +593,25 @@ final class GlazeSpanBuilder {
     required int initialBracketDepth,
     bool allowUnmatchedBrackets = true,
   }) {
-    final palette = (rainbowBrackets ?? theme.rainbowBrackets != null)
-        ? theme.rainbowBrackets
-        : null;
+    final own = _palette;
+    final palette = (rainbowBrackets ?? own != null) ? own : null;
+    if (tabSize > 0) {
+      // A tab at or after the limit changes nothing before it.
+      final tab = text.indexOf('\t');
+      _tabbed = tab >= 0 && tab < limit;
+      if (_tabbed) {
+        _sourceColumn = from;
+        _drawnColumn = GlazeTabStops(tabSize).drawnColumn(text, from);
+      }
+    }
     final hasOverlays = overlays != null && overlays.isNotEmpty;
     final runCount = _collector.count;
-    final table = _tableFor(theme);
+    final table = _currentTable();
 
     // Fast path: wholly plain line without overlays or bracket coloring.
     if (runCount == 0 && !hasOverlays) {
       if (palette == null || !_containsBracket(text, from, limit)) {
-        final slice = from == 0 && limit == text.length
-            ? text
-            : text.substring(from, limit);
+        final slice = _slice(text, from, limit);
         return (
           span: TextSpan(text: slice, style: effectiveBase),
           endBracketDepth: initialBracketDepth,
@@ -841,6 +989,39 @@ final class GlazeSpanBuilder {
     _coalesceAdjacent();
   }
 
+  /// The text of the span for `[start, end)`. On a line with a tab the slices
+  /// must be asked for in order and without gaps, which keeps the drawn column
+  /// without another pass over the line.
+  String _slice(String text, int start, int end) {
+    if (_tabbed) {
+      return _tabSlice(text, start, end);
+    }
+    return start == 0 && end == text.length ? text : text.substring(start, end);
+  }
+
+  String _tabSlice(String text, int start, int end) {
+    assert(start == _sourceColumn, 'slices are asked for in order');
+    _sourceColumn = end;
+    final tab = text.indexOf('\t', start);
+    if (tab < 0 || tab >= end) {
+      _drawnColumn += end - start;
+      return text.substring(start, end);
+    }
+    final stops = GlazeTabStops(tabSize);
+    final room = stops._room(start, end);
+    var out = _tabText;
+    if (out.length < room) {
+      out = Uint16List(room);
+      // The scratch of a very long line is not held on to.
+      if (room <= 0x4000) {
+        _tabText = out;
+      }
+    }
+    final length = stops._write(out, text, start, end, _drawnColumn);
+    _drawnColumn += length;
+    return String.fromCharCodes(out, 0, length);
+  }
+
   TextSpan _materializeSpan(String text, TextStyle? effectiveBase) {
     final count = _segStarts.length;
     if (count == 0) {
@@ -849,7 +1030,7 @@ final class GlazeSpanBuilder {
     if (count == 1) {
       final s = _segStarts[0];
       final e = _segEnds[0];
-      final slice = s == 0 && e == text.length ? text : text.substring(s, e);
+      final slice = _slice(text, s, e);
       final tokenStyle = _segStyles[0];
       if (tokenStyle == null) {
         return TextSpan(text: slice, style: effectiveBase);
@@ -862,7 +1043,7 @@ final class GlazeSpanBuilder {
     final children = List<InlineSpan>.generate(count, (i) {
       final s = _segStarts[i];
       final e = _segEnds[i];
-      return TextSpan(text: text.substring(s, e), style: _segStyles[i]);
+      return TextSpan(text: _slice(text, s, e), style: _segStyles[i]);
     }, growable: false);
     return TextSpan(style: effectiveBase, children: children);
   }
