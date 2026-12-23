@@ -615,9 +615,10 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         header = SelectionContainer.disabled(child: header);
       }
     }
-    return DecoratedBox(
+    final card = DecoratedBox(
+      // Over the child, whose backgrounds reach the edges.
+      position: DecorationPosition.foreground,
       decoration: BoxDecoration(
-        color: block.backgroundColor,
         border: Border.all(color: block.borderColor),
         borderRadius: block.borderRadius,
       ),
@@ -632,6 +633,13 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
           ],
         ),
       ),
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: block.backgroundColor,
+        borderRadius: block.borderRadius,
+      ),
+      child: card,
     );
   }
 }
