@@ -291,7 +291,7 @@ final class GlazeEditingController extends TextEditingController {
     }
     _overlaysForLine = next;
     _invalidateAllSpans();
-    notifyListeners();
+    _scheduleNotify();
   }
 
   /// Invalidates cached line and root spans after external overlay data
@@ -312,19 +312,23 @@ final class GlazeEditingController extends TextEditingController {
   }
 
   /// Updates the explicit theme override (pass `null` to read `GlazeTheme.of`).
+  ///
+  /// May be set while a frame is built, as [coloredLines] may.
   set theme(GlazeThemeData? next) {
     if (_themeOverride == next) {
       return;
     }
     _themeOverride = next;
     _invalidateAllSpans();
-    notifyListeners();
+    _scheduleNotify();
   }
 
   /// Current explicit theme override, if any.
   GlazeThemeData? get theme => _themeOverride;
 
   /// Switches the highlighting language and invalidates cached line spans.
+  ///
+  /// May be called while a frame is built, as [coloredLines] may be set.
   void setLanguage({
     Language? language,
     String? path,
@@ -364,7 +368,7 @@ final class GlazeEditingController extends TextEditingController {
     _brackets.reset();
     _invalidateAllSpans();
     _scheduleCatchUp();
-    notifyListeners();
+    _scheduleNotify();
   }
 
   void _handleSearchChanged() {

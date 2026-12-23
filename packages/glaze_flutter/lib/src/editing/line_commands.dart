@@ -34,9 +34,11 @@ class GlazeToggleCommentIntent extends Intent {
 
 /// Indents [value] by [indent], as the Tab key does.
 ///
-/// A caret, or a selection without a line break, is replaced by [indent]. A
-/// selection over a line break puts [indent] before each of its lines that is
-/// not empty.
+/// A caret, or a selection without a line break, is replaced by [indent]. An
+/// [indent] of spaces then reaches the next tab stop only: the next multiple of
+/// its length, counted in UTF-16 code units from the start of the line, a tab
+/// advancing to such a stop of its own. A selection over a line break puts
+/// [indent] before each of its lines that is not empty.
 TextEditingValue indentSelection(
   TextEditingValue value, {
   String indent = '  ',
@@ -58,9 +60,10 @@ TextEditingValue indentSelection(
     if (_splitsLineBreak(text, end)) {
       end--;
     }
+    final inserted = _toNextStop(text, start, indent);
     return TextEditingValue(
-      text: text.replaceRange(start, end, indent),
-      selection: TextSelection.collapsed(offset: start + indent.length),
+      text: text.replaceRange(start, end, inserted),
+      selection: TextSelection.collapsed(offset: start + inserted.length),
     );
   }
   final edits = _Edits(value);
@@ -71,6 +74,19 @@ TextEditingValue indentSelection(
     }
   }
   return edits.finish();
+}
+
+/// What of [indent] brings [offset] of [text] to the next tab stop.
+String _toNextStop(String text, int offset, String indent) {
+  if (indent.contains('\t')) {
+    return indent;
+  }
+  final width = indent.length;
+  var column = 0;
+  for (var i = _lineStart(text, offset); i < offset; i++) {
+    column += text.codeUnitAt(i) == _tab ? width - column % width : 1;
+  }
+  return indent.substring(column % width);
 }
 
 /// Takes at most one level of indentation from each line of the selection of
