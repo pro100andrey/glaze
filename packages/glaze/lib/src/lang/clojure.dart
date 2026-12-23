@@ -16,9 +16,9 @@ import '../kernel/word_table.dart';
 /// macros, the head of a list as a function, `:keyword`, strings and
 /// `#"..."` patterns, `\a` characters, reader marks, and `#_` discarded forms.
 ///
-/// `#_` greys the one form after it, over several lines if it is a collection
-/// or a string. A second `#_` right after the first does not grey a second
-/// form.
+/// `#_` greys the form after it, over several lines if it is a collection or
+/// a string. Each further `#_` before that form greys one more, up to
+/// $_maxForms, so `#_#_ :b 2` greys both.
 const clojureLanguage = Language(
   name: 'clojure',
   aliases: ['clj', 'cljs', 'cljc', 'edn'],
@@ -28,8 +28,11 @@ const clojureLanguage = Language(
   lexer: _ClojureLexer(),
 );
 
-const _string = 0;
-const _discard = 1; // flags: (depth << 1) | inside a string
+const _string = 0; // flags: _regex
+const _discard = 1; // flags: (forms - 1) << 8 | depth << 1 | inside a string
+
+const _regex = 1;
+const _maxForms = 8;
 
 /// The units that can change the state of a line of code.
 final Uint8List _skipStop = () {
@@ -99,14 +102,15 @@ final class _ClojureLexer extends Lexer {
   }
 
   LexStateNode? _stringBody(TokenScanner s, LexStateNode frame) {
+    final kind = frame.flags == _regex ? TokenKind.regex : TokenKind.string;
     final len = s.length;
     while (!s.atEnd) {
-      s.emit(TokenKind.string, s.scanUntil2(chDoubleQuote, chBackslash));
+      s.emit(kind, s.scanUntil2(chDoubleQuote, chBackslash));
       if (s.atEnd) {
         break;
       }
       if (s.current == chDoubleQuote) {
-        s.emitLength(TokenKind.string, 1);
+        s.emitLength(kind, 1);
         return frame.parent;
       }
       final next = s.pos + 1;
@@ -115,14 +119,15 @@ final class _ClojureLexer extends Lexer {
     return frame;
   }
 
-  /// Greys the form after `#_`. A depth of 0 means the form has not started.
+  /// Greys the forms after `#_`. A depth of 0 means the next one has not
+  /// started.
   LexStateNode? _discarded(TokenScanner s, LexStateNode frame) {
-    var depth = frame.flags >> 1;
+    var forms = (frame.flags >> 8) + 1;
+    var depth = (frame.flags >> 1) & 0x7F;
     var inString = frame.flags & 1 != 0;
     final len = s.length;
     var i = s.pos;
-    var done = false;
-    while (i < len && !done) {
+    while (i < len && forms > 0) {
       final c = s.unitAt(i);
       if (inString) {
         if (c == chBackslash) {
@@ -132,7 +137,9 @@ final class _ClojureLexer extends Lexer {
         i++;
         if (c == chDoubleQuote) {
           inString = false;
-          done = depth == 0;
+          if (depth == 0) {
+            forms--;
+          }
         }
       } else if (c == chDoubleQuote) {
         inString = true;
@@ -147,38 +154,50 @@ final class _ClojureLexer extends Lexer {
           c == chCloseBrace) {
         // A closer with no form before it belongs to the list around.
         if (depth == 0) {
-          done = true;
+          forms = 0;
         } else {
           i++;
-          done = --depth == 0;
+          if (--depth == 0) {
+            forms--;
+          }
         }
       } else if (c == chBackslash) {
         i = _charEnd(s, i);
-        done = depth == 0;
+        if (depth == 0) {
+          forms--;
+        }
+      } else if (c == chHash && s.unitAt(i + 1) == chUnderscore) {
+        if (depth == 0 && forms < _maxForms) {
+          forms++;
+        }
+        i += 2;
       } else if (c == chHash) {
-        // `#{`, `#(`, `#"` go on after the mark, `#?(` after its `?`, and a
-        // second `#_` after its `_`.
-        final next = s.unitAt(i + 1);
-        i += next == chQuestion || next == chUnderscore ? 2 : 1;
+        // `#{`, `#(`, `#"` go on after the mark, and `#?(` after its `?`.
+        i += s.unitAt(i + 1) == chQuestion ? 2 : 1;
       } else if (depth > 0 || _isPrefix(c) || _isSpace(c)) {
         i++;
       } else {
         i = _symbolEnd(s, i);
-        done = true;
+        forms--;
       }
     }
-    if (done) {
+    if (forms == 0) {
       s.emit(TokenKind.comment, i);
       return frame.parent;
     }
     s.emitRest(TokenKind.comment);
     final clamped = depth > StateTable.maxDepth ? StateTable.maxDepth : depth;
-    return frame.withFlags((clamped << 1) | (inString ? 1 : 0));
+    return frame.withFlags(
+      (forms - 1) << 8 | clamped << 1 | (inString ? 1 : 0),
+    );
   }
 
   LexStateNode? _code(TokenScanner s, bool skip) {
     final len = s.length;
     var defines = 0;
+    // Inside `^meta` before a defined name, and how deep in its brackets.
+    var meta = false;
+    var metaDepth = 0;
     while (!s.atEnd) {
       if (skip) {
         s.advance(s.scanOutsideTable(_skipStop) - s.pos);
@@ -197,6 +216,7 @@ final class _ClojureLexer extends Lexer {
         if (next != null) {
           return next;
         }
+        meta = metaDepth > 0;
       } else if (c == chBackslash) {
         s.emit(TokenKind.string, _charEnd(s, s.pos));
       } else if (c == chHash) {
@@ -205,13 +225,19 @@ final class _ClojureLexer extends Lexer {
           s.emitLength(TokenKind.comment, 2);
           return s.states.node(_discard);
         }
-        if (skip) {
+        if (next == chDoubleQuote) {
+          s.emitLength(TokenKind.regex, 2);
+          final open = _stringBody(s, s.states.node(_string, flags: _regex));
+          if (open != null) {
+            return open;
+          }
+        } else if (skip) {
           s.advance();
-        } else if (next == chDoubleQuote) {
-          s.emitLength(TokenKind.string, 1);
         } else if (next == chQuote || next == chQuestion) {
           s.emitLength(TokenKind.operator, 2);
-        } else if (next == chHash && s.peek(2) != chUnderscore) {
+        } else if (next == chHash &&
+            s.peek(2) != chUnderscore &&
+            s.peek(2) != chDoubleQuote) {
           s.emit(TokenKind.constant, _symbolEnd(s, s.pos + 2));
         } else if (isAlphaUnit(next) || next == chColon) {
           s.emit(TokenKind.annotation, _symbolEnd(s, s.pos + 1));
@@ -224,15 +250,29 @@ final class _ClojureLexer extends Lexer {
           c == chCloseBracket ||
           c == chOpenBrace ||
           c == chCloseBrace) {
+        if (meta) {
+          metaDepth +=
+              c == chOpenParen || c == chOpenBracket || c == chOpenBrace
+              ? 1
+              : -1;
+          meta = metaDepth > 0;
+        }
         s.emitLength(TokenKind.punctuation, 1);
       } else if (_isPrefix(c)) {
+        meta = meta || c == chCaret && defines != 0;
         s.emitLength(TokenKind.operator, 1);
       } else if (isDigitUnit(c) ||
           (c == chPlus || c == chMinus) && isDigitUnit(s.peek(1))) {
         s.emit(TokenKind.number, _symbolEnd(s, s.pos + 1));
       } else if (c == chColon) {
         s.emit(TokenKind.constant, _symbolEnd(s, s.pos + 1));
-        defines = 0;
+        if (!meta) {
+          defines = 0;
+        }
+        meta = metaDepth > 0;
+      } else if (meta) {
+        _symbol(s, len, 0);
+        meta = metaDepth > 0;
       } else {
         defines = _symbol(s, len, defines);
       }
@@ -308,14 +348,20 @@ bool _isSymbolUnit(int c) => switch (c) {
   _ => true,
 };
 
-/// End of the symbol at [from]. `#_` is not part of it.
+/// End of the symbol at [from]. `#_` and `#"` are not part of it.
 int _symbolEnd(TokenScanner s, int from) {
   final len = s.length;
   var i = from;
   while (i < len) {
     final c = s.unitAt(i);
-    if (!_isSymbolUnit(c) || c == chHash && s.unitAt(i + 1) == chUnderscore) {
+    if (!_isSymbolUnit(c)) {
       break;
+    }
+    if (c == chHash) {
+      final next = s.unitAt(i + 1);
+      if (next == chUnderscore || next == chDoubleQuote) {
+        break;
+      }
     }
     i++;
   }

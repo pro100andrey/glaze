@@ -30,12 +30,13 @@ const juliaLanguage = Language(
 );
 
 const _comment = 0; // flags: depth
-const _string = 1; // flags: quote | _triple | _raw
+const _string = 1; // flags: quote | _triple | _raw | _regex
 const _interp = 2; // flags: open parentheses; parent: the string
 
 const _quoteMask = 0x7F;
 const _triple = 0x80;
 const _raw = 0x100;
+const _regex = 0x200;
 
 const _parens = BalancedEmbedExit(
   openChar: chOpenParen,
@@ -162,10 +163,18 @@ final class _JuliaLexer extends Lexer {
         // A name right before the quote makes it a prefixed literal.
         final raw = _isNameUnit(s.peek(-1));
         final triple = s.peek(1) == c && s.peek(2) == c;
-        s.emitLength(TokenKind.string, triple ? 3 : 1);
+        final regex = c == chDoubleQuote && _isRegexPrefix(s);
+        s.emitLength(
+          regex ? TokenKind.regex : TokenKind.string,
+          triple ? 3 : 1,
+        );
         final frame = s.states.node(
           _string,
-          flags: c | (triple ? _triple : 0) | (raw ? _raw : 0),
+          flags:
+              c |
+              (triple ? _triple : 0) |
+              (raw ? _raw : 0) |
+              (regex ? _regex : 0),
         );
         final next = _stringBody(s, frame, skip);
         if (next != null) {
@@ -231,7 +240,9 @@ final class _JuliaLexer extends Lexer {
     final member = s.peek(-1) == chDot && s.peek(-2) != chDot;
     final TokenKind kind;
     if (next == chDoubleQuote || next == chBacktick) {
-      kind = TokenKind.string;
+      kind = next == chDoubleQuote && end == start + 1 && s.current == 0x72
+          ? TokenKind.regex
+          : TokenKind.string;
     } else if (!member && s.hasWord(_keywords, start, end)) {
       kind = TokenKind.keyword;
     } else if (!member && s.hasWord(_constants, start, end)) {
@@ -284,10 +295,12 @@ final class _JuliaLexer extends Lexer {
     final quote = flags & _quoteMask;
     final triple = flags & _triple != 0;
     final raw = flags & _raw != 0;
+    final regex = flags & _regex != 0;
+    final kind = regex ? TokenKind.regex : TokenKind.string;
     final len = s.length;
     while (!s.atEnd) {
       s.emit(
-        TokenKind.string,
+        kind,
         raw
             ? s.scanUntil2(quote, chBackslash)
             : s.scanUntil3(quote, chBackslash, chDollar),
@@ -297,23 +310,23 @@ final class _JuliaLexer extends Lexer {
       }
       final c = s.current;
       if (c == quote) {
-        if (!triple) {
-          s.emitLength(TokenKind.string, 1);
+        if (!triple || s.peek(1) == quote && s.peek(2) == quote) {
+          var end = s.pos + (triple ? 3 : 1);
+          if (regex) {
+            end = s.scanFlags(charLower, end); // flags, as in `r"a"i`
+          }
+          s.emit(kind, end);
           return frame.parent;
         }
-        if (s.peek(1) == quote && s.peek(2) == quote) {
-          s.emitLength(TokenKind.string, 3);
-          return frame.parent;
-        }
-        s.emitLength(TokenKind.string, 1);
+        s.emitLength(kind, 1);
       } else if (c == chBackslash) {
         final next = s.pos + 1;
         final end = next < len ? s.characterEnd(next) : len;
         final unit = s.unitAt(next);
         // A raw literal escapes only its quote and the backslash.
         s.emit(
-          raw && unit != quote && unit != chBackslash
-              ? TokenKind.string
+          raw && !regex && unit != quote && unit != chBackslash
+              ? kind
               : TokenKind.escape,
           end,
         );
@@ -332,7 +345,7 @@ final class _JuliaLexer extends Lexer {
       } else if (_isNameStart(s.peek(1))) {
         s.emit(TokenKind.variable, _nameEnd(s, s.pos + 1));
       } else {
-        s.emitLength(TokenKind.string, 1);
+        s.emitLength(kind, 1);
       }
     }
     return frame;
@@ -356,6 +369,10 @@ bool _isMathOperator(int c) =>
 bool _isNameStart(int c) => isIdentStartUnit(c) && !_isMathOperator(c);
 
 bool _isNameUnit(int c) => isIdentPartUnit(c) && !_isMathOperator(c);
+
+/// Whether the quote at the cursor follows the prefix `r`.
+bool _isRegexPrefix(TokenScanner s) =>
+    s.peek(-1) == 0x72 && !_isNameUnit(s.peek(-2));
 
 /// Whether a `:` after [c] may start a symbol, not a range or `<:`.
 bool _startsSymbol(int c) => !_endsValue(c) && c != chColon && c != chLess;

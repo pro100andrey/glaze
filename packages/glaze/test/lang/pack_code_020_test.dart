@@ -92,9 +92,60 @@ void main() {
         'punctuation:)',
       ]);
     });
+
+    test('error declares, and revert names an error', () {
+      expect(_line(solidityLanguage, '  error TooSmall(uint256 min);'), [
+        'keyword:error',
+        'function:TooSmall',
+        'punctuation:(',
+        'type:uint256',
+        'punctuation:);',
+      ]);
+      expect(_line(solidityLanguage, 'revert TooSmall();'), [
+        'keyword:revert',
+        'function:TooSmall',
+        'punctuation:();',
+      ]);
+      expect(_line(solidityLanguage, 'revert("no");'), [
+        'function:revert',
+        'punctuation:(',
+        'string:"no"',
+        'punctuation:);',
+      ]);
+      expect(_line(solidityLanguage, 'error = 1; f(error);'), [
+        'operator:=',
+        'number:1',
+        'punctuation:;',
+        'function:f',
+        'punctuation:(',
+        'punctuation:);',
+      ]);
+      expect(_runs(solidityLanguage, '/*\nerror X\n*/')[1], [
+        'comment:error X',
+      ]);
+      _skips(solidityLanguage, 'error X();\n/*\nerror Y\n*/');
+    });
   });
 
   group('julia', () {
+    test('r strings are regex', () {
+      expect(_line(juliaLanguage, r'r"a\.b"i; br"c"; raw"\d"'), [
+        'regex:r"a',
+        r'escape:\.',
+        'regex:b"i',
+        'punctuation:;',
+        'string:br"c"',
+        'punctuation:;',
+        r'string:raw"\d"',
+      ]);
+      expect(_runs(juliaLanguage, 'r"""\na" b\n"""x'), [
+        ['regex:r"""'],
+        ['regex:a" b'],
+        ['regex:"""x'],
+      ]);
+      _skips(juliaLanguage, 'r"""\n\$(\n"""');
+    });
+
     test('nested comments', () {
       const source = '#= a #= b =#\nstill =# x = 1';
       expect(_runs(juliaLanguage, source)[1], [
@@ -134,7 +185,9 @@ void main() {
         r'variable:$d',
         'string:`',
         'punctuation:;',
-        r'string:r"\d$"',
+        'regex:r"',
+        r'escape:\d',
+        r'regex:$"',
         'punctuation:;',
         r'string:raw"$y"',
       ]);
@@ -211,6 +264,75 @@ void main() {
   });
 
   group('clojure', () {
+    test('metadata stands before the name it describes', () {
+      expect(_line(clojureLanguage, '(defn ^String bar [x])'), [
+        'punctuation:(',
+        'keyword:defn',
+        'operator:^',
+        'type:String',
+        'function:bar',
+        'punctuation:[',
+        'punctuation:])',
+      ]);
+      for (final source in [
+        '(defn ^:private foo [])',
+        '(deftest ^:integration foo)',
+        '(defn ^{:doc "d" :static true :k (a b)} foo [])',
+        '(defn ^:a ^"[B" foo [])',
+      ]) {
+        expect(
+          _line(clojureLanguage, source),
+          contains('function:foo'),
+          reason: source,
+        );
+      }
+      expect(
+        _line(clojureLanguage, '(defn ^{:tag T} foo [])'),
+        containsAll(['type:T', 'function:foo']),
+      );
+    });
+
+    test('each further #_ greys one more form', () {
+      expect(_line(clojureLanguage, '{:a 1 #_#_ :b 2 :c 3}'), [
+        'punctuation:{',
+        'constant::a',
+        'number:1',
+        'comment:#_#_ :b 2',
+        'constant::c',
+        'number:3',
+        'punctuation:}',
+      ]);
+      const source = '#_ #_\n(a\n) "b\nc" d\n#_#_ e\nf g\n#_#_ h) i';
+      final runs = _runs(clojureLanguage, source);
+      expect(runs[0], ['comment:#_ #_']);
+      expect(runs[3], ['comment:c"']);
+      expect(runs[5], ['comment:f']);
+      expect(runs[6], ['comment:#_#_ h', 'punctuation:)']);
+      // A closer ends every pending form.
+      expect(_line(clojureLanguage, '(#_#_) 1'), [
+        'punctuation:(',
+        'comment:#_#_',
+        'punctuation:)',
+        'number:1',
+      ]);
+      _skips(clojureLanguage, source);
+    });
+
+    test('patterns are regex', () {
+      expect(_line(clojureLanguage, r'#"a\d+" "s" \#"t"'), [
+        'regex:#"a',
+        r'escape:\d',
+        'regex:+"',
+        'string:"s"',
+        r'string:\#"t"',
+      ]);
+      expect(_runs(clojureLanguage, '#"a\nb"'), [
+        ['regex:#"a'],
+        ['regex:b"'],
+      ]);
+      _skips(clojureLanguage, '#"a\nb" x#"c\nd" ##"e\nf"');
+    });
+
     test('the head of a list and the name of a definition', () {
       expect(_line(clojureLanguage, '(defn ok? [x] (when (f! x) a/b))'), [
         'punctuation:(',
@@ -244,8 +366,8 @@ void main() {
       const source = '"a ; \\" (\nb" #"c\nd" 1';
       expect(_runs(clojureLanguage, source), [
         ['string:"a ; ', r'escape:\"', 'string: ('],
-        ['string:b"', 'string:#"c'],
-        ['string:d"', 'number:1'],
+        ['string:b"', 'regex:#"c'],
+        ['regex:d"', 'number:1'],
       ]);
       _skips(clojureLanguage, source);
     });
@@ -258,7 +380,7 @@ void main() {
       expect(runs[2], ['comment: b])']);
       expect(runs[5], ['comment:d', 'comment:#_#{1}']);
       _skips(clojureLanguage, source);
-      expect(_line(clojureLanguage, '#_#_ a b'), ['comment:#_#_ a']);
+      expect(_line(clojureLanguage, '#_#_ a b'), ['comment:#_#_ a b']);
       _skips(clojureLanguage, 'x#_ "\n##_ "\n\\a#_ "\n');
     });
   });

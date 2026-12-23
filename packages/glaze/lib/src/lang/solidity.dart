@@ -1,8 +1,12 @@
 /// Solidity language definition and lexer.
 library;
 
+import '../kernel/char_table.dart';
 import '../kernel/editing.dart';
 import '../kernel/language.dart';
+import '../kernel/scanner.dart';
+import '../kernel/state_table.dart';
+import '../kernel/token.dart';
 import '../kernel/word_table.dart';
 import 'c_family.dart';
 
@@ -30,8 +34,8 @@ final _words = WordTable.combine([
     wordKeyword,
   ),
   (
-    'days ether from global gwei hours leave minutes seconds solidity '
-            'transient weeks wei years'
+    'days ether from global gwei hours leave minutes revert seconds '
+            'solidity transient weeks wei years'
         .split(' '),
     wordSoftKeyword,
   ),
@@ -61,4 +65,22 @@ final class _SolidityLexer extends CFamilyLexer {
 
   @override
   WordTable get words => _words;
+
+  /// `error` is a keyword only where it declares: at the start of a line and
+  /// before a name. Elsewhere it is an ordinary name.
+  @override
+  StateId lexLine(TokenScanner s, StateId state) {
+    if (state.isRoot) {
+      final start = s.skipBlanks();
+      final end = start + 5;
+      if (s.startsWithAt('error', start) &&
+          isBlankUnit(s.unitAt(end)) &&
+          isIdentStartUnit(s.unitAt(s.skipBlanks(end)))) {
+        s
+          ..emit(TokenKind.plain, start)
+          ..emit(TokenKind.keyword, end);
+      }
+    }
+    return super.lexLine(s, state);
+  }
 }
