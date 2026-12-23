@@ -111,7 +111,7 @@ void main() {
       app(
         GlazeCodeView(
           code: '—' * 200,
-          theme: theme as GlazeThemeData,
+          theme: theme,
           controller: controller,
           showLineNumbers: false,
         ),
@@ -535,7 +535,7 @@ void main() {
   testWidgets('rows are as tall as the text they paint', (tester) async {
     final theme = GlazeThemes.light.copyWith(
       textStyle: const TextStyle(fontSize: 14),
-    ) as GlazeThemeData;
+    );
     const code = 'one\ntwo\nthree';
     final views = <String, Widget>{
       'view': GlazeCodeView(code: code, language: dartLanguage, theme: theme),

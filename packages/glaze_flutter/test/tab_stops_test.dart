@@ -128,7 +128,7 @@ void main() {
   test('a token that holds a tab and rainbow brackets keep their styles', () {
     final theme = GlazeThemes.oneDark.copyWith(
       rainbowBrackets: GlazeBracketPalette.dark,
-    ) as GlazeThemeData;
+    );
     final builder = GlazeSpanBuilder(theme, tabSize: 4);
     const line = '\t("\tb")';
     final span = builder.buildHighlightedLine(dartLanguage.highlight(line), 0);
