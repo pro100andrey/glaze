@@ -6,11 +6,14 @@ import 'dart:io';
 import 'package:xtask/xtask.dart';
 import 'package:xtask_kit/xtask_kit.dart';
 
+import 'compare.dart';
+
 Future<void> main(List<String> args) async {
   exitCode = await runXtask(
     args,
     verbs: {
       'bench': _bench,
+      'compare': compare,
       'publish-glaze': pubPublish(
         const PubPackage('packages/glaze', alreadyServed: AlreadyServed.skip),
       ),
