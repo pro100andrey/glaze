@@ -11,6 +11,7 @@ export 'src/controller/glaze_editing_controller.dart' hide typingStateOf;
 export 'src/controller/glaze_isolate.dart';
 export 'src/controller/glaze_search_controller.dart' hide refreshInBuild;
 export 'src/controller/glaze_stream_controller.dart';
+export 'src/editing/bracket_match.dart';
 export 'src/editing/line_commands.dart';
 export 'src/editing/typing_formatter.dart';
 export 'src/rendering/glaze_gutter.dart' hide RenderGlazeGutter;
