@@ -34,4 +34,5 @@ export 'src/widgets/glaze_code_view_controller.dart';
 export 'src/widgets/glaze_line.dart';
 export 'src/widgets/glaze_line_decoration.dart';
 export 'src/widgets/glaze_text.dart';
+export 'src/widgets/glaze_token.dart';
 export 'src/widgets/sliver_glaze_code.dart';

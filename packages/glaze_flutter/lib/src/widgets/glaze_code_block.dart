@@ -16,6 +16,8 @@ import '../span/language_spec.dart';
 import '../span/span_builder.dart';
 import '../theme/glaze_theme.dart';
 import '../theme/glaze_theme_data.dart';
+import 'glaze_token.dart';
+import 'token_tap.dart';
 
 /// Framed code card with isolated horizontal scrolling, optional pinned line
 /// numbers, incremental per-line caching for streams, and an optional header
@@ -39,6 +41,7 @@ final class GlazeCodeBlock extends StatefulWidget {
     this.bridgeSpaces = true,
     this.rainbowBrackets,
     this.onLineTap,
+    this.onTokenTap,
     super.key,
   }) : assert(maxLines == null || maxLines >= 0, 'maxLines must be >= 0');
 
@@ -87,6 +90,12 @@ final class GlazeCodeBlock extends StatefulWidget {
   /// Optional callback invoked when a gutter line number is tapped (0-based).
   final ValueChanged<int>? onLineTap;
 
+  /// Optional callback invoked when a token of the code is tapped.
+  ///
+  /// A drag, a long press, and a tap beside the text do not call it. Each tap
+  /// of a double tap does.
+  final ValueChanged<GlazeToken>? onTokenTap;
+
   @override
   State<GlazeCodeBlock> createState() => _GlazeCodeBlockState();
 }
@@ -123,6 +132,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   var _streamBridgeSpaces = true;
   bool? _streamRainbowBrackets;
   var _streamTappable = false;
+  var _streamTokenTappable = false;
 
   @override
   void initState() {
@@ -154,6 +164,38 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   /// Rows keep this method and not the callback, which is often a new closure
   /// in every build.
   void _handleLineTap(int line) => widget.onLineTap?.call(line);
+
+  void _handleTokenTap(int line, int column) {
+    final stream = widget.streamController;
+    final token = glazeTokenAt(
+      line,
+      column,
+      highlighted: stream == null ? _cachedSnapshot : null,
+      highlighter: stream?.highlighter,
+    );
+    if (token != null) {
+      widget.onTokenTap?.call(token);
+    }
+  }
+
+  /// The row of line [line] showing [span].
+  Widget _codeRow(TextSpan span, int line, double height) {
+    Widget text = Text.rich(
+      span,
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.visible,
+    );
+    if (widget.onTokenTap != null) {
+      text = GlazeTokenTapTarget(
+        line: line,
+        onTap: _handleTokenTap,
+        child: text,
+      );
+    }
+    return SizedBox(height: height, child: text);
+  }
 
   void _resetStreamCache() {
     _streamCodeRows.clear();
@@ -308,7 +350,8 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
           !identical(_streamGlyphs, glyphs) ||
           _streamBridgeSpaces != widget.bridgeSpaces ||
           _streamRainbowBrackets != widget.rainbowBrackets ||
-          _streamTappable != (widget.onLineTap != null)) {
+          _streamTappable != (widget.onLineTap != null) ||
+          _streamTokenTappable != (widget.onTokenTap != null)) {
         _resetStreamCache();
         _streamTheme = theme;
         _streamLanguage = language;
@@ -318,6 +361,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         _streamBridgeSpaces = widget.bridgeSpaces;
         _streamRainbowBrackets = widget.rainbowBrackets;
         _streamTappable = widget.onLineTap != null;
+        _streamTokenTappable = widget.onTokenTap != null;
       }
       if (_streamCodeRows.length > displayLines) {
         _streamCodeRows.length = displayLines;
@@ -352,16 +396,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
           rainbowBrackets: widget.rainbowBrackets,
           initialBracketDepth: depth,
         );
-        final codeRow = SizedBox(
-          height: lineHeight,
-          child: Text.rich(
-            built.span,
-            textDirection: TextDirection.ltr,
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.visible,
-          ),
-        );
+        final codeRow = _codeRow(built.span, i, lineHeight);
         if (i < _streamCodeRows.length) {
           _streamCodeRows[i] = codeRow;
           _streamStartDepths[i] = depth;
@@ -411,18 +446,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
           initialBracketDepth: depth,
         );
         depth = built.endBracketDepth;
-        codeRows.add(
-          SizedBox(
-            height: lineHeight,
-            child: Text.rich(
-              built.span,
-              textDirection: TextDirection.ltr,
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.visible,
-            ),
-          ),
-        );
+        codeRows.add(_codeRow(built.span, i, lineHeight));
         if (glyphs != null) {
           gutterRows.add(
             GlazeGutter(
