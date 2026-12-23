@@ -142,8 +142,9 @@ Widget diff(Highlighted code) => GlazeCodeView.highlighted(
 
 ## Themes
 
-Without any setup the colors are light or dark like your `ThemeData`, or like
-the platform if there is none. To choose a theme, add it to your `ThemeData`:
+Without any setup the colors are light or dark like the `ThemeData` of
+[`material_ui`][material_ui], or like the platform if there is none. To choose a
+theme, add `material_ui` to your app and the theme to your `ThemeData`:
 
 ```dart
 import 'package:glaze_flutter/glaze_flutter.dart';
@@ -152,20 +153,25 @@ import 'package:material_ui/material_ui.dart';
 final theme = ThemeData(extensions: const [GlazeThemes.githubLight]);
 ```
 
-Here `ThemeData` is that of [`material_ui`][material_ui], which your app needs as
-a dependency. An app on `package:flutter/material.dart` or without Material uses
-`GlazeTheme`, which also sets a theme for a part of the tree:
+The `ThemeData` of `package:flutter/material.dart` is another class, which the
+widgets do not see. In such an app, and in one without Material, set the theme
+with `GlazeTheme`. It also works for a part of the tree:
 
 ```dart
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:glaze_flutter/glaze_flutter.dart';
 
-Widget themed(Widget child) =>
-    GlazeTheme(data: GlazeThemes.githubLight, child: child);
+Widget themed(BuildContext context, Widget child) => GlazeTheme(
+  data: Theme.of(context).brightness == Brightness.dark
+      ? GlazeThemes.githubDark
+      : GlazeThemes.githubLight,
+  child: child,
+);
 ```
 
 Presets: `dark`, `light`, `oneDark`, `githubDark`, `githubLight`, `vsCodeDark`,
-and `vsCodeLight`. Every widget has a `theme` parameter, too. The
+and `vsCodeLight`. `GlazeText`, `GlazeCodeBlock`, `GlazeCodeView`, and
+`SliverGlazeCode` have a `theme` parameter, too. The
 [guide](doc/guide.md#your-own-theme) shows how to build your own.
 
 ## More

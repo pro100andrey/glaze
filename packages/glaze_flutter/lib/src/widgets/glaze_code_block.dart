@@ -116,7 +116,10 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   Language? _streamLanguage;
   var _streamLineHeight = 0.0;
   var _streamGutterWidth = 0.0;
-  var _streamShowLineNumbers = false;
+
+  /// The glyphs in the cached gutter rows, or null without line numbers. New
+  /// glyphs dispose these.
+  GlazeGutterGlyphs? _streamGlyphs;
   var _streamBridgeSpaces = true;
   bool? _streamRainbowBrackets;
   var _streamTappable = false;
@@ -302,7 +305,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
           !identical(_streamLanguage, language) ||
           _streamLineHeight != lineHeight ||
           _streamGutterWidth != gutterWidth ||
-          _streamShowLineNumbers != widget.showLineNumbers ||
+          !identical(_streamGlyphs, glyphs) ||
           _streamBridgeSpaces != widget.bridgeSpaces ||
           _streamRainbowBrackets != widget.rainbowBrackets ||
           _streamTappable != (widget.onLineTap != null)) {
@@ -311,7 +314,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         _streamLanguage = language;
         _streamLineHeight = lineHeight;
         _streamGutterWidth = gutterWidth;
-        _streamShowLineNumbers = widget.showLineNumbers;
+        _streamGlyphs = glyphs;
         _streamBridgeSpaces = widget.bridgeSpaces;
         _streamRainbowBrackets = widget.rainbowBrackets;
         _streamTappable = widget.onLineTap != null;

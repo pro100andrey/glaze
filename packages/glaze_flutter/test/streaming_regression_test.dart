@@ -63,6 +63,36 @@ void main() {
     expect(group().debugSymmetricPaintCount, paints);
   });
 
+  testWidgets('an equal text scale of another kind keeps the line numbers', (
+    tester,
+  ) async {
+    final stream = GlazeStreamController(initialText: 'a\nb');
+    addTearDown(stream.dispose);
+    Future<void> build(TextScaler scaler) => tester.pumpWidget(
+      app(
+        MediaQuery(
+          data: MediaQueryData(textScaler: scaler),
+          child: GlazeCodeBlock(
+            streamController: stream,
+            showLineNumbers: true,
+            onLineTap: (_) {},
+          ),
+        ),
+      ),
+    );
+    await build(TextScaler.noScaling);
+    await build(const _Unscaled());
+    // The old glyphs are disposed, so painting them again would throw.
+    stream.append('\nc');
+    await tester.pump();
+    for (final row in tester.renderObjectList(find.byType(GlazeGutter))) {
+      row.markNeedsPaint();
+    }
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(GlazeGutter), findsNWidgets(3));
+  });
+
   testWidgets('a shortened and regrown stream keeps every row', (tester) async {
     String lines(int n) => List.generate(n, (i) => 'r$i').join('\n');
     final stream = GlazeStreamController(initialText: lines(70));
@@ -85,4 +115,15 @@ void main() {
       expect(find.text('r$count', findRichText: true), findsNothing);
     }
   });
+}
+
+/// Equal to no other scaler, but with the sizes of [TextScaler.noScaling].
+class _Unscaled extends TextScaler {
+  const _Unscaled();
+
+  @override
+  double scale(double fontSize) => fontSize;
+
+  @override
+  double get textScaleFactor => 1;
 }
