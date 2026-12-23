@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
 
 import '../controller/glaze_stream_controller.dart';
+import '../internal/block_selection.dart';
 import '../internal/min_width.dart';
 import '../internal/text_metrics_cache.dart';
 import '../rendering/glaze_gutter.dart';
@@ -22,6 +23,10 @@ import 'token_tap.dart';
 /// Framed code card with isolated horizontal scrolling, optional pinned line
 /// numbers, incremental per-line caching for streams, and an optional header
 /// with a dependency-free Copy action.
+///
+/// Inside a `SelectionArea` the code alone is selectable. A selection copies
+/// the source, with its line breaks and tabs, and a line break between the
+/// code and selected text above or below it.
 final class GlazeCodeBlock extends StatefulWidget {
   /// Creates a framed code block displaying [code] or streaming from
   /// [streamController].
@@ -100,10 +105,9 @@ final class GlazeCodeBlock extends StatefulWidget {
   /// Columns from one tab stop to the next; 0 or less, the default, hands tabs
   /// to the paragraph as they are.
   ///
-  /// The copy button and [onTokenTap] keep to the source text. A selection made
-  /// with an enclosing `SelectionArea` does not: it copies what is drawn, with
-  /// spaces where the source has tabs, and, with or without a tab size, no line
-  /// breaks. Use a `GlazeCodeView` where a selection must copy the source.
+  /// The copy button, [onTokenTap] and a selection made with an enclosing
+  /// `SelectionArea` keep to the source text: a tab selected in part is copied
+  /// as a tab.
   final int tabSize;
 
   @override
@@ -144,6 +148,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   var _streamTappable = false;
   var _streamTokenTappable = false;
   var _streamTabSize = 0;
+  var _streamSelectable = false;
 
   @override
   void initState() {
@@ -201,9 +206,16 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   }
 
   /// The row of line [line] showing [span].
-  Widget _codeRow(TextSpan span, int line, double height) {
+  ///
+  /// A [blank] row is drawn with a space, or it has nothing to select.
+  Widget _codeRow(
+    TextSpan span,
+    int line,
+    double height, {
+    required bool blank,
+  }) {
     Widget text = Text.rich(
-      span,
+      blank ? TextSpan(text: ' ', style: span.style) : span,
       textDirection: TextDirection.ltr,
       maxLines: 1,
       softWrap: false,
@@ -352,6 +364,9 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         ? totalLines
         : widget.maxLines!.clamp(0, totalLines);
 
+    // Null without a `SelectionArea` around the block.
+    final registrar = SelectionContainer.maybeOf(context);
+    final selectable = registrar != null;
     final style = renderedCodeStyle(context, theme.textStyle);
     final lineHeight = _metrics.resolve(style, scaler).lineHeight;
     final gutter = theme.gutter;
@@ -379,7 +394,8 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
           _streamRainbowBrackets != widget.rainbowBrackets ||
           _streamTappable != (widget.onLineTap != null) ||
           _streamTokenTappable != (widget.onTokenTap != null) ||
-          _streamTabSize != widget.tabSize) {
+          _streamTabSize != widget.tabSize ||
+          _streamSelectable != selectable) {
         _resetStreamCache();
         _streamTheme = theme;
         _streamLanguage = language;
@@ -391,6 +407,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         _streamTappable = widget.onLineTap != null;
         _streamTokenTappable = widget.onTokenTap != null;
         _streamTabSize = widget.tabSize;
+        _streamSelectable = selectable;
       }
       if (_streamCodeRows.length > displayLines) {
         _streamCodeRows.length = displayLines;
@@ -416,16 +433,22 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         if (i < firstChanged) {
           firstChanged = i;
         }
+        final lineText = liveHighlighter.line(i);
         final built = builder.buildHighlighterLineWithBrackets(
           liveHighlighter,
           i,
-          lineText: liveHighlighter.line(i),
+          lineText: lineText,
           baseStyle: theme.textStyle,
           bridgeSpaces: widget.bridgeSpaces,
           rainbowBrackets: widget.rainbowBrackets,
           initialBracketDepth: depth,
         );
-        final codeRow = _codeRow(built.span, i, lineHeight);
+        final codeRow = _codeRow(
+          built.span,
+          i,
+          lineHeight,
+          blank: selectable && lineText.isEmpty,
+        );
         if (i < _streamCodeRows.length) {
           _streamCodeRows[i] = codeRow;
           _streamStartDepths[i] = depth;
@@ -465,17 +488,25 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
       gutterRows = <Widget>[];
       var depth = 0;
       for (var i = 0; i < displayLines; i++) {
+        final lineText = staticSnap!.lineText(i);
         final built = builder.buildHighlightedLineWithBrackets(
-          staticSnap!,
+          staticSnap,
           i,
-          lineText: staticSnap.lineText(i),
+          lineText: lineText,
           baseStyle: theme.textStyle,
           bridgeSpaces: widget.bridgeSpaces,
           rainbowBrackets: widget.rainbowBrackets,
           initialBracketDepth: depth,
         );
         depth = built.endBracketDepth;
-        codeRows.add(_codeRow(built.span, i, lineHeight));
+        codeRows.add(
+          _codeRow(
+            built.span,
+            i,
+            lineHeight,
+            blank: selectable && lineText.isEmpty,
+          ),
+        );
         if (glyphs != null) {
           gutterRows.add(
             GlazeGutter(
@@ -494,6 +525,30 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
       }
     }
 
+    Widget lines = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: liveHighlighter == null ? _chunk(codeRows, [], 0) : codeRows,
+    );
+    if (selectable) {
+      lines = GlazeBlockLines(
+        highlighted: staticSnap,
+        highlighter: liveHighlighter,
+        lineCount: displayLines,
+        lineHeight: lineHeight,
+        tabSize: widget.tabSize,
+        child: lines,
+      );
+    }
+    Widget code = SingleChildScrollView(
+      controller: _horizontal,
+      scrollDirection: Axis.horizontal,
+      padding: block.padding,
+      child: lines,
+    );
+    if (registrar != null) {
+      code = GlazeBlockEdges(parent: registrar, child: code);
+    }
+
     final rows = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -510,19 +565,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
                   : gutterRows,
             ),
           ),
-        Expanded(
-          child: SingleChildScrollView(
-            controller: _horizontal,
-            scrollDirection: Axis.horizontal,
-            padding: block.padding,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: liveHighlighter == null
-                  ? _chunk(codeRows, [], 0)
-                  : codeRows,
-            ),
-          ),
-        ),
+        Expanded(child: code),
       ],
     );
 
@@ -535,10 +578,47 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
       ),
     );
 
-    final label = widget.headerLabel ?? language.name;
-    return DecoratedBox(
+    Widget? header;
+    if (widget.showHeader) {
+      header = DecoratedBox(
+        decoration: BoxDecoration(
+          color: block.headerBackgroundColor,
+          border: Border(bottom: BorderSide(color: block.borderColor)),
+        ),
+        child: Padding(
+          padding: block.headerPadding,
+          child: MinWidthClip(
+            minWidth: _copied ? 96 : 24,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.headerLabel ?? language.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: block.headerTextStyle,
+                  ),
+                ),
+                if (widget.showCopyButton)
+                  _CopyButton(
+                    copied: _copied,
+                    color: block.iconColor,
+                    textStyle: block.headerTextStyle,
+                    onTap: () => unawaited(_copy(stream?.text ?? widget.code)),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (selectable) {
+        header = SelectionContainer.disabled(child: header);
+      }
+    }
+    final card = DecoratedBox(
+      // Over the child, whose backgrounds reach the edges.
+      position: DecorationPosition.foreground,
       decoration: BoxDecoration(
-        color: block.backgroundColor,
         border: Border.all(color: block.borderColor),
         borderRadius: block.borderRadius,
       ),
@@ -548,44 +628,18 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (widget.showHeader)
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: block.headerBackgroundColor,
-                  border: Border(bottom: BorderSide(color: block.borderColor)),
-                ),
-                child: Padding(
-                  padding: block.headerPadding,
-                  child: MinWidthClip(
-                    minWidth: _copied ? 96 : 24,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: block.headerTextStyle,
-                          ),
-                        ),
-                        if (widget.showCopyButton)
-                          _CopyButton(
-                            copied: _copied,
-                            color: block.iconColor,
-                            textStyle: block.headerTextStyle,
-                            onTap: () => unawaited(
-                              _copy(stream?.text ?? widget.code),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+            ?header,
             body,
           ],
         ),
       ),
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: block.backgroundColor,
+        borderRadius: block.borderRadius,
+      ),
+      child: card,
     );
   }
 }
