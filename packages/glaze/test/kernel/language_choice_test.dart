@@ -68,6 +68,10 @@ void main() {
       '#!/usr/bin/make -f': 'makefile',
       '#!/usr/bin/env -S gmake -f': 'makefile',
       '#! /usr/local/bin/python3.12 -u': 'python',
+      '#!/usr/bin/env php': 'php',
+      '#!/usr/bin/php8.3': 'php',
+      '#!/usr/bin/env pypy': 'python',
+      '#!/usr/bin/env pypy3': 'python',
     }.entries) {
       expect(registry.byShebang(line)?.name, name, reason: line);
     }
