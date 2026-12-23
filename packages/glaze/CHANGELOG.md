@@ -11,12 +11,14 @@
 - `Language.editing` holds the comment markers, brackets, and quotes.
 - `CFamilyLexer` has the flags `firstLineShebang`, `slashyStrings`, and
   `modules`.
-- More names are known, such as `ksh`, `rockspec`, and the `php` and `pypy`
-  interpreters. A known extension now wins over a lower-case file name prefix:
-  `dockerfile.md` is Markdown.
-- Fixed: `case` patterns in Bash, slashy strings in Groovy, code spans inside
-  emphasis, headings, and link texts in Markdown, a `#!` line in C# and Kotlin
-  scripts, `module` and `import` in C++, and `---` doc comments in Lua.
+- More files and `#!` lines are known: `.ksh`, `.npmrc`, `.gitconfig`,
+  `bun.lock`, `deno.lock`, and scripts for PHP, PyPy, Swift, Kotlin, Groovy, and
+  `make`. An extension wins over a lower-case file name prefix: `dockerfile.md`
+  is Markdown.
+- Fixes for 0.1.0: patterns such as `@(a|b)` in a Bash `case`, slashy strings in
+  Groovy, code spans inside emphasis, headings, and link texts in Markdown, a
+  `#!` line in C# and Kotlin scripts, `module` and `import` in C++, and `---`
+  doc comments in Lua.
 
 ## 0.1.0
 

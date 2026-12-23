@@ -5,7 +5,7 @@
 ### Breaking
 
 - `GlazeSpanBuilder.theme` is `GlazeThemeData?`: `null` for a builder made by `GlazeSpanBuilder.styles` until it is given a theme.
-- A subclass of `GlazeThemeData` that overrides `copyWith` has to return `GlazeThemeData`.
+- `GlazeThemeData.copyWith` returns `GlazeThemeData`, so its result needs no cast. A subclass that overrides it has to return that type, too.
 
 ### Changes
 
@@ -19,14 +19,12 @@
 - `tabSize` in the code views and `GlazeText`, `GlazeTabStops`, and
   `GlazeSpanBuilder.styles`.
 - Presets `sepia`, `highContrastDark`, `highContrastLight`, and
-  `GlazeThemes.byName`: eight presets now.
+  `GlazeThemes.byName`: eight presets in all.
 - `parseVsCodeTheme` imports a VS Code color theme.
 - `toStylesheet` and `toInlineStyles` for the HTML of `package:glaze/html.dart`.
-- `GlazeThemeData.copyWith` returns a `GlazeThemeData`, so a cast of it is not
-  needed.
-- Fixed: a selection over several lines of a `GlazeCodeBlock` under a
-  `SelectionArea` is copied with its line breaks, and the border of a block is
-  no longer hidden behind its line numbers and header.
+- Fixes for 0.1.0: a `GlazeCodeBlock` under a `SelectionArea` is copied with its
+  line breaks and without its header, and its border is visible beside the line
+  numbers and the header.
 
 ## 0.1.0
 

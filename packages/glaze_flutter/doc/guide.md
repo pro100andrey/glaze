@@ -211,8 +211,8 @@ are not built. Pass `selectable: false` to turn it off.
 
 ## Behavior to know
 
-- A `GlazeCodeBlock` under a `SelectionArea` copies a selection of several lines
-  as it is in the source. The header is not part of it.
+- Under a `SelectionArea`, the code of a `GlazeCodeBlock` can be selected, and
+  its header cannot.
 - A `TextField`, and so `GlazeCodeField`, lays out its whole text after an edit.
   For a long file that is only read, use `GlazeCodeView`.
 - In a long text, `GlazeCodeField` shows one frame without colors after a jump
