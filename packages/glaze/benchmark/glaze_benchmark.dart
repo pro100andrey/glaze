@@ -245,6 +245,14 @@ void main() {
       () => batchLanguage.highlight(batchText).runCount,
       minLinesPerMs: _minGuardLinesPerMs,
     ),
+    // A data lexer, over the text of the first row.
+    _measure(
+      'generic (dart text) batch highlight',
+      _targetLines,
+      dartBytes.length,
+      () => genericLanguage.highlight(dartText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
+    ),
     _measure(
       'dart catchUp skipLine (ASCII UTF-8)',
       _targetLines,
