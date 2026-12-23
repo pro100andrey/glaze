@@ -1,6 +1,7 @@
 /// Swift language definition and lexer.
 library;
 
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/word_table.dart';
 import 'c_family.dart';
@@ -11,6 +12,7 @@ import 'c_family.dart';
 const swiftLanguage = Language(
   name: 'swift',
   extensions: ['swift'],
+  editing: doubleQuotedCEditing,
   lexer: _SwiftLexer(),
 );
 

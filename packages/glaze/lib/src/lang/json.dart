@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -17,6 +18,9 @@ const jsonLanguage = Language(
   aliases: ['jsonc', 'json5', 'arb', 'jsonl', 'ndjson'],
   extensions: ['json', 'jsonc', 'json5', 'arb', 'jsonl', 'ndjson', 'geojson'],
   fileNames: ['.babelrc', 'flake.lock', 'composer.lock', 'package-lock.json'],
+  editing: EditingData(
+    quotes: '"',
+  ),
   lexer: _JsonLexer(),
 );
 

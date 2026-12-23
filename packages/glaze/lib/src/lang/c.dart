@@ -1,6 +1,7 @@
 /// C and C++ language definitions and lexers.
 library;
 
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/word_table.dart';
 import 'c_family.dart';
@@ -11,6 +12,7 @@ import 'c_family.dart';
 const cLanguage = Language(
   name: 'c',
   extensions: ['c'],
+  editing: EditingData.cStyle,
   lexer: _CLexer(),
 );
 
@@ -37,6 +39,7 @@ const cppLanguage = Language(
     'cxxm',
     'c++m',
   ],
+  editing: EditingData.cStyle,
   lexer: _CppLexer(),
 );
 

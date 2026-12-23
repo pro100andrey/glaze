@@ -4,6 +4,7 @@ library;
 import 'dart:typed_data';
 
 import '../engine/highlighted.dart';
+import 'editing.dart';
 import 'registry.dart';
 import 'scanner.dart';
 import 'state_table.dart';
@@ -24,6 +25,7 @@ final class Language {
     this.fileNames = const [],
     this.filePrefixes = const [],
     this.interpreters = const [],
+    this.editing = const EditingData(),
   });
 
   /// Plain text fallback with no highlighting tokens.
@@ -51,6 +53,12 @@ final class Language {
 
   /// Lowercase shebang interpreter names (e.g. `python3`, `bash`).
   final List<String> interpreters;
+
+  /// Comment markers, bracket pairs, and quotes for editors.
+  ///
+  /// A language that names none has the brackets `()[]{}` and no comments and
+  /// no quotes.
+  final EditingData editing;
 
   /// Stateless line lexer for this language.
   final Lexer lexer;

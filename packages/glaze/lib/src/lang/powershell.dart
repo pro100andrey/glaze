@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -19,6 +20,11 @@ const powershellLanguage = Language(
   aliases: ['ps1', 'pwsh', 'psm1', 'psd1'],
   extensions: ['ps1', 'psm1', 'psd1'],
   interpreters: ['pwsh', 'powershell'],
+  editing: EditingData(
+    lineComment: '#',
+    blockComment: (open: '<#', close: '#>'),
+    quotes: '"\'',
+  ),
   lexer: _PowerShellLexer(),
 );
 

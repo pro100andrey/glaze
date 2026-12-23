@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/lexer_common.dart';
 import '../kernel/scanner.dart';
@@ -19,6 +20,7 @@ const pythonLanguage = Language(
   aliases: ['py', 'py3', 'python3'],
   extensions: ['py', 'pyi', 'pyw'],
   interpreters: ['python', 'python2', 'python3'],
+  editing: EditingData.hashStyle,
   lexer: _PythonLexer(),
 );
 

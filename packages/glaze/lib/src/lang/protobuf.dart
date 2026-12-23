@@ -2,6 +2,7 @@
 /// and lexer.
 library;
 
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/word_table.dart';
 import 'c_family.dart';
@@ -13,6 +14,7 @@ const protobufLanguage = Language(
   name: 'protobuf',
   aliases: ['proto', 'proto3', 'proto2'],
   extensions: ['proto', 'textproto', 'pbtxt'],
+  editing: EditingData.cStyle,
   lexer: _ProtobufLexer(),
 );
 

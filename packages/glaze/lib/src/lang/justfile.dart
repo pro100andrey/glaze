@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -18,6 +19,7 @@ const justLanguage = Language(
   extensions: ['just'],
   fileNames: ['justfile', '.justfile'],
   interpreters: ['just'],
+  editing: backtickHashEditing,
   lexer: _JustLexer(),
 );
 

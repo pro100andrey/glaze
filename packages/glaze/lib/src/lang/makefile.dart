@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -17,6 +18,7 @@ const makefileLanguage = Language(
   aliases: ['make', 'mk'],
   extensions: ['mk', 'mak'],
   fileNames: ['makefile', 'gnumakefile', 'bsdmakefile'],
+  editing: EditingData.hashStyle,
   lexer: _MakeLexer(),
 );
 

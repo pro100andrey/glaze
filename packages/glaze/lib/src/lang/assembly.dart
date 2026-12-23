@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -16,6 +17,11 @@ const assemblyLanguage = Language(
   name: 'assembly',
   aliases: ['asm', 's', 'gas', 'nasm', 'masm', 'armasm', 'x86asm', 'arm'],
   extensions: ['s', 'asm', 'nasm'],
+  editing: EditingData(
+    lineComment: '#',
+    blockComment: (open: '/*', close: '*/'),
+    quotes: '"',
+  ),
   lexer: _AssemblyLexer(),
 );
 

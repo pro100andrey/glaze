@@ -1,6 +1,7 @@
 /// Java, Kotlin, and Groovy language definitions and lexers.
 library;
 
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/word_table.dart';
 import 'c_family.dart';
@@ -10,6 +11,7 @@ import 'c_family.dart';
 const javaLanguage = Language(
   name: 'java',
   extensions: ['java'],
+  editing: EditingData.cStyle,
   lexer: _JavaLexer(),
 );
 
@@ -19,6 +21,7 @@ const kotlinLanguage = Language(
   name: 'kotlin',
   aliases: ['kt', 'kts'],
   extensions: ['kt', 'kts'],
+  editing: EditingData.cStyle,
   lexer: _KotlinLexer(),
 );
 
@@ -28,6 +31,7 @@ const groovyLanguage = Language(
   name: 'groovy',
   aliases: ['gradle', 'gvy'],
   extensions: ['groovy', 'gradle', 'gvy'],
+  editing: EditingData.cStyle,
   lexer: _GroovyLexer(),
 );
 

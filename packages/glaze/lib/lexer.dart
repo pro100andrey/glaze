@@ -3,6 +3,7 @@ library;
 
 export 'src/kernel/ascii.dart';
 export 'src/kernel/char_table.dart';
+export 'src/kernel/editing.dart' show EditingData;
 export 'src/kernel/language.dart';
 export 'src/kernel/lexer.dart';
 export 'src/kernel/lexer_common.dart';

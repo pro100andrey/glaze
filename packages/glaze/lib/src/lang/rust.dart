@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/lexer_common.dart';
 import '../kernel/scanner.dart';
@@ -18,6 +19,7 @@ const rustLanguage = Language(
   name: 'rust',
   aliases: ['rs'],
   extensions: ['rs'],
+  editing: doubleQuotedCEditing,
   lexer: _RustLexer(),
 );
 

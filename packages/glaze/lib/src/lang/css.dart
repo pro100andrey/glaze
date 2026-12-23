@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -16,6 +17,10 @@ import '../kernel/token.dart';
 const cssLanguage = Language(
   name: 'css',
   extensions: ['css'],
+  editing: EditingData(
+    blockComment: (open: '/*', close: '*/'),
+    quotes: '"\'',
+  ),
   lexer: CssLexer(),
 );
 
@@ -24,6 +29,7 @@ const scssLanguage = Language(
   name: 'scss',
   aliases: ['less'],
   extensions: ['scss', 'less'],
+  editing: EditingData.cStyle,
   lexer: CssLexer(lineComments: true),
 );
 

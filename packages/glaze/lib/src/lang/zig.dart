@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -17,6 +18,10 @@ const zigLanguage = Language(
   name: 'zig',
   aliases: ['zon'],
   extensions: ['zig', 'zon'],
+  editing: EditingData(
+    lineComment: '//',
+    quotes: '"\'',
+  ),
   lexer: _ZigLexer(),
 );
 

@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -19,6 +20,7 @@ const dockerfileLanguage = Language(
   extensions: ['dockerfile', 'containerfile'],
   fileNames: ['dockerfile', 'containerfile'],
   filePrefixes: ['dockerfile.', 'containerfile.'],
+  editing: EditingData.hashStyle,
   lexer: _DockerLexer(),
 );
 

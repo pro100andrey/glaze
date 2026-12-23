@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -16,6 +17,7 @@ import 'javascript.dart';
 const vueLanguage = Language(
   name: 'vue',
   extensions: ['vue'],
+  editing: _componentEditing,
   lexer: _SfcLexer(isVue: true),
 );
 
@@ -27,7 +29,14 @@ const svelteLanguage = Language(
   name: 'svelte',
   aliases: ['astro'],
   extensions: ['svelte', 'astro'],
+  editing: _componentEditing,
   lexer: _SfcLexer(isVue: false),
+);
+
+// The markers of the markup, not of the script and style blocks.
+const _componentEditing = EditingData(
+  blockComment: (open: '<!--', close: '-->'),
+  quotes: '"\'`',
 );
 
 const _comment = 0;

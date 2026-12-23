@@ -4,6 +4,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -16,6 +17,10 @@ const gomodLanguage = Language(
   name: 'gomod',
   aliases: ['go.mod', 'go.work', 'go.sum', 'go.work.sum'],
   fileNames: ['go.mod', 'go.work', 'go.sum', 'go.work.sum'],
+  editing: EditingData(
+    lineComment: '//',
+    quotes: '"`',
+  ),
   lexer: _GomodLexer(),
 );
 

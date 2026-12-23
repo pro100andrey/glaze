@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -20,6 +21,7 @@ const yamlLanguage = Language(
   aliases: ['yml'],
   extensions: ['yaml', 'yml'],
   fileNames: ['pubspec.lock', 'podfile.lock', '.clang-format', '.clang-tidy'],
+  editing: EditingData.hashStyle,
   lexer: _YamlLexer(),
 );
 

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/regex_closer.dart';
 import '../kernel/scanner.dart';
@@ -22,6 +23,7 @@ const perlLanguage = Language(
   aliases: ['pl', 'pm', 'raku'],
   extensions: ['pl', 'pm', 't', 'pod', 'psgi'],
   interpreters: ['perl'],
+  editing: backtickHashEditing,
   lexer: _PerlLexer(),
 );
 
