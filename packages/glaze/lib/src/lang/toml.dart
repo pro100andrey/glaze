@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -17,6 +18,7 @@ const tomlLanguage = Language(
   name: 'toml',
   extensions: ['toml'],
   fileNames: ['cargo.lock', 'poetry.lock', 'uv.lock', 'pipfile'],
+  editing: EditingData.hashStyle,
   lexer: _TomlLexer(),
 );
 

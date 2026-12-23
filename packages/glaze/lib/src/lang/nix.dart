@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -17,6 +18,11 @@ const nixLanguage = Language(
   name: 'nix',
   extensions: ['nix'],
   fileNames: ['flake.nix', 'default.nix', 'shell.nix', 'configuration.nix'],
+  editing: EditingData(
+    lineComment: '#',
+    blockComment: (open: '/*', close: '*/'),
+    quotes: '"',
+  ),
   lexer: _NixLexer(),
 );
 

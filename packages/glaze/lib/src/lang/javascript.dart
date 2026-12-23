@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/lexer_common.dart';
 import '../kernel/regex_closer.dart';
@@ -22,6 +23,7 @@ const javascriptLanguage = Language(
   aliases: ['js', 'jsx', 'mjs', 'cjs'],
   extensions: ['js', 'jsx', 'mjs', 'cjs'],
   interpreters: ['node', 'nodejs', 'deno', 'bun'],
+  editing: backtickCEditing,
   lexer: _ScriptLexer(typescript: false),
 );
 
@@ -34,6 +36,7 @@ const typescriptLanguage = Language(
   aliases: ['ts', 'mts', 'cts'],
   extensions: ['ts', 'mts', 'cts', 'd.ts'],
   interpreters: ['ts-node', 'tsx'],
+  editing: backtickCEditing,
   lexer: _ScriptLexer(typescript: true),
 );
 
@@ -41,6 +44,7 @@ const typescriptLanguage = Language(
 const tsxLanguage = Language(
   name: 'tsx',
   extensions: ['tsx'],
+  editing: backtickCEditing,
   lexer: _ScriptLexer(typescript: true, casts: false),
 );
 

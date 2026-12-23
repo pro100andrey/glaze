@@ -1,6 +1,7 @@
 /// C# language definition and lexer.
 library;
 
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/word_table.dart';
 import 'c_family.dart';
@@ -12,6 +13,7 @@ const csharpLanguage = Language(
   name: 'csharp',
   aliases: ['cs', 'c#'],
   extensions: ['cs', 'csx'],
+  editing: EditingData.cStyle,
   lexer: _CSharpLexer(),
 );
 

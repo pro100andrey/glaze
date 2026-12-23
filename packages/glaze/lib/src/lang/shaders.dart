@@ -1,6 +1,7 @@
 /// GLSL/HLSL and WGSL shader language definitions and lexers.
 library;
 
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/word_table.dart';
 import 'c_family.dart';
@@ -24,6 +25,7 @@ const glslLanguage = Language(
     'hlsl',
     'fx',
   ],
+  editing: doubleQuotedCEditing,
   lexer: _GlslLexer(),
 );
 
@@ -33,6 +35,10 @@ const glslLanguage = Language(
 const wgslLanguage = Language(
   name: 'wgsl',
   extensions: ['wgsl'],
+  editing: EditingData(
+    lineComment: '//',
+    blockComment: (open: '/*', close: '*/'),
+  ),
   lexer: _WgslLexer(),
 );
 

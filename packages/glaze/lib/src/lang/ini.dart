@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -17,6 +18,7 @@ const iniLanguage = Language(
   aliases: ['cfg', 'properties', 'xcconfig', 'editorconfig'],
   extensions: ['ini', 'cfg', 'properties', 'xcconfig', 'editorconfig'],
   fileNames: ['.editorconfig', '.gitmodules'],
+  editing: EditingData.hashStyle,
   lexer: _IniLexer(multiline: false),
 );
 
@@ -28,6 +30,7 @@ const dotenvLanguage = Language(
   extensions: ['env'],
   fileNames: ['.env'],
   filePrefixes: ['.env.'],
+  editing: EditingData.hashStyle,
   lexer: _IniLexer(multiline: true),
 );
 

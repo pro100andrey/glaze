@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -20,6 +21,10 @@ const httpLanguage = Language(
   name: 'http',
   aliases: ['rest', 'restclient'],
   extensions: ['http', 'rest'],
+  editing: EditingData(
+    lineComment: '#',
+    quotes: '"',
+  ),
   lexer: _HttpLexer(),
 );
 

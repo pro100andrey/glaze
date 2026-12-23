@@ -3,6 +3,7 @@ library;
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -19,6 +20,10 @@ const ocamlLanguage = Language(
   aliases: ['ml', 'mli'],
   extensions: ['ml', 'mli', 'mll', 'mly'],
   interpreters: ['ocaml', 'utop'],
+  editing: EditingData(
+    blockComment: (open: '(*', close: '*)'),
+    quotes: '"',
+  ),
   lexer: _OcamlLexer(_ocaml),
 );
 
@@ -30,6 +35,11 @@ const fsharpLanguage = Language(
   aliases: ['fs', 'fsi', 'fsx', 'f#'],
   extensions: ['fs', 'fsi', 'fsx'],
   interpreters: ['fsharpi'],
+  editing: EditingData(
+    lineComment: '//',
+    blockComment: (open: '(*', close: '*)'),
+    quotes: '"',
+  ),
   lexer: _OcamlLexer(_fsharp),
 );
 
@@ -39,6 +49,7 @@ const reasonLanguage = Language(
   name: 'reason',
   aliases: ['reasonml'],
   extensions: ['re', 'rei'],
+  editing: doubleQuotedCEditing,
   lexer: _OcamlLexer(_reason),
 );
 

@@ -1,6 +1,7 @@
 /// Objective-C and Objective-C++ language definition and lexer.
 library;
 
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/word_table.dart';
 import 'c_family.dart';
@@ -12,6 +13,7 @@ const objcLanguage = Language(
   name: 'objc',
   aliases: ['objective-c', 'objectivec', 'obj-c', 'objc++'],
   extensions: ['m', 'mm'],
+  editing: EditingData.cStyle,
   lexer: _ObjcLexer(),
 );
 

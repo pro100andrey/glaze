@@ -1,6 +1,7 @@
 /// Scala 2/3 language definition and lexer.
 library;
 
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/word_table.dart';
 import 'c_family.dart';
@@ -13,6 +14,7 @@ const scalaLanguage = Language(
   aliases: ['sbt', 'sc'],
   extensions: ['scala', 'sbt', 'sc'],
   interpreters: ['scala', 'amm', 'scala-cli'],
+  editing: EditingData.cStyle,
   lexer: _ScalaLexer(),
 );
 

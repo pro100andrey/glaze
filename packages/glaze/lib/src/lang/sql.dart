@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
+import '../kernel/editing.dart';
 import '../kernel/language.dart';
 import '../kernel/scanner.dart';
 import '../kernel/state_table.dart';
@@ -29,6 +30,11 @@ const sqlLanguage = Language(
     'plsql',
   ],
   extensions: ['sql', 'psql', 'pgsql'],
+  editing: EditingData(
+    lineComment: '--',
+    blockComment: (open: '/*', close: '*/'),
+    quotes: '"\'`',
+  ),
   lexer: _SqlLexer(),
 );
 
