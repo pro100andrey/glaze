@@ -1002,6 +1002,37 @@ void main() {
   });
 
   group('parameters', () {
+    testWidgets('switches keep the text field and its history', (
+      tester,
+    ) async {
+      final history = UndoHistoryController();
+      addTearDown(history.dispose);
+      Widget build({required bool on}) => _app(
+        GlazeCodeField(
+          autofocus: true,
+          undoController: history,
+          softWrap: on,
+          expands: !on,
+          semanticLabel: on ? null : 'Code',
+        ),
+      );
+      await tester.pumpWidget(build(on: true));
+      await tester.pump(_pause);
+      await tester.type('ab');
+      await tester.pump(_pause);
+      final state = tester.editable;
+      for (final on in [false, true, false]) {
+        await tester.pumpWidget(build(on: on));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(tester.editable, same(state));
+      }
+      expect(history.value.canUndo, isTrue);
+      history.undo();
+      await tester.pump(_pause);
+      expect(tester.code.text, '');
+    });
+
     testWidgets('controllers are switched, and only its own are disposed', (
       tester,
     ) async {

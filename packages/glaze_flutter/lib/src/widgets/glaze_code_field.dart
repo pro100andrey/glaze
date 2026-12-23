@@ -246,6 +246,10 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
   GlazeThemeData? _controllerTheme;
   var _inCommand = false;
 
+  // Keeps the state of the text field, its undo history with it, where a
+  // switched parameter puts it somewhere else in the tree.
+  final GlobalKey<State<TextField>> _field = GlobalKey();
+
   // The sideways scroll that a finger drags.
   Drag? _pan;
 
@@ -624,6 +628,7 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
         : Semantics(label: widget.semanticLabel, child: field);
 
     Widget field = TextField(
+      key: _field,
       controller: _controller,
       focusNode: _focus,
       scrollController: _scroll,
