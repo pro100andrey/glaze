@@ -1,5 +1,5 @@
 /// Comprehensive invariants, fuzzing, static audits, and cross-mode
-/// equivalence tests covering all 63 built-in languages.
+/// equivalence tests covering all 66 built-in languages.
 @TestOn('vm')
 library;
 
@@ -203,6 +203,24 @@ const _samples = <String, String>{
       '-doc """\nText "q"\n""".\nf(\$a, \$\\n, \'Q a\') -> "two\n'
       'lines ~p", <<"b">>, 16#FF, ?M, #r{};\n'
       's() -> """\n  x\n  """.\n',
+  'latex':
+      '\\documentclass[11pt]{article}\n% c\n\\section[s]{A {b}\n \\textbf{c} \$x\$}\n'
+      '\$a_1 +\n b\$ \\% \\[ \\frac{1}{2} \\] \$\$\nx\n\n'
+      '\\begin{align*}\n a &= 1 \\\\\n\\end{align*}\n'
+      '\\begin{minted}[x={]}]{py}\n\$ % \\x\n\\end{minted}\n'
+      '\\verb|%\$| \\url{a%b} \\(y\\) ~ #1\n',
+  'nginx':
+      '# c\nhttp {\n  server {\n    listen 80;\n    server_name ~^w\\.(.+)\$;\n'
+      '    location ~* \\.(png)\$ { expires 1h30m; }\n'
+      '    if (\$a ~ "x{2}") { return 301 \$scheme://\${host}/; }\n'
+      '    add_header X "two\n lines\\" \$v";\n'
+      '    content_by_lua_block {\n      local t = { a = "}" } -- }\n'
+      '      s = [[\n } ]]\n    }\n  }\n}\n',
+  'batch':
+      '@echo off\r\nsetlocal\n:: c\nREM c ^\n:top\nset "A=%~dp0" & set /a n+=1\n'
+      'if not exist "%A%" (echo no %1 !n! 100%%) else goto :eof\n'
+      'for /f "tokens=1,2" %%a in (\'dir /b\') do echo %%~nxa >nul 2>&1\n'
+      'echo a ^\n  rem not ^\n  b\ncall :top ^^\n',
 };
 
 const _unicodeChunks = <String>[
@@ -404,9 +422,9 @@ List<String> _libDartFiles() {
 }
 
 void main() {
-  test('registers all 63 built-in languages', () {
-    expect(languages.length, 63);
-    expect(LanguageRegistry.standard.all.length, 64);
+  test('registers all 66 built-in languages', () {
+    expect(languages.length, 66);
+    expect(LanguageRegistry.standard.all.length, 67);
     expect(
       {for (final l in languages) l.name},
       _samples.keys.toSet(),

@@ -98,6 +98,9 @@ void main() {
   final juliaText = repeatToLines(juliaChunk, _targetLines);
   final clojureText = repeatToLines(clojureChunk, _targetLines);
   final erlangText = repeatToLines(erlangChunk, _targetLines);
+  final latexText = repeatToLines(latexChunk, _targetLines);
+  final nginxText = repeatToLines(nginxChunk, _targetLines);
+  final batchText = repeatToLines(batchChunk, _targetLines);
   // No `*/` is left, so every line stays inside the comment.
   final unclosedText = '/*\n${dartText.replaceAll('*/', '* ')}';
 
@@ -214,6 +217,27 @@ void main() {
       _targetLines,
       erlangText.length,
       () => erlangLanguage.highlight(erlangText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
+    ),
+    _measure(
+      'latex batch highlight',
+      _targetLines,
+      latexText.length,
+      () => latexLanguage.highlight(latexText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
+    ),
+    _measure(
+      'nginx batch highlight',
+      _targetLines,
+      nginxText.length,
+      () => nginxLanguage.highlight(nginxText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
+    ),
+    _measure(
+      'batch (.bat) highlight',
+      _targetLines,
+      batchText.length,
+      () => batchLanguage.highlight(batchText).runCount,
       minLinesPerMs: _minGuardLinesPerMs,
     ),
     _measure(
