@@ -21,16 +21,18 @@ const kotlinLanguage = Language(
   name: 'kotlin',
   aliases: ['kt', 'kts'],
   extensions: ['kt', 'kts'],
+  interpreters: ['kotlin'],
   editing: EditingData.cStyle,
   lexer: _KotlinLexer(),
 );
 
 /// Groovy: single- and double-quoted strings, triple quotes, `$a.b`/`${code}`
-/// templates, annotations, and shebangs.
+/// templates, slashy and dollar-slashy strings, annotations, and shebangs.
 const groovyLanguage = Language(
   name: 'groovy',
   aliases: ['gradle', 'gvy'],
   extensions: ['groovy', 'gradle', 'gvy'],
+  interpreters: ['groovy'],
   editing: EditingData.cStyle,
   lexer: _GroovyLexer(),
 );
@@ -156,6 +158,7 @@ final class _GroovyLexer extends CFamilyLexer {
         annotations: true,
         shebang: true,
         dottedTemplates: true,
+        slashyStrings: true,
       );
 
   @override

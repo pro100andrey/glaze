@@ -16,8 +16,9 @@ const cLanguage = Language(
   lexer: _CLexer(),
 );
 
-/// C++: extends C with C++20/23 keywords, module extensions, `::` scopes,
-/// `[[attributes]]`, and `R"delim(...)delim"` multiline raw strings.
+/// C++: extends C with C++20/23 keywords, module directives and extensions,
+/// `::` scopes, `[[attributes]]`, and `R"delim(...)delim"` multiline raw
+/// strings.
 const cppLanguage = Language(
   name: 'cpp',
   aliases: ['c++', 'cxx', 'cc', 'hpp'],
@@ -118,6 +119,7 @@ final class _CppLexer extends CFamilyLexer {
         cppRawStrings: true,
         cppAttributes: true,
         scopes: true,
+        modules: true,
       );
 
   @override
