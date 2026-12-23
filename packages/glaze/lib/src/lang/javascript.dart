@@ -20,7 +20,7 @@ import '../kernel/word_table.dart';
 /// literals with balanced `${...}` interpolation, and JSX.
 const javascriptLanguage = Language(
   name: 'javascript',
-  aliases: ['js', 'jsx', 'mjs', 'cjs'],
+  aliases: ['js', 'jsx', 'mjs', 'cjs', 'node'],
   extensions: ['js', 'jsx', 'mjs', 'cjs'],
   interpreters: ['node', 'nodejs', 'deno', 'bun'],
   editing: backtickCEditing,
