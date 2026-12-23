@@ -2,7 +2,7 @@ name: glaze_flutter
 description: >-
   Syntax highlighting widgets for Flutter: code blocks, a virtualized code
   viewer, a code editor, streaming, search, diffs, and themes.
-version: 0.1.0
+version: 0.2.0
 repository: https://github.com/pro100andrey/glaze/tree/main/packages/glaze_flutter
 issue_tracker: https://github.com/pro100andrey/glaze/issues
 topics:
@@ -32,7 +32,7 @@ resolution: workspace
 dependencies:
   flutter:
     sdk: flutter
-  glaze: ^0.1.0
+  glaze: ^0.2.0
   material_ui: ^1.0.0
   theme_extensions_builder_annotation: ^7.5.0
 

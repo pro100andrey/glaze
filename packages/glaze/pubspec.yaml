@@ -3,7 +3,7 @@ description: >-
   Fast incremental syntax highlighting in pure Dart: 67 languages, no
   dependencies, no regular expressions. Works on the VM, AOT, JavaScript, and
   WebAssembly.
-version: 0.1.0
+version: 0.2.0
 repository: https://github.com/pro100andrey/glaze/tree/main/packages/glaze
 issue_tracker: https://github.com/pro100andrey/glaze/issues
 topics:
