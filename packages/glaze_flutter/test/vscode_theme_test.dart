@@ -430,6 +430,23 @@ void main() {
       );
     });
 
+    test('too many files inside each other are an error', () {
+      var asked = 0;
+      expect(
+        () => parseVsCodeTheme(
+          '{"include": "a/b.json"}',
+          resolveInclude: (_) {
+            asked++;
+            return '{"include": "a/b.json"}';
+          },
+        ),
+        _formatError(
+          allOf(contains('nest too deeply'), contains('a/a/b.json')),
+        ),
+      );
+      expect(asked, 32);
+    });
+
     test('two files may include the same one', () {
       final theme = parseVsCodeTheme(
         '{"include": "a.json", "tokenColors": "b.json"}',

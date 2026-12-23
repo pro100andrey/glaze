@@ -31,7 +31,8 @@ import 'token_styles.dart';
 /// one of the presets.
 ///
 /// Throws a [FormatException] if a file is not a JSON object, if a named file
-/// is not given or includes itself, and if `tokenColors` names a `.tmTheme`.
+/// is not given, includes itself, or is too deep, and if `tokenColors` names a
+/// `.tmTheme`.
 GlazeThemeData parseVsCodeTheme(
   String text, {
   String? Function(String path)? resolveInclude,
@@ -137,6 +138,8 @@ class _ThemeSource {
   Color? generalBackground;
   String? type;
 
+  static const _maxOpen = 32;
+
   /// The files being read, to find a cycle.
   final _open = <String>{};
 
@@ -180,6 +183,10 @@ class _ThemeSource {
     }
     if (!_open.add(normal)) {
       throw FormatException('Theme files include each other: $path');
+    }
+    // The names of one file may differ at each level and never repeat.
+    if (_open.length > _maxOpen) {
+      throw FormatException('Theme files nest too deeply: $path');
     }
     final text = resolve?.call(path);
     if (text == null) {
