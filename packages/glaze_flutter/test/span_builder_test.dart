@@ -51,7 +51,7 @@ void main() {
           backgroundColor: Color(0xFF111111),
         ),
       ),
-    ) as GlazeThemeData;
+    );
     final builder = GlazeSpanBuilder(theme);
     final snap = dartLanguage.highlight('static final');
     final span = builder.buildHighlightedLine(snap, 0);

@@ -234,6 +234,22 @@ void main() {
     });
   });
 
+  test('the generic language is never the answer', () {
+    const sources = [
+      'if x then y end // z',
+      '# a\nfoo("b")\n',
+      'function f() { return true; }',
+    ];
+    for (final source in sources) {
+      expect(detectLanguage(source)?.language, isNot(genericLanguage));
+      expect(
+        detectLanguage(source, candidates: [genericLanguage]),
+        isNull,
+      );
+    }
+    expect(languageHints, isNot(contains('generic')));
+  });
+
   test('the hints name built-in languages and are ASCII', () {
     for (final MapEntry(:key, :value) in languageHints.entries) {
       expect(LanguageRegistry.standard.byName(key)?.name, key);

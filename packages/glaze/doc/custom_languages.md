@@ -2,10 +2,50 @@
 
 The API for lexers is in `package:glaze/lexer.dart`.
 
+## A language described by data
+
+Most languages are words, comments, and strings. `DataLexer` takes them as data:
+
+```dart
+import 'package:glaze/lexer.dart';
+
+final demoLanguage = DataLexer(
+  words: {
+    TokenKind.keyword: ['let', 'show', 'if'],
+    TokenKind.type: ['int', 'text'],
+    TokenKind.constant: ['yes', 'no'],
+  },
+  lineComments: ['--'],
+  blockComments: [(open: '{-', close: '-}')],
+  strings: [const StringDelimiter("'")],
+).toLanguage(name: 'demo', extensions: ['demo']);
+
+void main() {
+  final code = demoLanguage.highlight("let x = 'hi' -- a\n{- b -} show size(x)");
+  for (var line = 0; line < code.lineCount; line++) {
+    print(code.runsOf(line).map((run) => run.kind.name));
+  }
+}
+```
+
+Numbers, operators, brackets, and calls such as `size(` need no data. The
+language also gets the `EditingData` of its markers. More data says that
+comments nest (`nestedComments`), that words match in any case (`caseless`),
+that names hold `-` or `$` (`wordCharacters`), what the escape character is
+(`escape`), and, for a `StringDelimiter`, its closing marker, and whether it
+goes over lines or is raw. Data that cannot work, such as an empty marker or a
+word with a blank, is refused with an `ArgumentError`.
+
+For code of a language that you do not know, there is `genericLanguage`.
+
+Go on to `CFamilyLexer` for a language with the comments, strings, and
+interpolation of C, and to `Lexer` for anything that data cannot say: here
+documents, keys, or a meaning that depends on the place.
+
 ## A language of the C family
 
-`CFamilyLexer` knows comments, strings, numbers, and operators. Give it words
-and turn on what your language has:
+`CFamilyLexer` knows C comments, strings, numbers, and operators. Give it words
+in a subclass and turn on what your language has:
 
 ```dart
 import 'package:glaze/lexer.dart';

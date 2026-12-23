@@ -299,10 +299,81 @@ void main() {
   test('GlazeThemeData supports copyWith and equality', () {
     final updated = GlazeThemes.oneDark.copyWith(
       backgroundColor: const Color(0xFF000000),
-    ) as GlazeThemeData;
+    );
     expect(updated.backgroundColor, const Color(0xFF000000));
     expect(updated, isNot(equals(GlazeThemes.oneDark)));
     expect(updated.tokens, equals(GlazeThemes.oneDark.tokens));
+  });
+
+  test('copyWith replaces each value and keeps the others', () {
+    const from = GlazeThemes.oneDark;
+    const to = GlazeThemes.githubLight;
+    expect(from.copyWith(), from);
+    expect(
+      from.copyWith(
+        brightness: to.brightness,
+        textStyle: to.textStyle,
+        backgroundColor: to.backgroundColor,
+        tokens: to.tokens,
+        gutter: to.gutter,
+        overlays: to.overlays,
+        block: to.block,
+        rainbowBrackets: GlazeBracketPalette.light,
+      ),
+      to.withRainbowBrackets(GlazeBracketPalette.light),
+    );
+  });
+
+  test('the font of a preset changes as the doc comment says', () {
+    const base = GlazeThemes.oneDark;
+    const font = TextStyle(fontFamily: 'JetBrains Mono', fontSize: 14);
+    final theme = base.copyWith(
+      textStyle: base.textStyle.merge(font),
+      gutter: base.gutter.copyWith(
+        textStyle: base.gutter.textStyle.merge(font),
+        activeTextStyle: base.gutter.activeTextStyle.merge(font),
+      ),
+    );
+    for (final (style, was) in [
+      (theme.textStyle, base.textStyle),
+      (theme.gutter.textStyle, base.gutter.textStyle),
+      (theme.gutter.activeTextStyle, base.gutter.activeTextStyle),
+    ]) {
+      expect(style.fontFamily, 'JetBrains Mono');
+      expect(style.fontSize, 14);
+      expect(style.color, was.color);
+    }
+  });
+
+  testWidgets('a copy of a theme goes where a theme goes', (tester) async {
+    const black = Color(0xFF000000);
+    late GlazeThemeData resolved;
+    final ThemeExtension<GlazeThemeData> extension = GlazeThemes.oneDark
+        .copyWith(backgroundColor: black);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark().copyWith(extensions: [extension]),
+        home: GlazeTheme(
+          data: GlazeThemes.oneDark.copyWith(backgroundColor: black),
+          child: Column(
+            children: [
+              GlazeCodeBlock(
+                code: 'a',
+                theme: GlazeThemes.oneDark.copyWith(backgroundColor: black),
+              ),
+              Builder(
+                builder: (context) {
+                  resolved = context.glazeTheme;
+                  return const SizedBox.shrink();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(resolved.backgroundColor, black);
   });
 
   test('withRainbowBrackets and withoutRainbowBrackets update palette', () {

@@ -13,3 +13,4 @@ export 'src/kernel/state_table.dart';
 export 'src/kernel/token.dart';
 export 'src/kernel/word_table.dart';
 export 'src/lang/c_family.dart';
+export 'src/lang/data_lexer.dart';

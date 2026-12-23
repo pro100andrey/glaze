@@ -182,6 +182,47 @@ class GlazeThemeData extends ThemeExtension<GlazeThemeData>
   /// Optional palette enabling depth-based rainbow bracket coloring.
   final GlazeBracketPalette? rainbowBrackets;
 
+  /// Returns a copy of this theme with the given values replaced. A `null`
+  /// keeps the current value; see [withoutRainbowBrackets] to remove the
+  /// palette.
+  ///
+  /// The code and the line numbers have their own styles. To change the font
+  /// of a theme, change both:
+  ///
+  /// ```dart
+  /// const base = GlazeThemes.oneDark;
+  /// const font = TextStyle(fontFamily: 'JetBrains Mono', fontSize: 14);
+  /// final theme = base.copyWith(
+  ///   textStyle: base.textStyle.merge(font),
+  ///   gutter: base.gutter.copyWith(
+  ///     textStyle: base.gutter.textStyle.merge(font),
+  ///     activeTextStyle: base.gutter.activeTextStyle.merge(font),
+  ///   ),
+  /// );
+  /// ```
+  @override
+  GlazeThemeData copyWith({
+    Brightness? brightness,
+    TextStyle? textStyle,
+    Color? backgroundColor,
+    GlazeTokenStyles? tokens,
+    GlazeGutterTheme? gutter,
+    GlazeOverlayTheme? overlays,
+    GlazeBlockTheme? block,
+    GlazeBracketPalette? rainbowBrackets,
+  }) =>
+      // The generated method is declared to return the supertype.
+      super.copyWith(
+        brightness: brightness,
+        textStyle: textStyle,
+        backgroundColor: backgroundColor,
+        tokens: tokens,
+        gutter: gutter,
+        overlays: overlays,
+        block: block,
+        rainbowBrackets: rainbowBrackets,
+      ) as GlazeThemeData;
+
   /// Returns a copy of this theme with [rainbowBrackets] replaced by
   /// [palette], allowing `null` to disable rainbow bracket coloring.
   GlazeThemeData withRainbowBrackets(GlazeBracketPalette? palette) =>
