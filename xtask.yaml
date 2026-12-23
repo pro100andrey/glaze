@@ -66,3 +66,9 @@ tasks:
     desc: publish packages/glaze to pub.dev using xtask_kit
     needs: [validate, format, analyze, test-glaze]
     do: publish-glaze
+
+  # After publish-glaze when both have a new version: it depends on glaze.
+  publish-flutter:
+    desc: publish packages/glaze_flutter to pub.dev using xtask_kit
+    needs: [validate, format, analyze, test-flutter]
+    do: publish-flutter

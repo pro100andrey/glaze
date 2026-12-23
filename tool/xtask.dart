@@ -14,6 +14,12 @@ Future<void> main(List<String> args) async {
       'publish-glaze': pubPublish(
         const PubPackage('packages/glaze', alreadyServed: AlreadyServed.skip),
       ),
+      'publish-flutter': pubPublish(
+        const PubPackage(
+          'packages/glaze_flutter',
+          alreadyServed: AlreadyServed.skip,
+        ),
+      ),
     },
   );
 }
