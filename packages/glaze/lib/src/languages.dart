@@ -6,6 +6,7 @@ import 'kernel/registry.dart';
 import 'lang/assembly.dart';
 import 'lang/bash.dart';
 import 'lang/c.dart';
+import 'lang/clojure.dart';
 import 'lang/cmake.dart';
 import 'lang/csharp.dart';
 import 'lang/css.dart';
@@ -13,6 +14,7 @@ import 'lang/dart.dart';
 import 'lang/diff.dart';
 import 'lang/dockerfile.dart';
 import 'lang/elixir.dart';
+import 'lang/erlang.dart';
 import 'lang/gitignore.dart';
 import 'lang/go.dart';
 import 'lang/gomod.dart';
@@ -24,6 +26,7 @@ import 'lang/http.dart';
 import 'lang/ini.dart';
 import 'lang/javascript.dart';
 import 'lang/json.dart';
+import 'lang/julia.dart';
 import 'lang/justfile.dart';
 import 'lang/jvm.dart';
 import 'lang/linker_script.dart';
@@ -46,6 +49,7 @@ import 'lang/rust.dart';
 import 'lang/scala.dart';
 import 'lang/sfc.dart';
 import 'lang/shaders.dart';
+import 'lang/solidity.dart';
 import 'lang/sql.dart';
 import 'lang/swift.dart';
 import 'lang/toml.dart';
@@ -55,6 +59,7 @@ import 'lang/zig.dart';
 export 'lang/assembly.dart';
 export 'lang/bash.dart';
 export 'lang/c.dart';
+export 'lang/clojure.dart';
 export 'lang/cmake.dart';
 export 'lang/csharp.dart';
 export 'lang/css.dart';
@@ -62,6 +67,7 @@ export 'lang/dart.dart';
 export 'lang/diff.dart';
 export 'lang/dockerfile.dart';
 export 'lang/elixir.dart';
+export 'lang/erlang.dart';
 export 'lang/gitignore.dart';
 export 'lang/go.dart';
 export 'lang/gomod.dart';
@@ -73,6 +79,7 @@ export 'lang/http.dart';
 export 'lang/ini.dart';
 export 'lang/javascript.dart';
 export 'lang/json.dart';
+export 'lang/julia.dart';
 export 'lang/justfile.dart';
 export 'lang/jvm.dart';
 export 'lang/linker_script.dart';
@@ -95,13 +102,14 @@ export 'lang/rust.dart';
 export 'lang/scala.dart';
 export 'lang/sfc.dart';
 export 'lang/shaders.dart';
+export 'lang/solidity.dart';
 export 'lang/sql.dart';
 export 'lang/swift.dart';
 export 'lang/toml.dart';
 export 'lang/yaml.dart';
 export 'lang/zig.dart';
 
-/// All 59 built-in languages installed in [LanguageRegistry.standard].
+/// All 63 built-in languages installed in [LanguageRegistry.standard].
 const List<Language> languages = [
   cLanguage,
   cppLanguage,
@@ -162,4 +170,8 @@ const List<Language> languages = [
   httpLanguage,
   logLanguage,
   gitignoreLanguage,
+  solidityLanguage,
+  juliaLanguage,
+  clojureLanguage,
+  erlangLanguage,
 ];

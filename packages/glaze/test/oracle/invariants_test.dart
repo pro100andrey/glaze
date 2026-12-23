@@ -1,5 +1,5 @@
 /// Comprehensive invariants, fuzzing, static audits, and cross-mode
-/// equivalence tests covering all 59 built-in languages.
+/// equivalence tests covering all 63 built-in languages.
 @TestOn('vm')
 library;
 
@@ -184,6 +184,25 @@ const _samples = <String, String>{
   'gitignore':
       '# Build output\nbuild/\n!keep.log\n**/*.dart\n[a-z]*.tmp\n'
       '*.sh text eol=lf\n*.dart @org/team\n',
+  'solidity':
+      '// SPDX\npragma solidity ^0.8.24;\n/** Docs\n * more\n */\n'
+      '/// @title T\ncontract A {\n  /* block\n  */\n'
+      '  bytes b = hex"dead";\n  string s = unicode\'é\';\n'
+      '  uint256 x = 1 ether;\n}\n',
+  'julia':
+      '#= a #= b =#\nc =#\n"""\nDoc \$x\n"""\n'
+      'f(a) = "v=\$(g(a,\n  "in \$(h(\'(\')) #= )\n =# end"))\n'
+      'tail"\nc = `ls\n\$d`\nr"raw\n\$"; s = """\n\\\$(1)\n"""\n'
+      "x = a' * :sym + @time [1:end] ≤ 2im\n",
+  'clojure':
+      '#!/usr/bin/env bb\n(ns a.b)\n(defn f\n  "Doc\n  more \\" "\n'
+      '  [x] #"re\ngex" \\( \\newline)\n#_(a {:b "c\n)"} ; )\n  [d])\n'
+      '#_\n"gone\ntoo"\n#_\n\nkept ::k/v \'x `(~y ~@z) @w ##Inf\n',
+  'erlang':
+      '#!/usr/bin/env escript\n%% @doc Doc\n%% more\n-module(m).\n'
+      '-doc """\nText "q"\n""".\nf(\$a, \$\\n, \'Q a\') -> "two\n'
+      'lines ~p", <<"b">>, 16#FF, ?M, #r{};\n'
+      's() -> """\n  x\n  """.\n',
 };
 
 const _unicodeChunks = <String>[
@@ -385,9 +404,9 @@ List<String> _libDartFiles() {
 }
 
 void main() {
-  test('registers all 59 built-in languages', () {
-    expect(languages.length, 59);
-    expect(LanguageRegistry.standard.all.length, 60);
+  test('registers all 63 built-in languages', () {
+    expect(languages.length, 63);
+    expect(LanguageRegistry.standard.all.length, 64);
     expect(
       {for (final l in languages) l.name},
       _samples.keys.toSet(),
