@@ -7,10 +7,14 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../span/span_builder.dart';
 import 'glaze_selection_controller.dart';
 
 /// Paints selection highlight behind one code line and maps pointer positions
 /// to UTF-16 column offsets for [GlazeSelectionController].
+///
+/// Columns are those of the source text. Where [child] shows the tabs of the
+/// line as spaces, [text] and [tabSize] say how to get from one to the other.
 final class GlazeSelectableLine extends SingleChildRenderObjectWidget {
   /// Creates a selectable line wrapper for [line].
   const GlazeSelectableLine({
@@ -19,6 +23,8 @@ final class GlazeSelectableLine extends SingleChildRenderObjectWidget {
     required this.lineLength,
     required this.selectionColor,
     required super.child,
+    this.text,
+    this.tabSize = 0,
     super.key,
   });
 
@@ -28,22 +34,43 @@ final class GlazeSelectableLine extends SingleChildRenderObjectWidget {
   /// Zero-based line index.
   final int line;
 
-  /// Line text length in UTF-16 code units.
+  /// Line text length in UTF-16 code units, of the source text.
   final int lineLength;
+
+  /// Source text of the line. It is read only with a [tabSize] above 0.
+  final String? text;
+
+  /// Tab size [child] is drawn with, that of its [GlazeSpanBuilder]; 0 or less
+  /// where it shows tabs as they are.
+  final int tabSize;
 
   /// Background color painted for selected ranges.
   final Color selectionColor;
 
   @override
   RenderGlazeSelectableLine createRenderObject(BuildContext context) =>
-      RenderGlazeSelectableLine(controller, line, lineLength, selectionColor);
+      RenderGlazeSelectableLine(
+        controller,
+        line,
+        lineLength,
+        selectionColor,
+        text: text,
+        tabSize: tabSize,
+      );
 
   @override
   void updateRenderObject(
     BuildContext context,
     RenderGlazeSelectableLine renderObject,
   ) {
-    renderObject.update(controller, line, lineLength, selectionColor);
+    renderObject.update(
+      controller,
+      line,
+      lineLength,
+      selectionColor,
+      text: text,
+      tabSize: tabSize,
+    );
   }
 }
 
@@ -55,13 +82,19 @@ final class RenderGlazeSelectableLine extends RenderProxyBox
     this._controller,
     this._line,
     this._lineLength,
-    this._selectionColor,
-  );
+    this._selectionColor, {
+    String? text,
+    int tabSize = 0,
+  }) : _tabbedText = tabSize > 0 ? text : null,
+       _tabSize = tabSize;
 
   GlazeSelectionController _controller;
   int _line;
   int _lineLength;
   Color _selectionColor;
+  // Null unless the columns of the paragraph may differ from the source.
+  String? _tabbedText;
+  int _tabSize;
   RenderParagraph? _cachedParagraph;
   var _paragraphSearched = false;
   final _selectionPaint = Paint();
@@ -79,8 +112,11 @@ final class RenderGlazeSelectableLine extends RenderProxyBox
     GlazeSelectionController controller,
     int line,
     int lineLength,
-    Color selectionColor,
-  ) {
+    Color selectionColor, {
+    String? text,
+    int tabSize = 0,
+  }) {
+    final tabbedText = tabSize > 0 ? text : null;
     final movedController = !identical(_controller, controller);
     if (movedController && attached) {
       _controller.detachRow(this);
@@ -89,7 +125,11 @@ final class RenderGlazeSelectableLine extends RenderProxyBox
         movedController ||
         _line != line ||
         _lineLength != lineLength ||
-        _selectionColor != selectionColor;
+        _selectionColor != selectionColor ||
+        _tabbedText != tabbedText ||
+        _tabSize != tabSize;
+    _tabbedText = tabbedText;
+    _tabSize = tabSize;
     _controller = controller;
     _line = line;
     _lineLength = lineLength;
@@ -158,14 +198,56 @@ final class RenderGlazeSelectableLine extends RenderProxyBox
     return found;
   }
 
-  /// Resolves global pointer offset [global] to a clamped UTF-16 column.
-  int columnAt(Offset global) {
+  /// Resolves global pointer offset [global] to a clamped UTF-16 column of the
+  /// source text.
+  ///
+  /// A point inside the spaces of a tab goes to the nearer side of the tab, or,
+  /// with [word], to the column of the tab, where its word begins.
+  int columnAt(Offset global, {bool word = false}) {
     final paragraph = _paragraph();
     if (paragraph == null) {
       return 0;
     }
     final local = paragraph.globalToLocal(global);
-    return paragraph.getPositionForOffset(local).offset.clamp(0, _lineLength);
+    var column = paragraph.getPositionForOffset(local).offset;
+    if (_tabbedText case final text?) {
+      column = _sourceColumn(paragraph, text, column, local, word: word);
+    }
+    return column.clamp(0, _lineLength);
+  }
+
+  int _sourceColumn(
+    RenderParagraph paragraph,
+    String text,
+    int drawn,
+    Offset local, {
+    required bool word,
+  }) {
+    final stops = GlazeTabStops(_tabSize);
+    // Inside a tab this is the column after it.
+    final after = stops.textColumn(text, drawn);
+    if (after == 0 ||
+        text.codeUnitAt(after - 1) != 0x09 ||
+        stops.drawnColumn(text, after) <= drawn) {
+      return after;
+    }
+    if (word) {
+      return after - 1;
+    }
+    Offset caret(int column) => paragraph.getOffsetForCaret(
+      TextPosition(offset: stops.drawnColumn(text, column)),
+      Rect.zero,
+    );
+    // Carets on one line differ in dx only; a wrap may part them.
+    final toLeft = (local - caret(after - 1)).distanceSquared;
+    return toLeft < (local - caret(after)).distanceSquared ? after - 1 : after;
+  }
+
+  int _drawnColumn(int column) {
+    final text = _tabbedText;
+    return text == null
+        ? column
+        : GlazeTabStops(_tabSize).drawnColumn(text, column);
   }
 
   @override
@@ -181,7 +263,10 @@ final class RenderGlazeSelectableLine extends RenderProxyBox
             paragraph.localToGlobal(Offset.zero) - localToGlobal(Offset.zero);
         if (textEnd > textStart) {
           final boxes = paragraph.getBoxesForSelection(
-            TextSelection(baseOffset: textStart, extentOffset: textEnd),
+            TextSelection(
+              baseOffset: _drawnColumn(textStart),
+              extentOffset: _drawnColumn(textEnd),
+            ),
           );
           for (final box in boxes) {
             context.canvas.drawRect(
@@ -192,7 +277,7 @@ final class RenderGlazeSelectableLine extends RenderProxyBox
         }
         if (range.end > _lineLength) {
           final endOffset = paragraph.getOffsetForCaret(
-            TextPosition(offset: _lineLength),
+            TextPosition(offset: _drawnColumn(_lineLength)),
             Rect.zero,
           );
           context.canvas.drawRect(

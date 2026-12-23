@@ -26,6 +26,7 @@ final class GlazeText extends StatefulWidget {
     this.overflow = TextOverflow.clip,
     this.bridgeSpaces = true,
     this.rainbowBrackets,
+    this.tabSize = 0,
     super.key,
   });
 
@@ -65,6 +66,13 @@ final class GlazeText extends StatefulWidget {
   /// Optional override enabling or disabling rainbow bracket coloring.
   final bool? rainbowBrackets;
 
+  /// Columns from one tab stop to the next; 0 or less, the default, hands tabs
+  /// to the paragraph as they are.
+  ///
+  /// A selection made with an enclosing `SelectionArea` copies what is drawn:
+  /// with a tab size it has spaces where [code] has tabs.
+  final int tabSize;
+
   @override
   State<GlazeText> createState() => _GlazeTextState();
 }
@@ -79,6 +87,7 @@ class _GlazeTextState extends State<GlazeText> {
   LanguageRegistry? _cachedRegistry;
   bool? _cachedBridge;
   bool? _cachedBrackets;
+  int? _cachedTabSize;
 
   @override
   Widget build(BuildContext context) {
@@ -100,9 +109,16 @@ class _GlazeTextState extends State<GlazeText> {
         _cachedTheme != effectiveTheme ||
         _cachedStyle != effectiveStyle ||
         _cachedBridge != widget.bridgeSpaces ||
-        _cachedBrackets != widget.rainbowBrackets) {
-      final builder = (_builder ??= GlazeSpanBuilder(effectiveTheme))
-        ..updateTheme(effectiveTheme);
+        _cachedBrackets != widget.rainbowBrackets ||
+        _cachedTabSize != widget.tabSize) {
+      var builder = _builder;
+      if (builder == null || builder.tabSize != widget.tabSize) {
+        builder = _builder = GlazeSpanBuilder(
+          effectiveTheme,
+          tabSize: widget.tabSize,
+        );
+      }
+      builder.updateTheme(effectiveTheme);
       final highlighted = resolvedLanguage.highlight(
         widget.code,
         registry: widget.registry,
@@ -120,6 +136,7 @@ class _GlazeTextState extends State<GlazeText> {
       _cachedStyle = effectiveStyle;
       _cachedBridge = widget.bridgeSpaces;
       _cachedBrackets = widget.rainbowBrackets;
+      _cachedTabSize = widget.tabSize;
     }
 
     return Text.rich(

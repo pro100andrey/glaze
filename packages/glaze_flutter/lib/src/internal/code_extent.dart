@@ -3,9 +3,14 @@ library;
 
 import 'package:flutter/widgets.dart';
 
+import '../span/span_builder.dart';
+
 /// Tracks the widest lines of a source: the longest ASCII line in columns, and
 /// the non-ASCII line with the largest estimated width, which is measured.
 final class CodeExtent {
+  /// Tab size the lines are drawn with; a [rescan] follows a change.
+  var tabSize = 0;
+  int? _measuredTabSize;
   var _ascii = 0;
   var _asciiLine = -1;
   var _wide = 0;
@@ -69,19 +74,25 @@ final class CodeExtent {
     bool Function(int line) isAscii,
     String Function(int line) textOf,
   ) {
+    final stops = GlazeTabStops(tabSize);
+    // A code unit is at most two columns wide, and a tab at most its size.
+    final most = tabSize > 1 ? tabSize : 1;
+    final mostWide = tabSize > 2 ? tabSize : 2;
     for (var i = from; i < to; i++) {
-      final length = lengthOf(i);
-      // A code unit is at most two columns wide.
-      if (length <= _ascii && length * 2 <= _wide) {
+      var length = lengthOf(i);
+      if (length * most <= _ascii && length * mostWide <= _wide) {
         continue;
       }
       if (isAscii(i)) {
+        if (tabSize > 0) {
+          length = stops.drawnLength(textOf(i));
+        }
         if (length > _ascii) {
           _ascii = length;
           _asciiLine = i;
         }
       } else {
-        final columns = _columns(textOf(i));
+        final columns = _columns(stops.drawnText(textOf(i)));
         if (columns > _wide) {
           _wide = columns;
           _wideLine = i;
@@ -106,11 +117,17 @@ final class CodeExtent {
     final text = textOf(_wideLine);
     if (text != _measuredText ||
         style != _measuredStyle ||
-        scaler != _measuredScaler) {
+        scaler != _measuredScaler ||
+        tabSize != _measuredTabSize) {
       _measuredText = text;
       _measuredStyle = style;
       _measuredScaler = scaler;
-      _measuredWidth = measureCodeWidth(text, style, scaler);
+      _measuredTabSize = tabSize;
+      _measuredWidth = measureCodeWidth(
+        GlazeTabStops(tabSize).drawnText(text),
+        style,
+        scaler,
+      );
     }
     return _measuredWidth > plain ? _measuredWidth : plain;
   }
