@@ -103,9 +103,17 @@ void main() {
       expect(indented('a|', indent: '\t'), 'a\t|');
     });
 
+    test('inserts spaces up to the next tab stop only', () {
+      expect(indented('a|'), 'a |');
+      expect(indented('x\nabc|', indent: '    '), 'x\nabc |');
+      expect(indented('abcd|', indent: '    '), 'abcd    |');
+      // A tab advances to a stop of its own.
+      expect(indented('a\tb|', indent: '    '), 'a\tb   |');
+    });
+
     test('replaces a selection inside one line', () {
-      expect(indented('a[bc]d\ne'), 'a  |d\ne');
-      expect(indented('a]bc[d'), 'a  |d');
+      expect(indented('a[bc]d\ne'), 'a |d\ne');
+      expect(indented('a]bc[d'), 'a |d');
     });
 
     test('indents each line of a selection that is not empty', () {
@@ -127,7 +135,7 @@ void main() {
             selection: TextSelection.collapsed(offset: 2),
           ),
         ).text,
-        'a  \r\nb',
+        'a \r\nb',
       );
     });
   });
