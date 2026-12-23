@@ -1,17 +1,17 @@
 /// Adaptive synchronous-or-isolate batch highlighting and search helpers.
 library;
 
-import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:glaze/glaze.dart';
 
+import '../internal/background.dart'
+    if (dart.library.io) '../internal/background_isolate.dart';
 import '../span/language_spec.dart';
 import 'glaze_search_controller.dart';
 
 /// Highlights inputs synchronously below a byte/code-unit threshold and
-/// offloads larger inputs to a background isolate via [Isolate.run].
+/// offloads larger inputs to a background isolate via `Isolate.run`.
 ///
 /// The web has no isolates, so there every helper runs synchronously whatever
 /// the thresholds say.
@@ -21,7 +21,7 @@ abstract final class GlazeIsolate {
   /// highlighting runs in a background isolate.
   static const defaultSyncThreshold = 12288;
 
-  /// Highlights [source] in [language], running in [Isolate.run] when
+  /// Highlights [source] in [language], running in `Isolate.run` when
   /// `source.length >= syncThreshold`.
   static Future<Highlighted> highlight(
     Language language,
@@ -29,10 +29,12 @@ abstract final class GlazeIsolate {
     LanguageRegistry? registry,
     int syncThreshold = defaultSyncThreshold,
   }) {
-    if (kIsWeb || source.length < syncThreshold) {
+    if (!hasBackground || source.length < syncThreshold) {
       return Future.value(language.highlight(source, registry: registry));
     }
-    return Isolate.run(() => language.highlight(source, registry: registry));
+    return runInBackground(
+      () => language.highlight(source, registry: registry),
+    );
   }
 
   /// Resolves the language from [language], [fence], [path], or lazy shebang
@@ -61,17 +63,19 @@ abstract final class GlazeIsolate {
   }
 
   /// Highlights UTF-8 [bytes] in [language] without decoding pure-ASCII input,
-  /// running in [Isolate.run] when `bytes.length >= syncThreshold`.
+  /// running in `Isolate.run` when `bytes.length >= syncThreshold`.
   static Future<Highlighted> highlightUtf8(
     Language language,
     Uint8List bytes, {
     LanguageRegistry? registry,
     int syncThreshold = defaultSyncThreshold,
   }) {
-    if (kIsWeb || bytes.length < syncThreshold) {
+    if (!hasBackground || bytes.length < syncThreshold) {
       return Future.value(language.highlightUtf8(bytes, registry: registry));
     }
-    return Isolate.run(() => language.highlightUtf8(bytes, registry: registry));
+    return runInBackground(
+      () => language.highlightUtf8(bytes, registry: registry),
+    );
   }
 
   /// Resolves the language from [language], [fence], [path], or lazy ASCII
@@ -108,7 +112,7 @@ abstract final class GlazeIsolate {
     int maxMatches = GlazeSearchController.defaultMaxMatches,
     int syncLineThreshold = 4096,
   }) {
-    if (kIsWeb || highlighted.lineCount < syncLineThreshold) {
+    if (!hasBackground || highlighted.lineCount < syncLineThreshold) {
       return Future.value(
         searchHighlightedSnapshot(
           highlighted,
@@ -118,7 +122,7 @@ abstract final class GlazeIsolate {
         ),
       );
     }
-    return Isolate.run(
+    return runInBackground(
       () => searchHighlightedSnapshot(
         highlighted,
         query,

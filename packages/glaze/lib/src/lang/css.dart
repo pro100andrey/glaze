@@ -241,7 +241,10 @@ final class _Line {
     } else if (c == chOpenBracket) {
       s.emitLength(TokenKind.punctuation, 1);
       s.emit(TokenKind.attribute, _scanNamePart(s, s.pos));
-      s.emit(TokenKind.operator, s.scanUntil2(chCloseBracket, chQuote));
+      s.emit(
+        TokenKind.operator,
+        s.scanUntil3(chCloseBracket, chQuote, chDoubleQuote),
+      );
       if (!s.atEnd && s.current != chCloseBracket) {
         _string();
       }

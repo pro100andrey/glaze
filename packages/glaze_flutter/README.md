@@ -1,141 +1,165 @@
 # glaze_flutter
 
-High-performance Flutter widgets, `TextSpan` builders, editing and streaming
-controllers, virtualized code views, and `ThemeExtension` themes built on top
-of [`glaze`](../glaze/README.md).
+Code blocks, a virtualized code viewer, a highlighting `TextField` controller,
+search, and themes for Flutter, built on [`glaze`][glaze]: 59 languages, pure
+Dart, no regular expressions.
 
-## Architecture (4 Layers)
+![Code viewer with search and bracket colors](doc/images/code_view.png)
 
-1. **Themes (`theme_extensions_builder`)** — `GlazeThemeData`
-   (`ThemeExtension`), `GlazeTokenStyles` (all 31 `TokenKind`s -> `Expando`-cached
-   O(1) `TokenTable<TextStyle?>`), `GlazeGutterTheme`, `GlazeOverlayTheme`,
-   `GlazeBlockTheme`, `GlazeBracketPalette`, `GlazeTheme` (honors
-   `MediaQuery.maybePlatformBrightnessOf` without requiring `MaterialApp`), and
-   synchronous `const` presets (`GlazeThemes.dark`, `light`, `oneDark`,
-   `githubDark`, `githubLight`, `vsCodeDark`, `vsCodeLight`).
-2. **Span builder & overlays** — `GlazeSpanBuilder` with zero-closure static
-   `LineRunVisitor`, plain-line fast path, adjacent coalescing, foreground-only
-   ASCII space bridging, cached rainbow-bracket `TextStyle` table with
-   zero-`String` `advanceHighlightedBracketDepth` /
-   `advanceHighlighterBracketDepth`, horizontal `[startCol, endCol)` clipping,
-   and single-pass priority `GlazeLineOverlay` merging.
-3. **Controllers** — `GlazeIsolate` (adaptive sync/`Isolate.run` for `String`,
-   `Uint8List`, `highlightAuto`, `highlightUtf8Auto`, and `searchHighlighted`),
-   `GlazeStreamController` (prefix fast-path chunk streaming),
-   `GlazeEditingController` (minimal UTF-16 diff over `EditableSourceDocument`,
-   per-line and O(1) root `TextSpan` memoization across caret moves,
-   `searchController` / `overlaysForLine` integration, frame-budgeted
-   `catchUp`, non-polluting IME composing underline), and zero-`RegExp`
-   `GlazeSearchController` (zero-`String` ASCII scanning plus `setQueryAsync`
-   isolate offload).
-4. **Widgets & render primitives** — `GlazeText`, `GlazeCodeBlock` (isolated
-   horizontal scroll, O(1)-per-append incremental stream caching, header with
-   vector Copy icon, optional line numbers), `GlazeCodeView` / `SliverGlazeCode`
-   (virtualized 100,000+ line rendering with `.highlighted`, `.highlighter`,
-   `.stream`, and `.utf8` named constructors, `GlazeLineDecoration` diff
-   fills/dual line numbers/marks, `RawScrollbar`, and adaptive
-   `SelectionArea` / `SelectableRegion` / plain fallback without `MaterialApp`
-   or `Overlay`), `GlazeCodeViewController`, `GlazeLine`, `GlazeGutter` /
-   `GlazeGutterGlyphs`, `GlazeHorizontalShift`, and `GlazeVirtualSelectable` /
-   `GlazeSelectionController`. Low-level `RenderGlaze*` classes live in
-   `package:glaze_flutter/rendering.dart`.
+- **Large files.** `GlazeCodeView` builds and highlights visible lines only, so
+  100,000 lines scroll like 100.
+- **Live text.** Typing and streamed answers re-highlight only what changed.
+- **Search.** Matches in the text, next and previous, scroll to match.
+- **Diffs.** Line colors, two columns of line numbers, and `+` / `−` marks.
+- **Themes.** Seven presets, or yours as a `ThemeExtension`.
+- **All platforms.** Android, iOS, web, Windows, macOS, and Linux.
 
-## Quick Start
+## Getting started
+
+```console
+flutter pub add glaze_flutter
+```
+
+```dart
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+const block = GlazeCodeBlock(
+  code: 'fn main() {\n    println!("hi");\n}',
+  fence: 'rust',
+);
+```
+
+![Code blocks in four languages and themes](doc/images/code_blocks.png)
+
+| To show | Use |
+| --- | --- |
+| a short snippet in text | `GlazeText` |
+| a framed block with a copy button | `GlazeCodeBlock` |
+| a whole file | `GlazeCodeView`, or `SliverGlazeCode` in your scroll view |
+| a text field with highlighting | `GlazeEditingController` |
+| text that arrives in chunks | `GlazeStreamController` |
+
+Every widget takes a `language`, a file `path`, or a Markdown `fence` name.
+
+## View a file
+
+```dart
+import 'package:flutter/widgets.dart';
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+Widget viewer(String source) =>
+    GlazeCodeView(code: source, path: 'lib/main.dart', softWrap: true);
+```
+
+To keep highlighting of a large file off the UI thread, make the snapshot with
+`GlazeIsolate` and pass it to `GlazeCodeView.highlighted`:
+
+```dart
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+Future<Highlighted> load(String source) =>
+    GlazeIsolate.highlight(dartLanguage, source);
+```
+
+## Search
+
+Attach the search controller to what the view shows, then set a query:
+
+```dart
+import 'package:flutter/widgets.dart';
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+final code = dartLanguage.highlight('final a = 1;\nfinal b = a;');
+final search = GlazeSearchController()..attachHighlighted(code);
+
+Widget searchable() =>
+    GlazeCodeView.highlighted(code, searchController: search);
+
+void find() => search
+  ..setQuery('a')
+  ..next(); // Scrolls to the match.
+```
+
+## Edit
+
+`GlazeEditingController` is a `TextEditingController`, so any `TextField` works:
 
 ```dart
 import 'package:glaze_flutter/glaze_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
-// 1. Memoized inline snippet (works with or without MaterialApp theme setup).
-const snippet = GlazeText('final x = 42;', fence: 'dart');
-
-// 2. Framed Markdown code block with Copy button and optional line numbers.
-const block = GlazeCodeBlock(
-  code: 'fn main() {\n    println!("hi");\n}',
-  fence: 'rust',
-  showLineNumbers: true,
-);
-
-// 3. Virtualized code viewer for 100,000+ lines with search and selection.
-Widget viewer(Highlighted snapshot, GlazeSearchController search) =>
-    GlazeCodeView.highlighted(snapshot, searchController: search);
-
-// 4. Drop-in syntax-highlighted TextField controller.
 final controller = GlazeEditingController(
   text: 'final greeting = "hi";',
   language: dartLanguage,
 );
+
+Widget editor() => TextField(controller: controller, maxLines: null);
 ```
 
-## Behaviour Notes
+## Stream
 
-- Code surfaces are always laid out left to right, also under an RTL
-  `Directionality`. Header labels follow the ambient direction.
-- On the web there are no isolates: `GlazeIsolate` and
-  `GlazeSearchController.setQueryAsync` run synchronously there.
-- `GlazeCodeView` scrolls to the active search match when it mounts, and again
-  on every `next`, `previous`, or `selectMatch`, even if the match is the same
-  (`GlazeSearchController.revealGeneration`).
-- `GlazeEditingController` re-runs a non-empty search query after each text
-  change.
-- With `softWrap`, `GlazeCodeViewController` uses the measured row heights.
-  `scrollToLine` to an unbuilt line may take a few frames to settle.
-- Background work (checkpoint and bracket catch-up) schedules its own frames,
-  stays within a per-frame budget, and stops when done.
-
-## Diff & Line Decorations
+For text that grows, such as the answer of a language model:
 
 ```dart
-Widget diffViewer(
-  Highlighted snapshot,
-  GlazeCodeViewController controller,
-) => GlazeCodeView.highlighted(
-  snapshot,
-  controller: controller,
+import 'package:flutter/widgets.dart';
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+final stream = GlazeStreamController(fence: 'python');
+
+Widget answer() => GlazeCodeBlock(streamController: stream);
+
+void onChunk(String chunk) => stream.append(chunk);
+```
+
+## Show a diff
+
+![A diff with two columns of line numbers](doc/images/diff.png)
+
+```dart
+import 'package:flutter/widgets.dart';
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+Widget diff(Highlighted code) => GlazeCodeView.highlighted(
+  code,
   dualLineNumbers: true,
   showDiffMarks: true,
-  lineDecorationOf: (line) => line == 1
-      ? const GlazeLineDecoration(
-          backgroundColor: Color(0x2200FF00),
-          secondaryLineNumber: 1,
-          lineNumber: 2,
-          mark: '+',
-        )
-      : null,
+  lineDecorationOf: (line) => switch (line) {
+    0 => const GlazeLineDecoration(
+      backgroundColor: Color(0x33F85149),
+      secondaryLineNumber: 1, // In the old file only.
+      mark: '−',
+    ),
+    1 => const GlazeLineDecoration(
+      backgroundColor: Color(0x3346954A),
+      lineNumber: 1, // In the new file only.
+      mark: '+',
+    ),
+    _ => GlazeLineDecoration(secondaryLineNumber: line, lineNumber: line),
+  },
 );
 ```
 
-## Benchmarks
+## Themes
 
-Run `flutter test benchmark/flutter_benchmark.dart` (also executed by
-`dart run tool/xtask.dart bench` from the workspace root) to verify zero-`String`
-ASCII search and bracket scanning, rainbow-bracket `TextStyle` reuse,
-`Expando`-cached `TokenTable` identity, O(1) `GlazeEditingController` root
-`TextSpan` memoization, and incremental `GlazeCodeBlock` streaming.
-
-## Theme Integration
-
-Register `GlazeThemeData` on `ThemeData.extensions` (or wrap a subtree in
-`GlazeTheme`), or omit both for automatic brightness fallback via
-`context.glazeTheme`:
+Without any setup the colors are light or dark like your `ThemeData`, or like
+the platform if there is none. To choose a theme, add it to your `ThemeData`:
 
 ```dart
-final custom = GlazeThemeData.fromPalette(
-  brightness: Brightness.dark,
-  background: const Color(0xFF101010),
-  foreground: const Color(0xFFE6EDF3),
-  muted: const Color(0xFF6E7681),
-  border: const Color(0xFF30363D),
-  accent: const Color(0xFF58A6FF),
-  keyword: const Color(0xFFFF7B72),
-  type: const Color(0xFFFFA657),
-  function: const Color(0xFFD2A8FF),
-  string: const Color(0xFFA5D6FF),
-  number: const Color(0xFF79C0FF),
-  comment: const Color(0xFF8B949E),
-  operatorColor: const Color(0xFFFF7B72),
-  property: const Color(0xFF79C0FF),
-  annotation: const Color(0xFFFFA657),
-  rainbowBrackets: GlazeBracketPalette.dark,
-);
+import 'package:glaze_flutter/glaze_flutter.dart';
+import 'package:material_ui/material_ui.dart';
+
+final theme = ThemeData(extensions: const [GlazeThemes.githubLight]);
 ```
+
+Presets: `dark`, `light`, `oneDark`, `githubDark`, `githubLight`, `vsCodeDark`,
+and `vsCodeLight`. `GlazeTheme` sets a theme for a part of the tree, and every
+widget has a `theme` parameter. The [guide](doc/guide.md#your-own-theme) shows
+how to build your own.
+
+## More
+
+- [Guide](doc/guide.md): themes, selection, controllers, and behavior to know.
+- [Example](example/main.dart): an app with all of the above.
+- [Issues](https://github.com/pro100andrey/glaze/issues): bugs and requests.
+
+[glaze]: https://pub.dev/packages/glaze

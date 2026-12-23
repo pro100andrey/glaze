@@ -302,6 +302,7 @@ final class _PerlLexer extends Lexer {
     if (before == chGreater && twoBefore == chMinus ||
         before == chColon && twoBefore == chColon ||
         before == chAmp && twoBefore != chAmp ||
+        before == chStar && !_endsOperand(twoBefore) ||
         before == chMinus && twoBefore != chMinus) {
       return -1;
     }
@@ -309,7 +310,7 @@ final class _PerlLexer extends Lexer {
     while (i > 0 && isBlankUnit(s.unitAt(i - 1))) {
       i--;
     }
-    if (i >= 3 && i < start && s.isWord(i - 3, i, 'sub')) {
+    if (i < start && _namesFollow(s, i)) {
       return -1;
     }
     final at = s.skipBlanks(end);
@@ -570,6 +571,29 @@ final class _PerlLexer extends Lexer {
         (s.isWord(from, end, 'print') ||
             s.isWord(from, end, 'printf') ||
             s.isWord(from, end, 'say'));
+  }
+
+  /// Whether [u] makes a `*` right after it a product (or a power) and not
+  /// the sigil of a glob.
+  static bool _endsOperand(int u) =>
+      u == chStar ||
+      u == chCloseParen ||
+      u == chCloseBracket ||
+      u == chCloseBrace ||
+      isIdentPartUnit(u);
+
+  /// Whether the word that ends at [end] takes a name: `sub y`, `use s::X`.
+  static bool _namesFollow(TokenScanner s, int end) {
+    var from = end;
+    while (from > 0 && isIdentPartUnit(s.unitAt(from - 1))) {
+      from--;
+    }
+    return switch (end - from) {
+      2 => s.isWord(from, end, 'no'),
+      3 => s.isWord(from, end, 'sub') || s.isWord(from, end, 'use'),
+      7 => s.isWord(from, end, 'package') || s.isWord(from, end, 'require'),
+      _ => false,
+    };
   }
 
   static bool _isSigil(int u) => u == chDollar || u == chAt || u == chPercent;

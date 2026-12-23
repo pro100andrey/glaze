@@ -1,53 +1,39 @@
-# glaze monorepo
+# glaze
 
-Pub workspace hosting two packages:
+Fast syntax highlighting for Dart and Flutter: 59 languages, incremental,
+without regular expressions.
 
-- [`packages/glaze`](packages/glaze/README.md) — pure Dart, zero-runtime-dependency
-  syntax highlighting engine (59 built-in languages, packed 32-bit token tape,
-  hash-consed state DAG, lazy incremental `Highlighter`, flat `Highlighted`
-  snapshots, zero-closure `visitLineRuns<S>`). Lexer authoring helpers live in
-  `package:glaze/lexer.dart`.
-- [`packages/glaze_flutter`](packages/glaze_flutter/README.md) — Flutter
-  companion package (`ThemeExtension` themes generated with
-  `theme_extensions_builder`, coalescing `GlazeSpanBuilder`, adaptive
-  isolate/streaming/editing/search controllers, `GlazeText`, `GlazeCodeBlock`,
-  virtualized `GlazeCodeView` / `SliverGlazeCode` with named constructors and
-  `GlazeLineDecoration` diff support, and composable primitives
-  (`GlazeGutter`, `GlazeHorizontalShift`, `GlazeVirtualSelectable`). Low-level
-  `RenderGlaze*` render objects are exported separately from
-  `package:glaze_flutter/rendering.dart`).
+![Code viewer with search and bracket colors](packages/glaze_flutter/doc/images/code_view.png)
 
-## Quick Examples
+| Package | What it is |
+| --- | --- |
+| [`glaze`](packages/glaze/README.md) | The engine in pure Dart, with no dependencies: tokens for a string, for a large file, or for text that is being edited |
+| [`glaze_flutter`](packages/glaze_flutter/README.md) | Flutter widgets on top of it: code blocks, a viewer for large files, a `TextField` controller, search, diffs, and themes |
 
 ```dart
-// Pure Dart (packages/glaze)
-final snap = dartLanguage.highlight('final count = 42;\n');
+// Pure Dart
+final code = dartLanguage.highlight('final count = 42;');
 
-// Flutter (packages/glaze_flutter)
-const block = GlazeCodeBlock(
-  code: 'final count = 42;',
-  fence: 'dart',
-  showLineNumbers: true,
-);
+// Flutter
+const block = GlazeCodeBlock(code: 'final count = 42;', fence: 'dart');
 ```
 
-## Verification
+## Development
 
-Run from the repository root:
+This is a pub workspace. Run from the repository root:
 
-- `flutter pub get` — resolve both packages in one shared lockfile.
-- `dart run tool/xtask.dart check` — validate `xtask.yaml`, format check,
-  `dart analyze --fatal-infos`, `glaze` tests, and `glaze_flutter` tests.
-- `dart run tool/xtask.dart bench` — compiles and runs the 15-row AOT
-  throughput benchmark and 13-class VM Service steady-state allocation check
-  for `packages/glaze`, plus the `packages/glaze_flutter` benchmark.
-- `dart run tool/xtask.dart codegen` — regenerates `theme_extensions_builder`
-  outputs for `packages/glaze_flutter`.
+| Command | What it does |
+| --- | --- |
+| `flutter pub get` | resolves both packages |
+| `dart run tool/xtask.dart check` | checks formatting, analyzes, and runs all tests |
+| `dart run tool/xtask.dart bench` | measures throughput and allocations |
+| `dart run tool/xtask.dart codegen` | regenerates the theme extensions |
 
-## Hard Rules
+Rules of the code base:
 
-- `packages/glaze` has **zero runtime dependencies** (no `dependencies:`
-  section in `packages/glaze/pubspec.yaml`) and no Flutter imports.
-- Zero `RegExp` usage in `packages/*/lib/`.
-- Portable 30-bit bitwise math (zero shifts of 32 or more bits).
-- `public_member_api_docs: true` across the workspace.
+- `packages/glaze` has no runtime dependencies and does not import Flutter.
+- No `RegExp` in `packages/*/lib/`.
+- No shifts by 32 or more bits: the code also runs as JavaScript.
+- Every public member has a doc comment.
+
+[Architecture](packages/glaze/doc/architecture.md) explains how it works.

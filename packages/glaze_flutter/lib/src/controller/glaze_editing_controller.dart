@@ -473,6 +473,7 @@ final class GlazeEditingController extends TextEditingController {
       return cachedRoot;
     }
 
+    final corrections = _highlighter.corrections;
     final children = <InlineSpan>[];
     final source = _syncedText;
     var offset = 0;
@@ -563,7 +564,9 @@ final class GlazeEditingController extends TextEditingController {
 
     final root = TextSpan(style: style, children: children);
     _lastComposing = composing;
-    _cachedRootSpan = root;
+    if (corrections == _highlighter.corrections) {
+      _cachedRootSpan = root;
+    } // Otherwise lines that are in it already may have been corrected.
     return root;
   }
 

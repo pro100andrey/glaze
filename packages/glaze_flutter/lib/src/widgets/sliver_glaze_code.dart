@@ -782,7 +782,13 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
               glyphs: glyphs,
               width: gutterWidth,
               height: lineHeight,
-              lineNumber: decoration?.lineNumber ?? (index + 1),
+              // A removed line has no number in the new file.
+              lineNumber:
+                  decoration?.lineNumber ??
+                  (widget.dualLineNumbers &&
+                          decoration?.secondaryLineNumber != null
+                      ? null
+                      : index + 1),
               secondaryLineNumber: decoration?.secondaryLineNumber,
               lineIndex: index,
               mark: decoration?.mark,

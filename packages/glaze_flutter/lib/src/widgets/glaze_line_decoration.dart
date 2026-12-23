@@ -24,11 +24,16 @@ final class GlazeLineDecoration {
   /// Optional background fill painted behind this row's gutter cell.
   final Color? gutterBackgroundColor;
 
-  /// Optional override for the primary 1-based line number.
+  /// Optional override for the primary 1-based line number, on the right when
+  /// `dualLineNumbers` is enabled.
+  ///
+  /// A row without one shows its own number, unless `dualLineNumbers` is
+  /// enabled and [secondaryLineNumber] is given: a line removed by a diff has
+  /// a number in the old file only.
   final int? lineNumber;
 
-  /// Optional secondary 1-based line number shown when `dualLineNumbers` is
-  /// enabled.
+  /// Optional secondary 1-based line number, shown on the left when
+  /// `dualLineNumbers` is enabled.
   final int? secondaryLineNumber;
 
   /// Optional diff marker glyph (`'+'` or `'−'`) shown when `showDiffMarks` is

@@ -2,13 +2,13 @@
 /// ASCII scanning and optional isolate offload.
 library;
 
-import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
 
+import '../internal/background.dart'
+    if (dart.library.io) '../internal/background_isolate.dart';
 import '../span/line_overlay.dart';
 import '../theme/sub_themes.dart';
 
@@ -221,7 +221,9 @@ final class GlazeSearchController extends ChangeNotifier {
       notifyListeners();
       return Future.value();
     }
-    if (!kIsWeb && snap != null && snap.lineCount >= isolateLineThreshold) {
+    if (hasBackground &&
+        snap != null &&
+        snap.lineCount >= isolateLineThreshold) {
       _pendingGeneration = generation;
       return _pending = _searchInIsolate(
         _isolateSearch(snap, query, nextCase, maxMatches),
@@ -238,7 +240,7 @@ final class GlazeSearchController extends ChangeNotifier {
     String query,
     bool caseSensitive,
     int maxMatches,
-  ) => Isolate.run(
+  ) => runInBackground(
     () => searchHighlightedSnapshot(
       snap,
       query,

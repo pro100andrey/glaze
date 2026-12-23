@@ -10,8 +10,12 @@
   shifted lines; catch-up finishes without user input; an edit during a search
   notifies listeners once.
 - `GlazeSearchController`: matches follow edits made through the editing
-  controller, and so does the active one; a repeated `setQueryAsync` returns the pending search.
-- Web: `GlazeIsolate` and `setQueryAsync` no longer call `Isolate.run`.
+  controller, and so does the active one; a repeated `setQueryAsync` returns the
+  pending search; another edit listener may clear or dispose the search.
+- Web: the package no longer imports `dart:isolate` there, so pub.dev lists it as
+  a web package. `GlazeIsolate` and `setQueryAsync` do their work at once.
+- `GlazeLineDecoration`: with `dualLineNumbers`, a line that has only a
+  `secondaryLineNumber` (a removed one) shows no new number.
 - Spans and overlays never split a surrogate pair.
 - Views: code stays left to right under RTL; wide (East Asian) and styled lines
   are fully scrollable; horizontal offset follows shrinking content; the active

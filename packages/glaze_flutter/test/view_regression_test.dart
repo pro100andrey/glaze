@@ -9,6 +9,30 @@ import 'package:material_ui/material_ui.dart';
 import 'support.dart';
 
 void main() {
+  testWidgets('a removed line has a number in the old column only', (
+    tester,
+  ) async {
+    for (final (dual, number) in [(true, null), (false, 1)]) {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: GlazeCodeView(
+            key: ValueKey(dual),
+            code: 'a',
+            language: Language.plain,
+            dualLineNumbers: dual,
+            selectable: false,
+            lineDecorationOf: (_) =>
+                const GlazeLineDecoration(secondaryLineNumber: 7),
+          ),
+        ),
+      );
+      final gutter = tester.widget<GlazeGutter>(find.byType(GlazeGutter));
+      expect(gutter.secondaryLineNumber, 7);
+      expect(gutter.lineNumber, number);
+    }
+  });
+
   // A font whose dashes are wider than its digits.
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();

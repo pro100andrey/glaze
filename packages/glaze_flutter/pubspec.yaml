@@ -1,9 +1,23 @@
 name: glaze_flutter
 description: >-
-  High-performance Flutter widgets, TextSpan builders, editing/streaming
-  controllers, virtualized code views, and ThemeExtension themes for glaze.
+  Syntax highlighting widgets for Flutter: code blocks, a virtualized code
+  viewer, a TextField controller, streaming, search, diffs, and themes.
 version: 0.1.0
-homepage: https://github.com/pro100andrey/glaze/tree/main/packages/glaze_flutter
+repository: https://github.com/pro100andrey/glaze/tree/main/packages/glaze_flutter
+issue_tracker: https://github.com/pro100andrey/glaze/issues
+topics:
+  - syntax-highlighting
+  - highlighter
+  - code
+  - editor
+  - widget
+screenshots:
+  - description: A code viewer with search and bracket colors.
+    path: doc/images/code_view.png
+  - description: Code blocks in four languages and themes.
+    path: doc/images/code_blocks.png
+  - description: A diff with two columns of line numbers.
+    path: doc/images/diff.png
 
 environment:
   sdk: ^3.13.0

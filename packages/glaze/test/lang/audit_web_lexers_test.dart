@@ -318,6 +318,14 @@ void main() {
     }
   });
 
+  test('css: a value in an attribute selector is a string in any quotes', () {
+    for (final value in ['"x"', "'x'", '"a]b"']) {
+      final (lines, _) = _lex(cssLanguage, 'a[href=$value i] { }');
+      expect(lines.single, contains('$value:string'));
+      expect(lines.single, contains('=:operator'));
+    }
+  });
+
   test('a lone CSS apostrophe leaves the end of its declaration alone', () {
     final (lines, state) = _lex(
       cssLanguage,

@@ -28,8 +28,8 @@
 - CMake: an unclosed `$<` or `${` inside a quoted argument. Python: `\{` in an
   f-string.
 - C family: raw strings of C#, digit separators, continued strings; protobuf `#`
-  comments; JSON5 strings; SCSS and Less `//` comments; PHP attributes; Svelte
-  and Astro comments.
+  comments; JSON5 strings; SCSS and Less `//` comments; double-quoted values in
+  CSS attribute selectors; PHP attributes; Svelte and Astro comments.
 - Bash, Dockerfile, justfile, PowerShell, log, gitignore, YAML, OCaml, and F#:
   multi-line state leaks, a stack overflow, and quadratic scans. Every form of a
   Bash `case` pattern inside `$(...)`, `${...}` over several lines and with an
@@ -53,8 +53,8 @@
 - `tsxLanguage`, `scssLanguage`, `fsharpLanguage`, and `reasonLanguage`.
 - `Highlighter.source`, the lines being highlighted.
 - `Highlighter.version`, which changes with every edit.
-- `Highlighter.corrections`, which grows when lines read earlier may have changed
-  without being edited.
+- `Highlighter.corrections`, which grows when lines read earlier may have
+  changed without being edited.
 - `indexOfAny` on `Highlighted`, `Highlighter`, `SourceDocument`, and
   `EditableSourceDocument`: searches a line for any character of a table without
   allocating.

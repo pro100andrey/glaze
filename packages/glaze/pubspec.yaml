@@ -1,10 +1,17 @@
 name: glaze
 description: >-
-  Extreme-performance, zero-allocation pure Dart syntax highlighting with a
-  packed 32-bit token tape, hash-consed state DAG, lazy incremental
-  Highlighter, and flat isolate-transferable Highlighted snapshots.
+  Fast incremental syntax highlighting in pure Dart: 59 languages, no
+  dependencies, no regular expressions. Works on the VM, AOT, JavaScript, and
+  WebAssembly.
 version: 0.1.0
-homepage: https://github.com/pro100andrey/glaze/tree/main/packages/glaze
+repository: https://github.com/pro100andrey/glaze/tree/main/packages/glaze
+issue_tracker: https://github.com/pro100andrey/glaze/issues
+topics:
+  - syntax-highlighting
+  - highlighter
+  - lexer
+  - code
+  - parser
 
 environment:
   sdk: ^3.13.0

@@ -310,6 +310,27 @@ void main() {
       expect(_kind('perl', r'local $" = 1;', 0, r'$"'), TokenKind.variable);
     });
 
+    test('names like quote operators are read as perl reads them', () {
+      // What `perl -MO=Deparse` makes of each.
+      const code = [
+        r'*s=\&foo;', r'local *y=\&bar;', r'&s($x);', r'$x->s($y);', //
+        'my %h=(s=>1);', r'$h{s};', r'$h{ y };', r'-s($f);', r'sub y($) {1}',
+        r'main::s($x);', r'$x{y}{m};', '@s=(1);', '%y=(1,2);', r'$#s=1;',
+        r'$#{s};', '@{y}=(1);', r'%$s=(1);', r'\*s;', r'\&y;', 'y => 1;',
+        '(s=>1,y=>2);', r'$s=1;', r'${s}=1;', r'${ s }=1;', '*{s}=1;',
+        '&{s}(1);', r'&$s(1);', 'print STDOUT s=>1;', 'defined &y;',
+        'exists &s;', '*y{CODE};', '*s;', 'package y;', 'package s::Foo;',
+        'require y::Foo;', 'use s::Foo;', 'CORE::s(1);', 'CORE::y(a)(b);',
+      ];
+      for (final source in code) {
+        _expectCode('perl', source, word: r'my $zz');
+      }
+      const quotes = [r'$x and y();', r'$x = 2*y();', r'$x = 2**y();'];
+      for (final source in quotes) {
+        expect(_kind('perl', '$source\n1', 1, '1'), TokenKind.string);
+      }
+    });
+
     test('a sub named like a quote operator is called with &', () {
       _expectCode('perl', r'my @r = &s($x);', word: r'my $zz');
       _expectCode('perl', 'my @r = &y;', word: r'my $zz');
