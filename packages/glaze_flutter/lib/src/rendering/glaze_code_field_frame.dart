@@ -1,6 +1,8 @@
 /// What surrounds the text of a code field: [GlazeCodeFieldFrame].
 library;
 
+import 'dart:typed_data';
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -269,6 +271,32 @@ final class RenderGlazeCodeFieldFrame extends RenderShiftedBox
     return rect;
   }
 
+  /// Fills [middles] between [from] and [to], which are known.
+  ///
+  /// A line takes one row at least, so where two lines are as many rows apart
+  /// as lines, each between them takes one, and need not be asked about.
+  static void _between(
+    Float64List middles,
+    int from,
+    int to,
+    double row,
+    double Function(int at) middleOf,
+  ) {
+    if (to - from < 2) {
+      return;
+    }
+    if (middles[to] - middles[from] < (to - from + 0.5) * row) {
+      for (var i = from + 1; i < to; i++) {
+        middles[i] = middles[from] + (i - from) * row;
+      }
+      return;
+    }
+    final half = (from + to) >> 1;
+    middles[half] = middleOf(half);
+    _between(middles, from, half, row, middleOf);
+    _between(middles, half, to, row, middleOf);
+  }
+
   @override
   void paint(PaintingContext context, Offset offset) {
     final frame = _frame;
@@ -367,9 +395,22 @@ final class RenderGlazeCodeFieldFrame extends RenderShiftedBox
     if (frame.showLineNumbers || frame.watchWraps) {
       final right =
           offset.dx + _gutterWidth - frame.theme.gutter.horizontalPadding;
+      // One line past the last, to tell how many rows that one takes.
+      final end = last + 1 < document.lineCount ? last + 1 : last;
+      final middles = Float64List(end - first + 1);
+      middles[0] = middleAt(document.lineStart(first));
+      if (end > first) {
+        middles[end - first] = middleAt(document.lineStart(end));
+        _between(
+          middles,
+          0,
+          end - first,
+          row,
+          (at) => middleAt(document.lineStart(first + at)),
+        );
+      }
       for (var line = first; line <= last; line++) {
-        final start = document.lineStart(line);
-        final middle = middleAt(start);
+        final middle = middles[line - first];
         if (frame.showLineNumbers) {
           assert(() {
             paintedNumbers.add((number: line + 1, middle: middle));
@@ -383,9 +424,13 @@ final class RenderGlazeCodeFieldFrame extends RenderShiftedBox
             active: line == caretLine,
           );
         }
-        if (frame.watchWraps &&
-            middleAt(start + document.lineLength(line)) - middle > row / 2) {
-          frame.onWrappedLine(line);
+        if (frame.watchWraps) {
+          final next = line < end
+              ? middles[line - first + 1] - row
+              : middleAt(document.lineStart(line) + document.lineLength(line));
+          if (next - middle > row / 2) {
+            frame.onWrappedLine(line);
+          }
         }
       }
     }
