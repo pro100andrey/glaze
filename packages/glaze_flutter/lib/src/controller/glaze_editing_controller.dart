@@ -415,11 +415,11 @@ final class GlazeEditingController extends TextEditingController {
       edit.end,
       List<int>.filled(inserted, 0),
     );
-    // Nothing is known before the first build, so nothing is cached either.
-    if (restyledEnd != null) {
-      for (var i = edit.start + inserted; i < restyledEnd; i++) {
-        _lineSpans[i] = null;
-      }
+    // The states are unknown until a build computes them, and spans may be
+    // cached all the same, kept from a range. Any below the edit may be stale.
+    final end = restyledEnd ?? _lineSpans.length;
+    for (var i = edit.start + inserted; i < end; i++) {
+      _lineSpans[i] = null;
     }
     // Overlays are keyed by line number, so shifted lines may gain or lose one.
     if (inserted != edit.end - edit.start &&

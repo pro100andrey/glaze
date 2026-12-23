@@ -22,6 +22,7 @@ const _parts = [
   ']',
   '"',
   "'''",
+  '"""',
   '/*',
   '*/',
   '//',
@@ -107,8 +108,11 @@ int _offset(Random random, String text) {
       : at;
 }
 
-/// Edits and moves the range at random, and compares with a controller
-/// without a range.
+/// What opens something that restyles the lines below.
+const _openers = ['/*', '"""', "'''"];
+
+/// Edits, moves and clears the range, changes the language and the search at
+/// random, and compares with a controller that never had a range.
 Future<void> _compare(
   WidgetTester tester, {
   required int seed,
@@ -123,11 +127,21 @@ Future<void> _compare(
   var first = 0;
   var length = 10;
   windowed.coloredLines = (first: first, last: first + length);
+  final searches = [
+    for (final controller in [full, windowed])
+      GlazeSearchController()..attachSource(controller.document),
+  ];
+  for (final (i, controller) in [full, windowed].indexed) {
+    addTearDown(searches[i].dispose);
+    controller.searchController = searches[i];
+  }
+  var python = false;
 
   for (var round = 0; round < rounds; round++) {
     final reason = 'seed $seed, round $round';
     var value = full.value;
-    final action = random.nextInt(8);
+    final action = random.nextInt(12);
+    var cleared = false;
     if (action < 5) {
       final old = value.text;
       // Mostly near the range, where typing happens.
@@ -157,17 +171,45 @@ Future<void> _compare(
       value = value.copyWith(
         composing: TextRange(start: min(a, b), end: max(a, b)),
       );
-    } else {
+    } else if (action < 8) {
       lines = full.document.lineCount;
       first = random.nextInt(lines + 5) - 2;
       length = random.nextInt(30);
       first = max(first, 0);
+    } else if (action < 10) {
+      // No range, and an edit before anything is built again.
+      cleared = true;
+      windowed.coloredLines = null;
+      final line = min(first + random.nextInt(3), full.document.lineCount - 1);
+      final at = full.document.lineStart(line);
+      final opener = _openers[random.nextInt(_openers.length)];
+      value = TextEditingValue(
+        text: value.text.replaceRange(at, at, opener),
+        selection: TextSelection.collapsed(offset: at + opener.length),
+      );
+    } else if (action == 10) {
+      python = !python;
+      for (final controller in [full, windowed]) {
+        controller.setLanguage(
+          language: python ? pythonLanguage : dartLanguage,
+        );
+      }
+    } else {
+      final query = ['', 'a', 'f(', '/*', '1'][random.nextInt(5)];
+      for (final search in searches) {
+        search.setQuery(query);
+      }
     }
     full.value = value;
-    windowed
-      ..value = value
-      ..coloredLines = (first: first, last: first + length);
-    // Sometimes the next edit comes before anything is caught up.
+    windowed.value = value;
+    if (!cleared) {
+      windowed.coloredLines = (first: first, last: first + length);
+    }
+    // Sometimes the next changes come before anything is built again, or
+    // before anything is caught up.
+    if (random.nextInt(4) == 0 && round != rounds - 1) {
+      continue;
+    }
     final settle = random.nextInt(3) > 0 || round == rounds - 1;
     var root = build(windowed);
     expect(root.toPlainText(), value.text, reason: reason);
@@ -181,8 +223,8 @@ Future<void> _compare(
     expect(root.toPlainText(), value.text, reason: reason);
     expect(_underlinedText(root), _underlinedText(expected), reason: reason);
     final end = windowed.document.lineCount - 1;
-    final from = min(first, end);
-    final to = min(first + length, end);
+    final from = cleared ? 0 : min(first, end);
+    final to = cleared ? end : min(first + length, end);
     for (var line = 0; line <= end; line++) {
       expect(
         windowed.cachedLineSpan(line),
@@ -516,6 +558,24 @@ void main() {
       controller.theme = GlazeThemes.dark;
     }
     same();
+  });
+
+  testWidgets('an edit right after the range is cleared restyles below', (
+    tester,
+  ) async {
+    final build = await _builder(tester);
+    const text = 'a;\nfinal b = 1;\nfinal c = 2;\nfinal d = 3;\n';
+    final controller = _controller(text)..coloredLines = (first: 0, last: 4);
+    build(controller);
+    await tester.pumpAndSettle();
+    build(controller);
+    controller
+      ..coloredLines = null
+      ..text = '/*$text';
+    build(controller);
+    await tester.pumpAndSettle();
+    final fresh = _controller('/*$text');
+    expect(build(controller), build(fresh));
   });
 
   testWidgets('a language change finds the bracket depth anew', (
