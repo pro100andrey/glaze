@@ -11,11 +11,13 @@ library;
 /// comments that start a line and fenced Markdown blocks, so `\n` at the start of a string
 /// means "a line starts with" and at the end "a line ends with". A string that
 /// starts or ends with a letter, digit, or `_` does not match inside a longer
-/// word.
+/// word, except that one ending with `_` is the start of a name.
 final class LanguageHints {
   /// Creates the hints of one language.
   const LanguageHints({
     this.certain = const [],
+    this.needs = const [],
+    this.ruledOutBy = const [],
     this.sure = const [],
     this.likely = const [],
     this.weak = const [],
@@ -26,6 +28,12 @@ final class LanguageHints {
     this.caseless = false,
     this.shape,
   });
+
+  /// For an extending language, strings of which it has at least one.
+  final List<String> needs;
+
+  /// Strings that show an extending language is not meant, only its base.
+  final List<String> ruledOutBy;
 
   /// Strings that name the language alone: a language with one of them is
   /// ahead of every language without.
@@ -83,6 +91,18 @@ enum LineShape {
 
   /// A code fence that is not indented. One is enough.
   fence,
+
+  /// A `<template` or `<script setup` tag that is not indented. One is enough.
+  component,
+
+  /// Not a line: a docstring starts the text and a module follows it.
+  docstring,
+
+  /// `NAME='value'`.
+  shellValue,
+
+  /// Not a line: the code starts as a Dockerfile does and goes on as one.
+  image,
 }
 
 /// Hints by `Language.name`.
@@ -444,6 +464,17 @@ const languageHints = <String, LanguageHints>{
     proof: 'typescript',
     base: 'javascript',
     sure: [
+      '\nimport type ',
+      '\nexport type {',
+      'import { type ',
+      'import {type ',
+      'useState<',
+      ' as const',
+      ' satisfies ',
+      ': React.',
+      '\ndeclare ',
+      '\nexport declare ',
+
       '\ninterface ',
       '\nexport interface ',
       '\nexport type ',
@@ -469,6 +500,10 @@ const languageHints = <String, LanguageHints>{
     weak: ['?: '],
   ),
   'tsx': LanguageHints(
+    needs: [
+      '</',
+      '/>',
+    ],
     proof: 'typescript',
     base: 'typescript',
     sure: [
@@ -484,6 +519,7 @@ const languageHints = <String, LanguageHints>{
     likely: ['return (\n', '\n<', '/>\n', '={'],
   ),
   'python': LanguageHints(
+    shape: LineShape.docstring,
     certain: [
       '\nif __name__ == ',
     ],
@@ -515,6 +551,10 @@ const languageHints = <String, LanguageHints>{
     ],
     weak: [':\n', ' in ', ' not ', ' and '],
     never: [
+      '\nfi\n',
+      '\ndone\n',
+      '\nset -e',
+
       '\nfunc ',
       '\nguard ',
       '\nuse ',
@@ -824,7 +864,22 @@ const languageHints = <String, LanguageHints>{
     never: [';\n', '<?php', '\ndef ', '\nmy \$'],
   ),
   'bash': LanguageHints(
+    certain: [
+      '\nset -e',
+      '\nset -u',
+      '\nif [ -',
+      '\n[ -f ',
+      '\n[ -d ',
+      '\n[ -z ',
+      '\ntest -',
+      '\nfi\n',
+      '\nesac\n',
+    ],
+    shape: LineShape.shellValue,
+    rank: 2,
     sure: [
+      '&& \\\n',
+
       '\nset -e',
       '\nfi\n',
       '\ndone\n',
@@ -855,6 +910,8 @@ const languageHints = <String, LanguageHints>{
     never: ['\nFROM ', '\ndef ', '\nimport ', '\nfunc ', r'$(CC)'],
   ),
   'dockerfile': LanguageHints(
+    rank: 3,
+    shape: LineShape.image,
     sure: [
       '\nFROM ',
       '\nRUN ',
@@ -865,9 +922,10 @@ const languageHints = <String, LanguageHints>{
       '\nEXPOSE ',
     ],
     likely: ['\nENV ', '\nARG ', '\nADD ', '\nUSER ', '\nLABEL '],
-    never: ['\nSELECT ', '{\n', ';\n'],
+    never: ['\nimport ', '\ndef ', '\nclass ', '\nSELECT ', '{\n', ';\n'],
   ),
   'makefile': LanguageHints(
+    rank: 3,
     shape: LineShape.recipe,
     certain: [
       '\n.PHONY:',
@@ -903,16 +961,28 @@ const languageHints = <String, LanguageHints>{
     never: [';\n', '{\n', '\ndef '],
   ),
   'just': LanguageHints(
-    sure: ['\nset shell ', '{{', '\n@just '],
-    likely: ['}}', '\ndefault:\n', ' := '],
+    sure: ['\nset shell ', '\n@just '],
+    weak: ['{{', '}}'],
+    likely: ['\ndefault:\n', ' := '],
     never: [';\n', r'$(CC)', '{\n'],
   ),
   'cmake': LanguageHints(
     certain: [
+      '\nif(not ',
+      '\nendif()',
+      '\nendfunction()',
+      '\nendmacro()',
+
       '\ncmake_minimum_required',
     ],
     caseless: true,
     sure: [
+      '\ncmake_',
+      '_dir})\n',
+      '_dir}")\n',
+      '\nendforeach()',
+      'cmake_',
+
       'cmake_minimum_required',
       '\nadd_executable(',
       '\nadd_library(',
@@ -1076,7 +1146,10 @@ const languageHints = <String, LanguageHints>{
     likely: ['\n\$', r': $', r' $'],
   ),
   'html': LanguageHints(
+    rank: 2,
     certain: [
+      '\n<html',
+
       '\n<!DOCTYPE html',
       '\n<!doctype html',
     ],
@@ -1106,20 +1179,49 @@ const languageHints = <String, LanguageHints>{
     never: ['\nimport ', 'className=', '\nexport '],
   ),
   'vue': LanguageHints(
+    shape: LineShape.component,
+    ruledOutBy: [
+      '<!doctype html',
+      '<!DOCTYPE html',
+      '<!DOCTYPE HTML',
+      '\n<html',
+    ],
     base: 'html',
     sure: [
-      '\n<template>\n',
-      '\n<script setup',
+      ' v-show="',
+      ' v-on:',
+      ' v-bind:',
+      ' :key="',
+      ' :class="',
+      ' :value="',
+      ' :style="',
+      ' :to="',
+      ' :href="',
+      ' :src="',
+
       ' v-if="',
       ' v-for="',
       ' v-model="',
       ' @click="',
     ],
-    likely: ['{{', '\n<style scoped'],
+    likely: ['\n<style scoped'],
   ),
   'svelte': LanguageHints(
+    ruledOutBy: [
+      '<!doctype html',
+      '<!DOCTYPE html',
+      '<!DOCTYPE HTML',
+      '\n<html',
+    ],
     base: 'html',
-    sure: ['{#if ', '{#each ', '{/if}', '{/each}', ' on:click=', '\n\$: '],
+    sure: [
+      '\n{#if ',
+      '\n{#each ',
+      '\n{/if}',
+      '\n{/each}',
+      ' on:click=',
+      '\n\$: ',
+    ],
     likely: ['\nexport let ', ' bind:value'],
   ),
   'json': LanguageHints(
@@ -1130,8 +1232,22 @@ const languageHints = <String, LanguageHints>{
     never: ['\nvar ', ';\n', ' = ', '\n//', '\nconst ', "\n'", '(\n', '\ndef '],
   ),
   'yaml': LanguageHints(
+    certain: [
+      '\nruns-on: ',
+      '\n- uses: ',
+    ],
+    rank: 2,
     shape: LineShape.mapping,
-    sure: ['\n- name: ', '\nruns-on: ', '\napiVersion: ', "\nversion: '"],
+    sure: [
+      '\njobs:\n',
+      '\nsteps:\n',
+      '\non:\n',
+      ' run: |',
+      '\n- name: ',
+      '\nruns-on: ',
+      '\napiVersion: ',
+      "\nversion: '",
+    ],
     likely: [':\n- '],
     weak: ['\n- ', ':\n', ': '],
     never: [';\n', '{\n', ' = ', '):\n', '\ndef ', '\nHTTP/'],
@@ -1239,7 +1355,7 @@ const languageHints = <String, LanguageHints>{
     never: [';\n', '{\n', '\ndef '],
   ),
   'assembly': LanguageHints(
-    rank: 2,
+    rank: 4,
     certain: [
       '\n.globl ',
       '\n.section ',
@@ -1284,5 +1400,50 @@ const languageHints = <String, LanguageHints>{
     sure: ['\nnode_modules', '\n*.log\n', '\n.DS_Store', '\n.env\n', '\n!'],
     likely: ['\n*.', '\n**/', '/\n', '\n.'],
     never: [';\n', '{\n', ' = ', '(', ': '],
+  ),
+  'solidity': LanguageHints(
+    certain: ['\npragma solidity', '\ncontract '],
+    sure: ['msg.sender', 'mapping(', ' external ', '\nemit ', '\nmodifier '],
+    likely: [
+      'uint256',
+      'address ',
+      '\nevent ',
+      'require(',
+      ' memory ',
+      ' public view ',
+      ' returns (',
+      '\nfunction ',
+    ],
+    weak: [';\n', '{\n'],
+    never: ['\ndef ', '\nfn ', '\nfunc '],
+  ),
+  'julia': LanguageHints(
+    certain: ['\nmutable struct ', '\n@testset ', '::Float64', '::Int64'],
+    sure: ['\nusing ', '::Vector{', '\nabstract type ', ' .= ', '\nfunction '],
+    likely: [
+      '\nend\n',
+      '\nstruct ',
+      '\nmodule ',
+      'println(',
+      '\nelseif ',
+      '::Int',
+      '::String',
+    ],
+    weak: [' in ', ' = '],
+    never: ['\n--', '{\n', '\ndef ', '\nfun ', '\nlocal ', ' then\n', ';\n'],
+  ),
+  'clojure': LanguageHints(
+    certain: ['\n(ns ', '\n(defn ', '\n(defn- ', '\n(deftest ', '\n(defmacro '],
+    sure: ['\n(def ', '(:require', '(let [', '(fn [', '\n(defmethod '],
+    likely: [':require', '(->', '(doseq [', '(when ', '(str ', '\n[:'],
+    weak: ['))\n', ';; '],
+    never: [';\n', '{\n', '\n(defun '],
+  ),
+  'erlang': LanguageHints(
+    certain: ['\n-module(', '\n-export([', '\n-include_lib(', '\n-spec '],
+    sure: ['\n-include(', '\n-record(', '\n-define(', 'io:format(', '?MODULE'],
+    likely: [' ->\n', '{ok, ', 'lists:', '\nreceive\n', '\nend.\n'],
+    weak: [').\n'],
+    never: [';;', '\ndef ', '\nfunction '],
   ),
 };

@@ -670,4 +670,73 @@ tokio = { version = "1", features = ["full"] }
 lto = true
 codegen-units = 1
 ''',
+  'solidity': '''
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+contract Vault {
+    mapping(address => uint256) private balances;
+
+    event Deposit(address indexed from, uint256 amount);
+
+    function deposit() external payable {
+        require(msg.value > 0, "empty");
+        balances[msg.sender] += msg.value;
+        emit Deposit(msg.sender, msg.value);
+    }
+}
+''',
+  'julia': r'''
+module Shapes
+
+using LinearAlgebra
+
+struct Circle
+    radius::Float64
+end
+
+area(c::Circle) = pi * c.radius^2
+
+function total(shapes::Vector{Circle})
+    result = 0.0
+    for s in shapes
+        result += area(s)
+    end
+    println("total: $result")
+    return result
+end
+
+end
+''',
+  'clojure': '''
+(ns weather.core
+  (:require [clojure.string :as str]))
+
+(def cities ["Oslo" "Lima"])
+
+(defn greet
+  "Says hello to a city."
+  [city]
+  (str "Hello, " (str/upper-case city)))
+
+(defn -main [& args]
+  (doseq [city cities]
+    (println (greet city))))
+''',
+  'erlang': '''
+-module(counter).
+-export([start/0, loop/1]).
+
+start() ->
+    spawn(?MODULE, loop, [0]).
+
+loop(Count) ->
+    receive
+        {add, From} ->
+            From ! {ok, Count + 1},
+            loop(Count + 1);
+        stop ->
+            io:format("done: ~p~n", [Count])
+    end.
+''',
 };

@@ -160,6 +160,12 @@ final class _Sample {
   /// Whether the last line that is not indented opens a Makefile rule.
   var _rule = false;
 
+  /// Whether the first line of code is `FROM` or `ARG`, as in a Dockerfile.
+  var _based = false;
+
+  /// Whether the text starts with a docstring.
+  var _documented = false;
+
   /// Lines that are indented or hold a character that prose rarely has.
   var _codeLines = 0;
 
@@ -173,6 +179,10 @@ final class _Sample {
     // Where the closing line of the open fence starts, or `-1`.
     var fence = -1;
     var comment = false;
+    // What ends the open bracket comment or docstring.
+    String? closer;
+    // The indentation that the open YAML block scalar is deeper than.
+    var block = -1;
     while (start <= length) {
       var next = text.indexOf('\n', start);
       if (next < 0) {
@@ -191,7 +201,7 @@ final class _Sample {
         start = next + 1;
         continue;
       }
-      if (start != fence && text.startsWith('```', start)) {
+      if (closer == null && start != fence && text.startsWith('```', start)) {
         _count(LineShape.fence);
         final close = text.indexOf('\n```', next);
         fence = close < 0 ? -1 : close + 1;
@@ -200,11 +210,33 @@ final class _Sample {
       while (from < end && _isBlank(text.codeUnitAt(from))) {
         from++;
       }
+      // The script or prose of a block scalar is quoted by the YAML around it.
+      if (block >= 0 && (from == end || from - start > block)) {
+        start = next + 1;
+        continue;
+      }
+      block = -1;
       var to = end;
       while (to > from && _isBlank(text.codeUnitAt(to - 1))) {
         to--;
       }
-      if (comment) {
+      if (closer != null) {
+        if (_contains(from, to, closer)) {
+          closer = null;
+        }
+        from = to;
+      } else if (_opensBracketComment(from, to) case final end?) {
+        closer = _contains(from, to, end) ? null : end;
+        from = to;
+      } else if (_lines == 0 && _docstring(from, to) != null) {
+        final quotes = _docstring(from, to)!;
+        _lines++;
+        _documented = true;
+        closer = _contains(text.indexOf(quotes, from) + 3, to, quotes)
+            ? null
+            : quotes;
+        from = to;
+      } else if (comment) {
         comment = !_closes(from, to);
         from = to;
       } else if (text.startsWith('//', from)) {
@@ -216,11 +248,20 @@ final class _Sample {
       if (to > from) {
         out.write(text.substring(from, to));
         _measure(from, to, indented: from > start);
+        if (_opensBlock(from, to)) {
+          block = from - start;
+        }
       }
       out.writeCharCode(0x0A);
       start = next + 1;
     }
     _plain = _Haystack(out.toString());
+    if (_based && _isImage()) {
+      _count(LineShape.image);
+    }
+    if (_documented && _isModule()) {
+      _count(LineShape.docstring);
+    }
     if (_isRecord()) {
       _count(LineShape.record);
     }
@@ -245,9 +286,86 @@ final class _Sample {
     return text.startsWith('*', i);
   }
 
-  bool _closes(int from, int to) {
-    final at = text.indexOf('*/', from);
+  bool _closes(int from, int to) => _contains(from, to, '*/');
+
+  bool _contains(int from, int to, String part) {
+    final at = text.indexOf(part, from);
     return at >= 0 && at < to;
+  }
+
+  /// What closes the bracket comment at [from], `#[==[` of CMake or `--[==[`
+  /// of Lua, if one starts there.
+  String? _opensBracketComment(int from, int to) {
+    final open = text.startsWith('#[', from)
+        ? from + 2
+        : text.startsWith('--[', from)
+        ? from + 3
+        : -1;
+    if (open < 0) {
+      return null;
+    }
+    var i = open;
+    while (i < to && text.codeUnitAt(i) == 0x3D) {
+      i++;
+    }
+    return i < to && text.codeUnitAt(i) == 0x5B
+        ? ']${'=' * (i - open)}]'
+        : null;
+  }
+
+  /// The quotes of the docstring that `[from, to)` opens, if it opens one.
+  String? _docstring(int from, int to) {
+    final at = text.startsWith('r', from) ? from + 1 : from;
+    return text.startsWith('"""', at) ? '"""' : null;
+  }
+
+  /// Whether the text goes on as a Dockerfile after its `FROM` or `ARG`.
+  bool _isImage() =>
+      _plain.count('\nRUN ', 1) > 0 ||
+      _plain.count('\nCOPY ', 1) > 0 ||
+      _plain.count('\nCMD ', 1) > 0 ||
+      _plain.count('\nENV ', 1) > 0 ||
+      _plain.count('\nWORKDIR ', 1) > 0 ||
+      _plain.count('\nENTRYPOINT ', 1) > 0;
+
+  /// Whether a Python module follows the leading docstring.
+  bool _isModule() =>
+      (_plain.count('\nimport ', 1) > 0 ||
+          _plain.count('\nfrom ', 1) > 0 ||
+          _plain.count('\ndef ', 1) > 0 ||
+          _plain.count('__all__', 1) > 0) &&
+      _plain.count('\nend\n', 1) == 0 &&
+      _plain.count('\nusing ', 1) == 0;
+
+  /// Whether `[from, to)` is `name: |`, `- >-`, or the like.
+  bool _opensBlock(int from, int to) {
+    var i = to - 1;
+    if (i > from &&
+        (text.codeUnitAt(i) == 0x2D || text.codeUnitAt(i) == 0x2B)) {
+      i--;
+    }
+    final mark = text.codeUnitAt(i);
+    if (mark != 0x7C && mark != 0x3E || i - from < 2) {
+      return false;
+    }
+    if (text.codeUnitAt(i - 1) != 0x20) {
+      return false;
+    }
+    final before = text.codeUnitAt(i - 2);
+    if (before == 0x2D) {
+      return i - 2 == from;
+    }
+    if (before != 0x3A) {
+      return false;
+    }
+    var at = text.startsWith('- ', from) ? from + 2 : from;
+    while (at < i - 2) {
+      final c = text.codeUnitAt(at++);
+      if (!_isWord(c) && c != 0x2D && c != 0x2E) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// Whether the text opens like a JSON object or array of objects and goes on
@@ -278,6 +396,11 @@ final class _Sample {
 
   /// Counts the line `[from, to)`, which is not blank.
   void _measure(int from, int to, {required bool indented}) {
+    if (!indented &&
+        (text.startsWith('<template', from) ||
+            text.startsWith('<script setup', from))) {
+      _count(LineShape.component);
+    }
     if (!indented) {
       _rule = _isRule(from, to);
     } else if (_rule && text.codeUnitAt(_bounds[_bounds.length - 2]) == 0x09) {
@@ -286,6 +409,10 @@ final class _Sample {
     final first = text.codeUnitAt(from);
     if (first == 0x23 || text.startsWith('//', from)) {
       return;
+    }
+    if (_lines == 0 &&
+        (text.startsWith('FROM ', from) || text.startsWith('ARG ', from))) {
+      _based = true;
     }
     _lines++;
     final last = text.codeUnitAt(to - 1);
@@ -336,10 +463,12 @@ final class _Sample {
         }
       }
     } else if (c == 0x3D && !closed && !open) {
+      final shell =
+          upper && i == nameEnd && i + 1 < to && text.codeUnitAt(i + 1) == 0x27;
       if (upper && i == nameEnd) {
-        _count(LineShape.environment);
+        _count(shell ? LineShape.shellValue : LineShape.environment);
       }
-      if (!exported) {
+      if (!exported && !shell) {
         _count(LineShape.assignment);
       }
     }
@@ -470,6 +599,15 @@ final class _Sample {
   /// Whether a language that extends another shows something of its own, which
   /// it must when what it extends is a candidate too.
   bool _hasOwnSign(LanguageHints hints, Set<String> names) {
+    if (hints.ruledOutBy.any((hint) => _plain.count(hint, 1) > 0) &&
+        names.contains(hints.base)) {
+      return false;
+    }
+    if (hints.needs.isNotEmpty &&
+        !hints.needs.any((hint) => _plain.count(hint, 1) > 0) &&
+        names.contains(hints.base)) {
+      return false;
+    }
     if (!names.contains(hints.base)) {
       return true;
     }
@@ -477,7 +615,9 @@ final class _Sample {
     if (proof != null && _own(proof) < 10) {
       return false;
     }
-    return _own(hints) > 0;
+    return _own(hints) > 0 ||
+        hints.shape == LineShape.component &&
+            _shapes[LineShape.component.index] > 0;
   }
 
   /// The score of the certain, sure, and likely strings of [hints] alone.
@@ -511,7 +651,12 @@ final class _Sample {
     if (shape != null) {
       final count = _shapes[shape.index];
       switch (shape) {
-        case LineShape.recipe || LineShape.record || LineShape.fence:
+        case LineShape.recipe ||
+            LineShape.record ||
+            LineShape.fence ||
+            LineShape.component ||
+            LineShape.docstring ||
+            LineShape.image:
           // Code in braces has labels with tabbed lines under them too.
           if (count > 0 &&
               (shape != LineShape.recipe || plain.count('{\n', 1) == 0)) {
@@ -519,6 +664,7 @@ final class _Sample {
             score += 20;
           }
         case LineShape.mapping ||
+            LineShape.shellValue ||
             LineShape.assignment ||
             LineShape.environment ||
             LineShape.declaration:
@@ -630,7 +776,9 @@ final class _Haystack {
       }
     }
     final wordStart = _isWord(hint.codeUnitAt(0));
-    final wordEnd = _isWord(hint.codeUnitAt(length - 1));
+    // A hint that ends with `_` is the start of a longer name.
+    final last = hint.codeUnitAt(length - 1);
+    final wordEnd = _isWord(last) && last != 0x5F;
     var found = 0;
     var at = _first[hint.codeUnitAt(pivot)] - 1;
     while (at >= 0 && found < limit) {

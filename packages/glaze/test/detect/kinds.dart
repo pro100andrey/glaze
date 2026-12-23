@@ -252,4 +252,250 @@ Add-Type -TypeDefinition $source
 int scale(int value) { return value * 3; }
 ''',
   ),
+  (
+    'html',
+    'a page that uses double braces',
+    '''
+<!doctype html>
+<html lang="en">
+<body>
+  <template id="row">
+    <li>{{ item.name }}</li>
+  </template>
+  <div class="list">{{ range .Pages }}</div>
+</body>
+</html>
+''',
+  ),
+  (
+    'html',
+    'a fragment of a template engine',
+    '''
+<div class="post">
+  <h2>{{ title }}</h2>
+  {{#if author}}
+    <p class="by">{{ author.name }}</p>
+  {{/if}}
+  <a href="{{ url }}">Read</a>
+</div>
+''',
+  ),
+  (
+    'vue',
+    'bound attributes and no script',
+    '''
+<div class="list">
+  <item v-for="entry in entries" :key="entry.id" :value="entry" />
+  <button @click="reload">{{ label }}</button>
+</div>
+''',
+  ),
+  (
+    'typescript',
+    'imported types',
+    '''
+import type { Config } from './config';
+import { type Entry, load } from './load';
+
+export function read(config: Config) {
+  const modes = ['a', 'b'] as const;
+  return load(config, modes);
+}
+''',
+  ),
+  (
+    'typescript',
+    'generics on their own lines',
+    '''
+import { Node } from './node';
+import { walk } from 'react';
+
+export class Trie {
+  private root: Node;
+
+  insert(word: string): void {
+    walk(this.root, word);
+  }
+
+  size(): number {
+    return this.root.count;
+  }
+}
+''',
+  ),
+  (
+    'tsx',
+    'state with a type',
+    '''
+export function Picker() {
+  const [value, setValue] = useState<string | null>(null);
+  return <Select value={value} onChange={setValue} />;
+}
+''',
+  ),
+  (
+    'yaml',
+    'a workflow with a script in it',
+    '''
+name: Release
+on:
+  push:
+    tags: ['v*']
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const text = fs.readFileSync('notes.txt', 'utf8');
+            console.log(text);
+            module.exports = text;
+      - run: |
+          set -e
+          if [ -f build.sh ]; then
+            ./build.sh && echo "done"
+          fi
+''',
+  ),
+  (
+    'python',
+    'a long module docstring',
+    '''
+"""Read the settings of a project.
+
+The settings are kept in a file = one per project, and the values are:
+
+name = "the name"
+let the rest match with the default of type int or bool.
+{"a": 1, "b": 2, "c": 3}
+
+[section]
+key = value
+"""
+
+__all__ = ["load"]
+
+import os
+
+
+def load(path):
+    return os.path.exists(path)
+''',
+  ),
+  (
+    'cmake',
+    'documentation in a bracket comment',
+    r'''
+#[=======================================================================[.rst:
+FindWeather
+-----------
+
+Python example::
+
+  def main():
+      print("hi")
+
+.. code-block:: cpp
+
+  #include <iostream>
+  std::cout << 1;
+#]=======================================================================]
+
+if(NOT WEATHER_FOUND)
+  find_path(WEATHER_INCLUDE_DIR weather.h HINTS ${WEATHER_ROOT_DIR})
+  set(WEATHER_INCLUDE_DIRS ${WEATHER_INCLUDE_DIR})
+endif()
+''',
+  ),
+  (
+    'bash',
+    'a script that calls Python',
+    r'''
+# Collect the versions.
+set -e
+test -s versions.txt && \
+  python3 -c '
+import sys
+for line in open("versions.txt"):
+    print(line.strip())
+'
+[ -f out.log ] && rm out.log
+''',
+  ),
+  (
+    'bash',
+    'quoted settings under a comment',
+    '''
+# weatherConfig.sh --
+#
+# This file holds the settings of the build.
+
+WEATHER_VERSION='4.3'
+WEATHER_LIB_FILE='libweather.so'
+WEATHER_LIBS='-lm -ldl'
+WEATHER_CC_FLAGS='-pipe -O2'
+''',
+  ),
+  (
+    'python',
+    'a template of a Dockerfile in a string',
+    '''
+import textwrap
+
+
+def render(name):
+    text = """
+RUN pip install .
+WORKDIR /srv
+ENTRYPOINT ["python"]
+"""
+    return textwrap.dedent(text) + name
+''',
+  ),
+  (
+    'lua',
+    'an example in a long comment',
+    '''
+--[[
+Usage:
+
+```
+# Title
+## Part
+```
+]]
+
+local M = {}
+
+function M.setup(opts)
+  for key, value in pairs(opts) do
+    M[key] = value
+  end
+end
+
+return M
+''',
+  ),
+  (
+    'lua',
+    'functions with no local',
+    '''
+-- Colors of the theme.
+-- One table per mode.
+function colors(theme)
+  return theme.colors
+end
+
+function setup(theme)
+  apply(colors(theme))
+end
+
+function reset()
+  setup(default_theme)
+end
+''',
+  ),
 ];
