@@ -88,11 +88,11 @@ final class RenderGlazeCodeFieldFrame extends RenderShiftedBox
   /// Width of the gutter, `0` without line numbers.
   double get gutterWidth => _gutterWidth;
 
-  /// Line numbers that the last paint drew.
+  /// Line numbers that the last paint drew, where asserts run.
   @visibleForTesting
   final List<({int number, double middle})> paintedNumbers = [];
 
-  /// The fill of the current line in the last paint, or `null`.
+  /// The fill of the current line in the last paint, where asserts run.
   @visibleForTesting
   Rect? paintedActiveLine;
 
@@ -183,6 +183,45 @@ final class RenderGlazeCodeFieldFrame extends RenderShiftedBox
     );
   }
 
+  /// What [constraints] leave to the child beside a gutter of [gutter].
+  static BoxConstraints _beside(BoxConstraints constraints, double gutter) {
+    final width = constraints.maxWidth - gutter;
+    final inner = width < 0 ? 0.0 : width;
+    return BoxConstraints(
+      minWidth: inner,
+      maxWidth: inner,
+      minHeight: constraints.minHeight,
+      maxHeight: constraints.maxHeight,
+    );
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      _measureGutter() + child!.getMinIntrinsicWidth(height);
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      _measureGutter() + child!.getMaxIntrinsicWidth(height);
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      child!.getMinIntrinsicHeight(_inside(width));
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      child!.getMaxIntrinsicHeight(_inside(width));
+
+  double _inside(double width) {
+    final inner = width - _measureGutter();
+    return inner < 0 ? 0 : inner;
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final inner = child!.getDryLayout(_beside(constraints, _measureGutter()));
+    return constraints.constrain(Size(constraints.maxWidth, inner.height));
+  }
+
   @override
   void performLayout() {
     final constraints = this.constraints;
@@ -196,18 +235,8 @@ final class RenderGlazeCodeFieldFrame extends RenderShiftedBox
       ]);
     }
     _gutterWidth = _measureGutter();
-    final child = this.child!;
-    final width = constraints.maxWidth - _gutterWidth;
-    final inner = width < 0 ? 0.0 : width;
-    child.layout(
-      BoxConstraints(
-        minWidth: inner,
-        maxWidth: inner,
-        minHeight: constraints.minHeight,
-        maxHeight: constraints.maxHeight,
-      ),
-      parentUsesSize: true,
-    );
+    final child = this.child!
+      ..layout(_beside(constraints, _gutterWidth), parentUsesSize: true);
     (child.parentData! as BoxParentData).offset = Offset(_gutterWidth, 0);
     size = constraints.constrain(
       Size(constraints.maxWidth, child.size.height),
@@ -328,7 +357,10 @@ final class RenderGlazeCodeFieldFrame extends RenderShiftedBox
         size.width,
         middleAt(start + document.lineLength(caretLine)) + row / 2,
       );
-      paintedActiveLine = fill;
+      assert(() {
+        paintedActiveLine = fill;
+        return true;
+      }(), 'Kept for tests.');
       _paint.color = frame.theme.overlays.activeLineColor;
       canvas.drawRect(fill.shift(offset), _paint);
     }
@@ -339,7 +371,10 @@ final class RenderGlazeCodeFieldFrame extends RenderShiftedBox
         final start = document.lineStart(line);
         final middle = middleAt(start);
         if (frame.showLineNumbers) {
-          paintedNumbers.add((number: line + 1, middle: middle));
+          assert(() {
+            paintedNumbers.add((number: line + 1, middle: middle));
+            return true;
+          }(), 'Kept for tests.');
           _glyphs!.paintNumber(
             canvas,
             line + 1,

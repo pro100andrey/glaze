@@ -468,6 +468,15 @@ void main() {
       expect(tester.editable.widget.focusNode.hasFocus, isFalse);
     });
 
+    testWidgets('new colors do not take Escape back', (tester) async {
+      await pumpField(tester, 'a');
+      await tester.hit(LogicalKeyboardKey.escape);
+      tester.code.invalidateOverlays();
+      await tester.pumpAndSettle();
+      await tester.hit(LogicalKeyboardKey.tab);
+      expect(tester.code.text, 'a');
+    });
+
     testWidgets('another key takes Escape back', (tester) async {
       await pumpField(tester, 'a');
       await tester.caret(0);
@@ -897,6 +906,44 @@ void main() {
       expectCaretInSight();
     });
 
+    testWidgets('a finger pans sideways, and a mouse selects past the edge', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          GlazeCodeField(initialText: 'word ' * 100, softWrap: false),
+          size: const Size(400, 200),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final position = tester
+          .widget<SingleChildScrollView>(find.byType(SingleChildScrollView))
+          .controller!
+          .position;
+      final row = tester.editable.renderEditable.localToGlobal(
+        const Offset(100, 6),
+      );
+      await tester.dragFrom(row + const Offset(200, 0), const Offset(-150, 0));
+      await tester.pumpAndSettle();
+      expect(position.pixels, greaterThan(100));
+
+      position.jumpTo(0);
+      await tester.pumpAndSettle();
+      final mouse = await tester.startGesture(
+        row,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      for (var x = 0.0; x <= 400; x += 50) {
+        await mouse.moveTo(row + Offset(x, 0));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(position.pixels, greaterThan(0));
+      expect(tester.code.selection.isCollapsed, isFalse);
+    });
+
     testWidgets('a line that turns out wider than estimated widens the field', (
       tester,
     ) async {
@@ -1057,6 +1104,59 @@ void main() {
       expect(tester.code.theme, isNull);
     });
 
+    testWidgets('a theme given from the start is taken back', (tester) async {
+      Widget build(GlazeThemeData? theme) =>
+          _app(GlazeCodeField(initialText: 'x', theme: theme));
+      await tester.pumpWidget(build(GlazeThemes.sepia));
+      await tester.pumpWidget(build(null));
+      await tester.pumpAndSettle();
+      expect(tester.code.theme, isNull);
+      expect(
+        tester.editable.widget.cursorColor,
+        GlazeThemes.light.textStyle.color,
+      );
+    });
+
+    testWidgets('a theme set on the controller stays and is shown', (
+      tester,
+    ) async {
+      final controller = GlazeEditingController(text: '(x)');
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      await tester.pumpWidget(
+        _app(GlazeCodeField(controller: controller, focusNode: focus)),
+      );
+      controller.theme = GlazeThemes.sepia;
+      await tester.pumpAndSettle();
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(controller.theme, GlazeThemes.sepia);
+      expect(
+        tester.editable.widget.cursorColor,
+        GlazeThemes.sepia.textStyle.color,
+      );
+      await tester.pumpWidget(const SizedBox());
+      expect(controller.theme, GlazeThemes.sepia);
+    });
+
+    testWidgets('a field fits where intrinsic sizes are asked for', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          const IntrinsicHeight(
+            child: IntrinsicWidth(
+              child: GlazeCodeField(initialText: 'a\nbb'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.frame.paintedNumbers, hasLength(2));
+    });
+
     testWidgets('a theme around the field changes its colors', (tester) async {
       Widget build(GlazeThemeData theme) => _app(
         GlazeTheme(
@@ -1153,6 +1253,14 @@ void main() {
         await height(GlazeCodeField(key: UniqueKey(), expands: true)),
         300 - 16,
       );
+      // Alike where long lines do not wrap.
+      for (final wrap in [true, false]) {
+        await tester.pumpWidget(
+          _app(GlazeCodeField(key: UniqueKey(), softWrap: wrap)),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.editable.renderEditable.size.height, 300 - 16);
+      }
     });
 
     testWidgets('wrong parameters are asserts', (tester) async {

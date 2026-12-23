@@ -2,17 +2,13 @@
 library;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
 import 'package:material_ui/material_ui.dart'
-    show
-        Scrollbar,
-        TextField,
-        TextSelectionTheme,
-        TextSelectionThemeData,
-        Theme;
+    show Scrollbar, TextField, TextSelectionTheme, TextSelectionThemeData;
 
 import '../controller/glaze_editing_controller.dart';
 import '../editing/line_commands.dart';
@@ -246,7 +242,12 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
 
   // Whether the next Tab leaves the field.
   var _tabReleased = false;
+  TextEditingValue _value = TextEditingValue.empty;
+  GlazeThemeData? _controllerTheme;
   var _inCommand = false;
+
+  // The sideways scroll that a finger drags.
+  Drag? _pan;
 
   // The widest line, followed while long lines do not wrap.
   final _extent = CodeExtent();
@@ -282,7 +283,6 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
     path: widget.path,
     fence: widget.fence,
     registry: widget.registry,
-    theme: widget.theme,
   );
 
   void _attach(GlazeEditingController controller) {
@@ -296,12 +296,14 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
     if (widget.controller != null) {
       _applyLanguage();
     }
-    controller.addListener(_handleValue);
+    controller.addListener(_handleChange);
+    _value = controller.value;
+    _controllerTheme = controller.theme;
     _extentStale = true;
   }
 
   void _detach() {
-    _controller.removeListener(_handleValue);
+    _controller.removeListener(_handleChange);
     _follow(null);
     GlazeFieldSharing.detach(_controller, _client);
   }
@@ -407,10 +409,16 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
     }
   }
 
-  void _handleValue() {
-    _tabReleased = false;
+  /// The controller has a new value, or new colors.
+  void _handleChange() {
+    if (_controller.value != _value) {
+      _value = _controller.value;
+      _tabReleased = false;
+    }
     GlazeFieldSharing.follow(_controller, _client);
-    if (!widget.softWrap && _measure() != _contentWidth) {
+    if (_controller.theme != _controllerTheme ||
+        !widget.softWrap && _measure() != _contentWidth) {
+      _controllerTheme = _controller.theme;
       _rebuild();
     }
   }
@@ -559,6 +567,50 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
     return KeyEventResult.ignored;
   }
 
+  /// [field] as wide as its widest line, in a horizontal scroll view.
+  Widget _sideways(Widget field) => LayoutBuilder(
+    builder: (context, constraints) {
+      final wider = _contentWidth > constraints.maxWidth;
+      return Stack(
+        fit: StackFit.passthrough,
+        children: [
+          Scrollbar(
+            controller: _horizontal,
+            child: SingleChildScrollView(
+              controller: _horizontal,
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: wider ? _contentWidth : constraints.maxWidth,
+                child: field,
+              ),
+            ),
+          ),
+          // The text field takes a horizontal drag of a finger for itself,
+          // before the scroll view around it. A detector above the field is
+          // asked first.
+          if (wider)
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                supportedDevices: const {PointerDeviceKind.touch},
+                excludeFromSemantics: true,
+                onHorizontalDragStart: _startPan,
+                onHorizontalDragUpdate: (details) => _pan?.update(details),
+                onHorizontalDragEnd: (details) => _pan?.end(details),
+                onHorizontalDragCancel: () => _pan?.cancel(),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+
+  void _startPan(DragStartDetails details) {
+    if (_horizontal.hasClients) {
+      _pan = _horizontal.position.drag(details, () => _pan = null);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = widget.theme ?? _controller.theme ?? GlazeTheme.of(context);
@@ -614,22 +666,7 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
       field = text(field);
     } else {
       _contentWidth = _measure();
-      final content = field;
-      field = LayoutBuilder(
-        builder: (context, constraints) => Scrollbar(
-          controller: _horizontal,
-          child: SingleChildScrollView(
-            controller: _horizontal,
-            scrollDirection: Axis.horizontal,
-            child: SizedBox(
-              width: _contentWidth > constraints.maxWidth
-                  ? _contentWidth
-                  : constraints.maxWidth,
-              child: text(content),
-            ),
-          ),
-        ),
-      );
+      field = _sideways(text(field));
     }
 
     final scrolls = <Listenable>[_scroll, if (!widget.softWrap) _horizontal];
@@ -711,25 +748,16 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
     // Code is left to right whatever the ambient direction is.
     return Directionality(
       textDirection: TextDirection.ltr,
-      child: Theme(
-        data: Theme.of(context).copyWith(
-          textSelectionTheme: TextSelectionThemeData(
-            cursorColor: cursor,
-            selectionColor: selection,
-            selectionHandleColor: cursor,
-          ),
+      child: TextSelectionTheme(
+        data: TextSelectionThemeData(
+          cursorColor: cursor,
+          selectionColor: selection,
+          selectionHandleColor: cursor,
         ),
-        child: TextSelectionTheme(
-          data: TextSelectionThemeData(
-            cursorColor: cursor,
-            selectionColor: selection,
-            selectionHandleColor: cursor,
-          ),
-          child: DefaultSelectionStyle(
-            cursorColor: cursor,
-            selectionColor: selection,
-            child: field,
-          ),
+        child: DefaultSelectionStyle(
+          cursorColor: cursor,
+          selectionColor: selection,
+          child: field,
         ),
       ),
     );

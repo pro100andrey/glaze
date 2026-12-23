@@ -29,14 +29,15 @@ final class GlazeFieldClient {
 final class GlazeFieldSharing {
   GlazeFieldSharing._(GlazeEditingController controller)
     : _lines = controller.coloredLines,
-      _matchBrackets = controller.matchBrackets,
-      _theme = controller.theme;
+      _matchBrackets = controller.matchBrackets;
 
   static final _of = Expando<GlazeFieldSharing>();
 
   final ({int first, int last})? _lines;
   final bool _matchBrackets;
-  final GlazeThemeData? _theme;
+  GlazeThemeData? _theme;
+  // Whether the theme of the controller is that of a field now.
+  var _themed = false;
   final _clients = <GlazeFieldClient>[];
 
   /// Counts [client] in.
@@ -65,10 +66,10 @@ final class GlazeFieldSharing {
     sharing._clients.remove(client);
     if (sharing._clients.isEmpty) {
       _of[controller] = null;
+      sharing._applyTheme(controller, null);
       controller
         ..coloredLines = sharing._lines
-        ..matchBrackets = sharing._matchBrackets
-        ..theme = sharing._theme;
+        ..matchBrackets = sharing._matchBrackets;
     } else {
       sharing._apply(controller);
     }
@@ -160,9 +161,24 @@ final class GlazeFieldSharing {
         );
       }
     }
+    _applyTheme(controller, theme);
     controller
-      ..theme = theme ?? _theme
       ..matchBrackets = match
       ..coloredLines = whole ? null : lines;
+  }
+
+  // Without a field that has a theme, that of the controller is the business
+  // of whoever set it.
+  void _applyTheme(GlazeEditingController controller, GlazeThemeData? theme) {
+    if (theme != null) {
+      if (!_themed) {
+        _theme = controller.theme;
+        _themed = true;
+      }
+      controller.theme = theme;
+    } else if (_themed) {
+      _themed = false;
+      controller.theme = _theme;
+    }
   }
 }
