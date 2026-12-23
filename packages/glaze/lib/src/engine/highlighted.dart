@@ -269,6 +269,36 @@ final class Highlighted {
   String toString() => 'Highlighted($lineCount lines, $runCount runs)';
 }
 
+/// For renderers in this package: a string that holds lines [startLine] up to
+/// but not including [endLine] of [highlighted], the offset in the source at
+/// which that string begins, and whether the source ends in a CR with no line
+/// feed, which [Highlighted.lineEnd] leaves out. The range is not empty.
+///
+/// For a snapshot of ASCII bytes only the lines asked for are decoded, and the
+/// snapshot does not keep the string.
+(String, int, bool) textOfLines(
+  Highlighted highlighted,
+  int startLine,
+  int endLine,
+) {
+  final starts = highlighted._lineStarts;
+  final start = starts[startLine];
+  final end = starts[endLine] - 1;
+  final endsInCr =
+      endLine == highlighted.lineCount &&
+      end > starts[endLine - 1] &&
+      highlighted._unit(end - 1) == 0x0D;
+  final text = highlighted._text;
+  if (text != null) {
+    return (text, 0, endsInCr);
+  }
+  return (
+    String.fromCharCodes(highlighted._bytes!, start, end),
+    start,
+    endsInCr,
+  );
+}
+
 /// Lexes [source] in [language] into a flat 3-array [Highlighted] snapshot
 /// without allocating per-line substrings.
 Highlighted buildHighlighted(

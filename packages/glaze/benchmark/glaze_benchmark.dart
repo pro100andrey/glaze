@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:glaze/glaze.dart';
+import 'package:glaze/html.dart';
 
 import 'corpus.dart';
 
@@ -15,6 +16,9 @@ const _minLinesPerMs = 2000.0;
 
 /// For rows that only watch for quadratic time, which is slower by far more.
 const _minGuardLinesPerMs = 1000.0;
+
+/// HTML is several times the source, and its pieces cost more than lexing.
+const _minHtmlLinesPerMs = 150.0;
 
 final class _RunAcc {
   var value = 0;
@@ -124,6 +128,7 @@ void main() {
   }
   var editFlip = false;
   final runAcc = _RunAcc();
+  final dartSnapshot = dartLanguage.highlight(dartText);
 
   final rows = <_Row>[
     _measure(
@@ -293,6 +298,13 @@ void main() {
         final h = Highlighter(htmlLanguage, htmlUtf8Doc)..catchUp(1000);
         return h.isCaughtUp ? 1 : 0;
       },
+    ),
+    _measure(
+      'dart renderHtml (classes)',
+      _targetLines,
+      dartBytes.length,
+      () => renderHtml(dartSnapshot).length,
+      minLinesPerMs: _minHtmlLinesPerMs,
     ),
     _measure(
       'dart Highlighter scroll (60-line window)',

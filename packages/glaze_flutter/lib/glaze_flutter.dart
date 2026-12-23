@@ -29,6 +29,7 @@ export 'src/theme/glaze_theme.dart';
 export 'src/theme/glaze_theme_data.dart';
 export 'src/theme/presets.dart';
 export 'src/theme/sub_themes.dart';
+export 'src/theme/theme_css.dart';
 export 'src/theme/token_styles.dart';
 export 'src/widgets/glaze_code_block.dart';
 export 'src/widgets/glaze_code_view.dart';
