@@ -5,6 +5,7 @@ import 'kernel/language.dart';
 import 'kernel/registry.dart';
 import 'lang/assembly.dart';
 import 'lang/bash.dart';
+import 'lang/batch.dart';
 import 'lang/c.dart';
 import 'lang/clojure.dart';
 import 'lang/cmake.dart';
@@ -29,12 +30,14 @@ import 'lang/json.dart';
 import 'lang/julia.dart';
 import 'lang/justfile.dart';
 import 'lang/jvm.dart';
+import 'lang/latex.dart';
 import 'lang/linker_script.dart';
 import 'lang/log.dart';
 import 'lang/lua.dart';
 import 'lang/makefile.dart';
 import 'lang/markdown.dart';
 import 'lang/meson.dart';
+import 'lang/nginx.dart';
 import 'lang/nix.dart';
 import 'lang/objc.dart';
 import 'lang/ocaml.dart';
@@ -58,6 +61,7 @@ import 'lang/zig.dart';
 
 export 'lang/assembly.dart';
 export 'lang/bash.dart';
+export 'lang/batch.dart';
 export 'lang/c.dart';
 export 'lang/clojure.dart';
 export 'lang/cmake.dart';
@@ -82,12 +86,14 @@ export 'lang/json.dart';
 export 'lang/julia.dart';
 export 'lang/justfile.dart';
 export 'lang/jvm.dart';
+export 'lang/latex.dart';
 export 'lang/linker_script.dart';
 export 'lang/log.dart';
 export 'lang/lua.dart';
 export 'lang/makefile.dart';
 export 'lang/markdown.dart';
 export 'lang/meson.dart';
+export 'lang/nginx.dart';
 export 'lang/nix.dart';
 export 'lang/objc.dart';
 export 'lang/ocaml.dart';
@@ -109,7 +115,7 @@ export 'lang/toml.dart';
 export 'lang/yaml.dart';
 export 'lang/zig.dart';
 
-/// All 63 built-in languages installed in [LanguageRegistry.standard].
+/// All 66 built-in languages installed in [LanguageRegistry.standard].
 const List<Language> languages = [
   cLanguage,
   cppLanguage,
@@ -174,4 +180,7 @@ const List<Language> languages = [
   juliaLanguage,
   clojureLanguage,
   erlangLanguage,
+  latexLanguage,
+  nginxLanguage,
+  batchLanguage,
 ];

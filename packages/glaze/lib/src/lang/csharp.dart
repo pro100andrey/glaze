@@ -8,11 +8,13 @@ import 'c_family.dart';
 
 /// C#: keywords, contextual keywords, built-in types, preprocessor directives,
 /// `///` doc comments, verbatim `@"..."`, interpolated `$"..."` / `$@"..."` /
-/// `@$"..."`, and raw triple-quoted interpolated strings.
+/// `@$"..."`, raw triple-quoted interpolated strings, and the `#!` first line
+/// of a script.
 const csharpLanguage = Language(
   name: 'csharp',
   aliases: ['cs', 'c#'],
   extensions: ['cs', 'csx'],
+  interpreters: ['dotnet-script'],
   editing: EditingData.cStyle,
   lexer: _CSharpLexer(),
 );
@@ -58,6 +60,7 @@ final class _CSharpLexer extends CFamilyLexer {
         rawTriples: true,
         csharpStrings: true,
         preprocessor: true,
+        firstLineShebang: true,
       );
 
   @override

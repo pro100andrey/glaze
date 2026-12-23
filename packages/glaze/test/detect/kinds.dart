@@ -3,6 +3,41 @@
 /// Name of the language and a sample of it.
 const kinds = <(String, String, String)>[
   (
+    'latex',
+    'a chapter with no preamble',
+    r'''
+\chapter{Results}
+We compare the two methods.
+\begin{itemize}
+  \item the first
+  \item the second
+\end{itemize}
+''',
+  ),
+  (
+    'nginx',
+    'one server with static files',
+    r'''
+server {
+    listen 8080;
+    root /srv/www;
+    location /assets/ {
+        try_files $uri =404;
+    }
+}
+''',
+  ),
+  (
+    'batch',
+    'a script in capitals',
+    '''
+@ECHO OFF
+SET NAME=world
+IF NOT EXIST build MKDIR build
+ECHO Hello %NAME%
+''',
+  ),
+  (
     'swift',
     'a test case',
     '''

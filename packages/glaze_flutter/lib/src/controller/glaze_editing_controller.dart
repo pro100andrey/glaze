@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
 
+import '../editing/bracket_match.dart';
 import '../internal/bracket_checkpoints.dart';
 import '../internal/catch_up.dart';
 import '../internal/line_states.dart';
@@ -18,6 +19,7 @@ import '../span/span_builder.dart';
 import '../theme/glaze_theme.dart';
 import '../theme/glaze_theme_data.dart';
 import '../theme/presets.dart';
+import '../theme/sub_themes.dart';
 import 'glaze_search_controller.dart';
 
 /// The state the typing formatters of [controller] share.
@@ -31,6 +33,8 @@ TypingState typingStateOf(GlazeEditingController controller) =>
 /// [EditableSourceDocument]. Untouched lines reuse identical cached [TextSpan]
 /// instances across single-line edits, and caret/selection moves reuse the
 /// identical root [TextSpan] in O(1).
+///
+/// With [matchBrackets] on, the bracket at the caret and its match are marked.
 ///
 /// The layout of a text field is slow when a long text has many colored spans.
 /// [coloredLines] limits the colors to a range of lines.
@@ -49,6 +53,7 @@ final class GlazeEditingController extends TextEditingController {
     this.checkpointsPerFrame = defaultCheckpointsPerFrame,
     this.bridgeSpaces = true,
     this.rainbowBrackets,
+    this._matchBrackets = false,
   }) : _registry = registry,
        _themeOverride = theme,
        _language = resolveGlazeLanguage(
@@ -126,6 +131,25 @@ final class GlazeEditingController extends TextEditingController {
   // Made for the first typing formatter.
   TypingState? _typing;
 
+  bool _matchBrackets;
+
+  // The brackets that the cached line spans carry a mark for. An edit moves
+  // them with their lines, and a line of `-1` was replaced.
+  GlazeBracketPosition? _markedOpen;
+  GlazeBracketPosition? _markedClose;
+
+  // What the marked brackets were found for: the offsets of the brackets at
+  // the caret, or `-1`, and the state of the highlighter. A version of `-1`
+  // matches nothing.
+  var _soughtFirst = -1;
+  var _soughtSecond = -1;
+  var _soughtVersion = -1;
+  var _soughtCorrections = -1;
+
+  // The style of the mark, made from [_markSource].
+  TextStyle? _markSource;
+  late TextStyle _markStyle;
+
   // [Highlighter.corrections] that [_lineSpans] reflect.
   var _seenCorrections = 0;
 
@@ -159,6 +183,35 @@ final class GlazeEditingController extends TextEditingController {
 
   /// Overrides theme rainbow bracket behavior when non-null.
   final bool? rainbowBrackets;
+
+  /// Whether the bracket at the caret and its match are marked with
+  /// [GlazeOverlayTheme.matchingBracketStyle], at
+  /// [GlazeOverlayPriority.matchingBracket]. Off by default.
+  ///
+  /// The brackets are those of [Language.editing] that are part of the code:
+  /// see [findGlazeBrackets]. The one before the caret is tried first. Nothing
+  /// is marked while text is selected, or where the match is more than
+  /// [glazeBracketSearchLines] lines away. With [coloredLines], a bracket
+  /// outside the range is not drawn.
+  ///
+  /// Only the colors, decoration and shadows of the style are painted: a
+  /// weight, size, spacing or family would move the text as the caret moves.
+  ///
+  /// May be set while a frame is built, as [coloredLines] may.
+  bool get matchBrackets => _matchBrackets;
+
+  set matchBrackets(bool next) {
+    if (_disposed || next == _matchBrackets) {
+      return;
+    }
+    _matchBrackets = next;
+    if (!next) {
+      _mark(null);
+      _soughtVersion = -1;
+    }
+    _cachedRootSpan = null;
+    _scheduleNotify();
+  }
 
   /// The lines to color, from `first` through `last`, or `null` for all.
   ///
@@ -302,6 +355,7 @@ final class GlazeEditingController extends TextEditingController {
       onCorrected: _handleCorrected,
     );
     _seenCorrections = 0;
+    _soughtVersion = -1;
     // The highlighter has to learn of an edit first, as it did before.
     _document
       ..removeEditListener(_handleDocumentEdit)
@@ -399,6 +453,10 @@ final class GlazeEditingController extends TextEditingController {
   void _handleDocumentEdit(LineEdit edit) {
     _cachedRootSpan = null;
     _brackets.invalidateFrom(edit.start);
+    if (_markedOpen != null) {
+      _markedOpen = _moved(_markedOpen!, edit);
+      _markedClose = _moved(_markedClose!, edit);
+    }
     if (_coloredLines != null) {
       // No states are kept, so every line from the edit down is built again.
       // The range bounds how many those are.
@@ -448,6 +506,103 @@ final class GlazeEditingController extends TextEditingController {
       _overlaysStale = true;
     }
     _scheduleCatchUp();
+  }
+
+  static GlazeBracketPosition _moved(GlazeBracketPosition at, LineEdit edit) {
+    if (at.line < edit.start) {
+      return at;
+    }
+    final line = at.line < edit.end
+        ? -1
+        : at.line + edit.inserted - (edit.end - edit.start);
+    return (line: line, column: at.column);
+  }
+
+  /// Finds the brackets at the caret, and has the lines of the old and the new
+  /// pair built again where they differ.
+  void _findBrackets() {
+    final selection = value.selection;
+    if (!selection.isValid ||
+        !selection.isCollapsed ||
+        selection.start > _document.length) {
+      _soughtVersion = -1;
+      _mark(null);
+      return;
+    }
+    final line = _document.lineAt(selection.start);
+    final start = _document.lineStart(line);
+    final column = selection.start - start;
+    final before = isGlazeBracket(_highlighter, line, column - 1);
+    final after = isGlazeBracket(_highlighter, line, column);
+    if (!before && !after) {
+      _soughtVersion = -1;
+      _mark(null);
+      return;
+    }
+    final first = before ? selection.start - 1 : selection.start;
+    final second = before && after ? selection.start : -1;
+    final version = _highlighter.version;
+    final corrections = _highlighter.corrections;
+    if (first == _soughtFirst &&
+        second == _soughtSecond &&
+        version == _soughtVersion &&
+        corrections == _soughtCorrections) {
+      return;
+    }
+    _soughtFirst = first;
+    _soughtSecond = second;
+    _soughtVersion = version;
+    // As before the search, which may find a guess wrong.
+    _soughtCorrections = corrections;
+    _mark(findGlazeBrackets(_highlighter, line, column));
+    // The search may have read guesses, which catch-up corrects.
+    _scheduleCatchUp();
+  }
+
+  void _mark(GlazeBracketPair? pair) {
+    final open = pair?.open;
+    final close = pair?.close;
+    if (open != _markedOpen) {
+      _dropSpan(_markedOpen);
+      _dropSpan(open);
+      _markedOpen = open;
+    }
+    if (close != _markedClose) {
+      _dropSpan(_markedClose);
+      _dropSpan(close);
+      _markedClose = close;
+    }
+  }
+
+  /// Has the line of [bracket] built again, if a span of it is kept.
+  void _dropSpan(GlazeBracketPosition? bracket) {
+    if (bracket == null || bracket.line < 0) {
+      return;
+    }
+    _cachedRootSpan = null;
+    final at = bracket.line - _cacheStart;
+    if (at >= 0 && at < _lineSpans.length) {
+      _lineSpans[at] = null;
+    }
+  }
+
+  /// [style] without what would change the width of a bracket.
+  TextStyle _paintOnly(TextStyle style) {
+    if (!identical(style, _markSource)) {
+      _markSource = style;
+      _markStyle = TextStyle(
+        color: style.color,
+        backgroundColor: style.backgroundColor,
+        foreground: style.foreground,
+        background: style.background,
+        decoration: style.decoration,
+        decorationColor: style.decorationColor,
+        decorationStyle: style.decorationStyle,
+        decorationThickness: style.decorationThickness,
+        shadows: style.shadows,
+      );
+    }
+    return _markStyle;
   }
 
   void _handleCorrected(int startLine, int endLine) {
@@ -662,19 +817,32 @@ final class GlazeEditingController extends TextEditingController {
       theme.overlays,
     );
     final extraOverlays = _overlaysForLine?.call(line);
-    if (searchOverlays != null &&
-        searchOverlays.isNotEmpty &&
-        extraOverlays != null &&
-        extraOverlays.isNotEmpty) {
-      return [...searchOverlays, ...extraOverlays];
+    var overlays = searchOverlays;
+    if (overlays == null || overlays.isEmpty) {
+      overlays = extraOverlays;
+    } else if (extraOverlays != null && extraOverlays.isNotEmpty) {
+      overlays = [...overlays, ...extraOverlays];
     }
-    if (searchOverlays != null && searchOverlays.isNotEmpty) {
-      return searchOverlays;
+    final open = _markedOpen;
+    final close = _markedClose;
+    if (open?.line == line || close?.line == line) {
+      final style = _paintOnly(theme.overlays.matchingBracketStyle);
+      return [
+        ...?overlays,
+        if (open != null && open.line == line) _markAt(open.column, style),
+        if (close != null && close.line == line) _markAt(close.column, style),
+      ];
     }
-    return extraOverlays == null || extraOverlays.isEmpty
-        ? null
-        : extraOverlays;
+    return overlays == null || overlays.isEmpty ? null : overlays;
   }
+
+  static GlazeLineOverlay _markAt(int column, TextStyle style) =>
+      GlazeLineOverlay(
+        start: column,
+        end: column + 1,
+        priority: GlazeOverlayPriority.matchingBracket,
+        style: style,
+      );
 
   @override
   TextSpan buildTextSpan({
@@ -720,6 +888,10 @@ final class GlazeEditingController extends TextEditingController {
         _cachedRootSpan = null;
         _resizeCache(first, last - first + 1);
       }
+    }
+
+    if (_matchBrackets) {
+      _findBrackets();
     }
 
     final composing =
@@ -794,7 +966,10 @@ final class GlazeEditingController extends TextEditingController {
           final composingOverlay = GlazeLineOverlay(
             start: localStart,
             end: localEnd,
-            priority: GlazeOverlayPriority.diagnostic,
+            // Above the mark of a bracket, whose style may have a decoration.
+            priority: _matchBrackets
+                ? GlazeOverlayPriority.matchingBracket
+                : GlazeOverlayPriority.diagnostic,
             style: const TextStyle(decoration: TextDecoration.underline),
           );
           span = _spanBuilder.buildHighlighterLine(

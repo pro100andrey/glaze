@@ -45,6 +45,7 @@ const _maxQuoteDepth = 63;
 const _indentShift = 24; // columns before the opening fence
 const _maxIndent = 63;
 const _lookahead = 256;
+const _maxTicks = 30; // a longer run of backticks is text
 
 const RawEmbedExit _fenceEnd = _FenceEnd();
 const RawEmbedExit _frontMatterEnd = _FrontMatterEnd();
@@ -201,6 +202,9 @@ final class _Line {
 
   TokenScanner s;
   var _noCode = 0;
+  // Where no code span of a length opens any more, for the lengths in
+  // [_noCode]: at the run that found no closer and past it.
+  final _noCodeFrom = Int32List(_maxTicks);
   var _noStar = 0;
   var _noUnderscore = 0;
 
@@ -347,7 +351,11 @@ final class _Line {
     if (c == chHash) {
       final end = s.scanRunOf(chHash);
       if (end - s.pos <= 6 && (end == s.length || isBlankUnit(s.unitAt(end)))) {
-        s.emitRest(TokenKind.markupHeading);
+        if (skip || s.indexOfChar(chBacktick, end) < 0) {
+          s.emitRest(TokenKind.markupHeading);
+        } else {
+          _emitAround(TokenKind.markupHeading, s.length);
+        }
         return _close(outer);
       }
     }
@@ -515,7 +523,7 @@ final class _Line {
     if (close < 0 || close + 1 >= s.length || s.unitAt(close + 1) != chColon) {
       return false;
     }
-    s.emit(TokenKind.markupLink, close + 2);
+    _emitAround(TokenKind.markupLink, close + 2);
     _inline();
     return true;
   }
@@ -574,24 +582,60 @@ final class _Line {
 
   void _codeSpan() {
     final open = s.scanRunOf(chBacktick);
-    final length = open - s.pos;
-    if (length < 30 && _noCode & (1 << length) == 0) {
-      var i = open;
-      while (true) {
-        i = s.indexOfChar(chBacktick, i);
-        if (i < 0) {
-          _noCode |= 1 << length;
-          break;
+    final end = _codeEnd(s.pos, open);
+    s.emit(
+      end < 0 ? TokenKind.plain : TokenKind.markupCode,
+      end < 0 ? open : end,
+    );
+  }
+
+  /// Offset after the code span that the backticks of `[from, open)` open, or
+  /// `-1` when they are text.
+  int _codeEnd(int from, int open) {
+    final length = open - from;
+    if (length >= _maxTicks ||
+        _noCode & (1 << length) != 0 && from >= _noCodeFrom[length]) {
+      return -1;
+    }
+    var i = open;
+    while (true) {
+      i = s.indexOfChar(chBacktick, i);
+      if (i < 0) {
+        _noCode |= 1 << length;
+        _noCodeFrom[length] = from;
+        return -1;
+      }
+      final end = s.scanRunOf(chBacktick, i);
+      if (end - i == length) {
+        return end;
+      }
+      i = end;
+    }
+  }
+
+  /// Emits `[pos, to)` as [kind], with its code spans as code.
+  void _emitAround(TokenKind kind, int to) {
+    var i = s.pos;
+    while (i < to) {
+      final u = s.unitAt(i);
+      if (u == chBackslash) {
+        i += 2;
+      } else if (u == chBacktick) {
+        final open = s.scanRunOf(chBacktick, i);
+        final end = _codeEnd(i, open);
+        if (end >= 0 && end <= to) {
+          s
+            ..emit(kind, i)
+            ..emit(TokenKind.markupCode, end);
+          i = end;
+        } else {
+          i = open;
         }
-        final end = s.scanRunOf(chBacktick, i);
-        if (end - i == length) {
-          s.emit(TokenKind.markupCode, end);
-          return;
-        }
-        i = end;
+      } else {
+        i++;
       }
     }
-    s.emit(TokenKind.plain, open);
+    s.emit(kind, to);
   }
 
   void _emphasis(int mark) {
@@ -607,6 +651,7 @@ final class _Line {
         (mark == chStar || !_isWordUnit(s.peek(-1)));
     if (opens && failed & bit == 0) {
       var i = open;
+      var code = false;
       while (i < len) {
         final u = s.unitAt(i);
         if (u == chBackslash) {
@@ -614,7 +659,15 @@ final class _Line {
           continue;
         }
         if (u != mark) {
-          i++;
+          // A code span binds tighter: a mark in it closes nothing.
+          if (u == chBacktick) {
+            final run = s.scanRunOf(chBacktick, i);
+            final end = _codeEnd(i, run);
+            code = code || end >= 0;
+            i = end < 0 ? run : end;
+          } else {
+            i++;
+          }
           continue;
         }
         final end = s.scanRunOf(mark, i);
@@ -623,7 +676,11 @@ final class _Line {
             !isBlankUnit(s.unitAt(i - 1)) &&
             (mark == chStar || end == len || !_isWordUnit(s.unitAt(end)));
         if (closes) {
-          s.emit(kind, end);
+          if (code) {
+            _emitAround(kind, end);
+          } else {
+            s.emit(kind, end);
+          }
           return;
         }
         i = end;
@@ -676,19 +733,25 @@ final class _Line {
           } else if (c == chOpenParen) {
             depth++;
           } else if (c == chCloseParen && --depth == 0) {
-            s.emit(TokenKind.markupLink, i + 1);
+            _emitLink(close, i + 1);
             return;
           }
         }
       } else if (after == chOpenBracket) {
         final end = _bracketEnd(close + 1);
         if (end >= 0) {
-          s.emit(TokenKind.markupLink, end + 1);
+          _emitLink(close, end + 1);
           return;
         }
       }
     }
     s.emit(TokenKind.plain, open + 1);
+  }
+
+  /// Emits the link up to [end], whose text ends with the `]` at [close].
+  void _emitLink(int close, int end) {
+    _emitAround(TokenKind.markupLink, close);
+    s.emit(TokenKind.markupLink, end);
   }
 
   /// Zero-substring check for `<scheme:path>` / `<user@host>` autolinks vs

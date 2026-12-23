@@ -10,11 +10,13 @@ import '../kernel/state_table.dart';
 import '../kernel/token.dart';
 import '../kernel/word_table.dart';
 
-/// Lua: keywords, standard library globals, functions, `::labels::`,
-/// hex/binary-exponent numbers, backslash-continued strings, and long brackets
-/// (`--[[...]]`, `[=[...]=]`) matched without allocating delimiter strings.
+/// Lua: keywords, standard library globals, functions, `::labels::`, `---` doc
+/// comments, hex/binary-exponent numbers, backslash-continued strings, and long
+/// brackets (`--[[...]]`, `[=[...]=]`) matched without allocating delimiter
+/// strings.
 const luaLanguage = Language(
   name: 'lua',
+  aliases: ['rockspec'],
   extensions: ['lua', 'rockspec'],
   editing: EditingData(
     lineComment: '--',
@@ -95,7 +97,9 @@ final class _LuaLexer extends Lexer {
             return s.states.state(_longComment, flags: level);
           }
         } else {
-          s.emitRest(TokenKind.comment);
+          // `---` documents, a longer run of dashes separates.
+          final doc = s.peek(2) == chMinus && s.peek(3) != chMinus;
+          s.emitRest(doc ? TokenKind.docComment : TokenKind.comment);
         }
       } else if (c == chOpenBracket && _longLevel(s, s.pos) >= 0) {
         final level = _longLevel(s, s.pos);

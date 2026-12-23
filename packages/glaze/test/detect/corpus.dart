@@ -739,4 +739,57 @@ loop(Count) ->
             io:format("done: ~p~n", [Count])
     end.
 ''',
+  'latex': r'''
+\documentclass[11pt]{article}
+\usepackage{amsmath}
+\title{Shapes}
+
+\begin{document}
+\maketitle
+
+\section{Areas}
+The area of a circle is $\pi r^2$, see~\cite{euclid}.
+
+\begin{equation}
+  A = \int_0^r 2 \pi x \, dx
+\end{equation}
+
+\end{document}
+''',
+  'nginx': r'''
+upstream backend {
+    server 127.0.0.1:8080;
+}
+
+server {
+    listen 80;
+    server_name example.com;
+
+    location / {
+        proxy_pass http://backend;
+        proxy_set_header Host $host;
+    }
+
+    location ~* \.(png|css)$ {
+        expires 30d;
+    }
+}
+''',
+  'batch': '''
+@echo off
+setlocal
+rem Copy the build output.
+set "OUT=%~dp0out"
+
+if not exist "%OUT%" mkdir "%OUT%"
+for %%f in (*.dll) do (
+    copy /y "%%f" "%OUT%" >nul
+)
+if errorlevel 1 goto :failed
+exit /b 0
+
+:failed
+echo Copy failed
+exit /b 1
+''',
 };
