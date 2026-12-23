@@ -25,6 +25,7 @@ own rules and checks belong outside these markers.
 - This repository is a Dart pub workspace containing:
   - `packages/glaze` — pure Dart core with **zero runtime dependencies** (`packages/glaze/pubspec.yaml` has no `dependencies:` section). Consumer API lives in `package:glaze/glaze.dart`; lexer authoring API lives in `package:glaze/lexer.dart`.
   - `packages/glaze_flutter` — Flutter companion package (themes via `theme_extensions_builder`, `GlazeSpanBuilder`, controllers, widgets, and render primitives). Consumer widgets live in `package:glaze_flutter/glaze_flutter.dart`; low-level `RenderGlaze*` classes live in `package:glaze_flutter/rendering.dart`.
+- Run `flutter pub get` at the root of a new git worktree before anything else. Without its own `.dart_tool`, a worktree under `.claude/worktrees` takes the packages of the main checkout: the analyzer reports new members as undefined, and tests can pass on code that is not the worktree's.
 - Run verification through `xtask` from the repository root:
   - `dart run tool/xtask.dart check` — validates `xtask.yaml`, checks formatting, runs `dart analyze --fatal-infos`, and runs both `packages/glaze` and `packages/glaze_flutter` test suites.
   - `dart run tool/xtask.dart bench` — compiles and runs the AOT throughput benchmark and the VM Service allocation check for `packages/glaze`, plus `packages/glaze_flutter/benchmark/flutter_benchmark.dart`.
