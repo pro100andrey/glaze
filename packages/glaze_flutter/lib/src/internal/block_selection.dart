@@ -12,6 +12,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
 
+import '../span/span_builder.dart';
 import '../widgets/token_tap.dart';
 
 /// A container registers with the one around it when it gets content. Outside
@@ -104,21 +105,39 @@ final class _EdgesDelegate extends _NestedDelegate {
 
   final _GlazeBlockEdgesState _state;
 
+  /// The selectables the block stands among, or null when no container
+  /// around it holds it.
+  ///
+  /// The registrar of the block need not be that container: a list puts one of
+  /// its own around each child, which passes selectables on.
+  List<Selectable>? _siblings(Selectable entry) {
+    List<Selectable>? found;
+    _state.context.visitAncestorElements((element) {
+      final widget = element.widget;
+      if (widget is SelectionRegistrarScope) {
+        final registrar = widget.registrar;
+        if (registrar is MultiSelectableSelectionContainerDelegate &&
+            registrar.selectables.contains(entry)) {
+          found = registrar.selectables;
+        }
+      }
+      return found == null;
+    });
+    return found;
+  }
+
   @override
   SelectedContent? getSelectedContent() {
     final content = super.getSelectedContent();
-    final parent = _state.widget.parent;
     final entry = _state._entry;
-    if (content == null ||
-        entry == null ||
-        parent is! MultiSelectableSelectionContainerDelegate) {
+    if (content == null || entry == null) {
       return content;
     }
-    final siblings = parent.selectables;
+    final siblings = _siblings(entry);
+    if (siblings == null) {
+      return content;
+    }
     final at = siblings.indexOf(entry);
-    if (at < 0) {
-      return content;
-    }
     final before = at > 0 && _isSelected(siblings[at - 1]);
     final after = at + 1 < siblings.length && _isSelected(siblings[at + 1]);
     final breakAfter = after && _blocks[siblings[at + 1]] == null;
@@ -304,9 +323,14 @@ final class _LinesDelegate extends _NestedDelegate {
     var column = drawn;
     if (tabSize > 0 && drawn > 0) {
       final text = _lineText(line);
-      column = isEnd
-          ? glazeSourceColumn(text, drawn - 1, tabSize) + 1
-          : glazeSourceColumn(text, drawn, tabSize);
+      if (isEnd) {
+        column = glazeSourceColumn(text, drawn - 1, tabSize) + 1;
+      } else if (drawn < GlazeTabStops(tabSize).drawnLength(text)) {
+        column = glazeSourceColumn(text, drawn, tabSize);
+      } else {
+        // No character is drawn here to ask for.
+        column = text.length;
+      }
     }
     return math.min(column, _lineLength(line));
   }

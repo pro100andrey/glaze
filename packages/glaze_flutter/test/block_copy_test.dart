@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -382,6 +384,117 @@ void main() {
     await tester.pumpWidget(_area(const []));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('puts the line breaks around a block in a list', (tester) async {
+    final clipboard = mockClipboard(tester);
+    for (final keepAlives in [true, false]) {
+      await tester.pumpWidget(
+        app(
+          SelectionArea(
+            child: ListView(
+              key: ValueKey(keepAlives),
+              addAutomaticKeepAlives: keepAlives,
+              children: const [
+                Text('before'),
+                GlazeCodeBlock(code: _code),
+                Text('behind'),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await _expectDrag(
+        tester,
+        clipboard,
+        _at(tester, 'before', 3),
+        _at(tester, 'behind', 4),
+        'ore\n$_code\nbehi',
+      );
+      await _selectAll(tester, find.text('before'));
+      expect(await _copy(tester, clipboard), 'before\n$_code\nbehind');
+    }
+  });
+
+  testWidgets('starts at the end of a line with tabs', (tester) async {
+    final clipboard = mockClipboard(tester);
+    const code = 'a {\n\tb;\n\n\t\tc; // d\n}';
+    await tester.pumpWidget(
+      _area(const [GlazeCodeBlock(code: code, tabSize: 4)]),
+    );
+
+    await _expectDrag(
+      tester,
+      clipboard,
+      _at(tester, 'a {', 3),
+      _at(tester, '    b;', 0),
+      '\n',
+    );
+    await _expectDrag(
+      tester,
+      clipboard,
+      _at(tester, '    b;', 6),
+      _blank(tester, '        c; // d', 0),
+      '\n',
+    );
+    await _expectDrag(
+      tester,
+      clipboard,
+      _at(tester, '        c; // d', 15),
+      _at(tester, '}', 0),
+      '\n',
+    );
+  });
+
+  for (final tabSize in [0, 4]) {
+    testWidgets('copies what lies between any two points, tabs: $tabSize', (
+      tester,
+    ) async {
+      final clipboard = mockClipboard(tester);
+      const code = 'void main() {\n\tprint("a");\n\n\t\tfinal x = 1;\t// c\n}';
+      await tester.pumpWidget(
+        _area([GlazeCodeBlock(code: code, tabSize: tabSize)]),
+      );
+      await tester.pumpAndSettle();
+      final lines = code.split('\n');
+      final stops = GlazeTabStops(tabSize);
+      int offset((int, int) p) =>
+          lines.take(p.$1).fold(p.$2, (sum, line) => sum + line.length + 1);
+      // A blank row is reached from the row under it.
+      Offset point((int, int) p) => lines[p.$1].isEmpty
+          ? _blank(tester, stops.drawnText(lines[p.$1 + 1]), 0)
+          : _at(
+              tester,
+              stops.drawnText(lines[p.$1]),
+              stops.drawnColumn(lines[p.$1], p.$2),
+            );
+
+      final random = math.Random(tabSize);
+      (int, int) pick() {
+        final line = random.nextInt(lines.length);
+        return (line, random.nextInt(lines[line].length + 1));
+      }
+
+      for (var i = 0; i < 80; i++) {
+        var from = pick();
+        // Ends of lines are where the columns go wrong.
+        if (i.isEven) {
+          from = (from.$1, lines[from.$1].length);
+        }
+        final to = pick();
+        await tester.tapAt(const Offset(1, 1), kind: PointerDeviceKind.mouse);
+        await _drag(tester, point(from), point(to));
+        final a = offset(from);
+        final b = offset(to);
+        expect(
+          await _copy(tester, clipboard),
+          code.substring(math.min(a, b), math.max(a, b)),
+          reason: '$from to $to',
+        );
+      }
+    });
+  }
 
   testWidgets('selects one line on a triple click', (tester) async {
     final clipboard = mockClipboard(tester);
