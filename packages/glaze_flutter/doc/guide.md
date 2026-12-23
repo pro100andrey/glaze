@@ -40,6 +40,10 @@ parameter, the nearest `GlazeTheme`, `ThemeData.extensions`, and then the
 `light` or `dark` preset, whichever matches the brightness of the `ThemeData` or
 of the platform. No `MaterialApp` is needed.
 
+`ThemeData` is the one of `material_ui`. The widgets do not see that of
+`package:flutter/material.dart`, so such an app sets a `GlazeTheme`, as the
+[README](https://pub.dev/packages/glaze_flutter#themes) shows.
+
 ## Sources of a code view
 
 | Constructor | Source |
