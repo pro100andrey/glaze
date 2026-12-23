@@ -265,7 +265,10 @@ final class EditableSourceDocument implements LineSource {
       _listeners[0](edit);
     } else if (_listeners.length > 1) {
       for (final listener in List.of(_listeners)) {
-        listener(edit);
+        // One before it may have removed it.
+        if (_listeners.contains(listener)) {
+          listener(edit);
+        }
       }
     }
   }

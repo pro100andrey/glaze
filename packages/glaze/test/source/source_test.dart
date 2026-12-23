@@ -167,6 +167,17 @@ void main() {
       cp.release();
     });
 
+    test('a listener removed during an edit is not called for it', () {
+      final document = EditableSourceDocument('a');
+      var calls = 0;
+      void second(LineEdit _) => calls++;
+      document
+        ..addEditListener((_) => document.removeEditListener(second))
+        ..addEditListener(second)
+        ..insert(0, 'b');
+      expect(calls, 0);
+    });
+
     test('feeds multi-piece ASCII edits with zero strings and falls back', () {
       final doc = EditableSourceDocument('hello world\r\nsecond');
       final s = TokenScanner('');

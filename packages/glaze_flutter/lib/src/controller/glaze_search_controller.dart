@@ -392,8 +392,8 @@ final class GlazeSearchController extends ChangeNotifier {
   }
 
   void _handleEdit(LineEdit edit) {
-    final version = _watched!.version;
-    if (version == _watchedVersion) {
+    final version = _watched?.version;
+    if (version == null || version == _watchedVersion) {
       return; // a listener called before this one has refreshed already
     }
     _watchedVersion = version == _watchedVersion + 1 ? version : -1;

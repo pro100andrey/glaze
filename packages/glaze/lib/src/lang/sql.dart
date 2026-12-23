@@ -134,15 +134,15 @@ bool _mayEndBeforeTable(TokenScanner s) {
     }
     return false;
   }
-  // The keyword may touch a number: `1FROM`.
   var from = end;
-  while (from > 0 && end - from < 16 && _inKeyword(s.unitAt(from - 1))) {
+  while (from > 0 && isIdentPartUnit(s.unitAt(from - 1))) {
     from--;
   }
-  return end > from && (s.lookupRange(_words, from, end) & _tableBit) != 0;
+  // The keyword may touch a number: `1FROM`, `0xBJOIN`.
+  return end > from &&
+      (isDigitUnit(s.unitAt(from)) ||
+          (s.lookupRange(_words, from, end) & _tableBit) != 0);
 }
-
-bool _inKeyword(int unit) => isIdentPartUnit(unit) && !isDigitUnit(unit);
 
 final class _SqlLexer extends Lexer {
   const _SqlLexer();

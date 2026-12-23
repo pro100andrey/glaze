@@ -310,6 +310,12 @@ void main() {
       expect(_kind('perl', r'local $" = 1;', 0, r'$"'), TokenKind.variable);
     });
 
+    test('a sub named like a quote operator is called with &', () {
+      _expectCode('perl', r'my @r = &s($x);', word: r'my $zz');
+      _expectCode('perl', 'my @r = &y;', word: r'my $zz');
+      expect(_kind('perl', r'$a &&s/x/y/', 0, 's/x/y/'), TokenKind.regex);
+    });
+
     test('heredocs', () {
       _expectCode('perl', r'my $x = 1<<4;', word: r'my $zz');
       _expectCode('perl', 'print << "EOF";\nit\'s\nEOF', word: r'my $zz');
@@ -324,6 +330,11 @@ void main() {
         'croak << "HERE";\ndon\'t\nHERE',
         "croak <<eof;\ndon't\neof",
         "if (1) {croak <<eof}\ndon't\neof",
+        "print FH<<EOF;\ndon't\nEOF",
+        'print {\$fh}<<"a b";\ndon\'t\na b',
+        "printf \$fh<<EOF, 1;\ndon't\nEOF",
+        r'my $x = FOO<<BAR;',
+        r'my $x = $y{a}<<BAR;',
         r'my $x = $y <<shift;',
         r'my $x = FLAG <<shift;',
         r'my $x = ${y} << "2";',
@@ -331,6 +342,83 @@ void main() {
       ]) {
         _expectCode('perl', source, word: r'my $zz');
       }
+    });
+  });
+
+  group('bash expansions', () {
+    test('a closing paren in a value does not make a case pattern', () {
+      for (final source in const [
+        r'x="${a//\)/]}"',
+        r'x=${a//\)/]}',
+        'x=")"',
+        "x=')'",
+        r'"${a//\)/]}" b',
+        r'echo\) "a"',
+      ]) {
+        _expectCode('bash', '$source\ntrue');
+      }
+      final lines = _lex('bash', 'case x in\n"b c")  ls;;\n\\)|d) ls;;\nesac');
+      expect(lines[1], contains((TokenKind.function, 'ls')));
+      expect(lines[2], contains((TokenKind.function, 'ls')));
+      expect(lines[3], [(TokenKind.keyword, 'esac')]);
+    });
+
+    test('an apostrophe in a quoted default is text', () {
+      for (final source in const [
+        r'''echo "${x:-it's}"''',
+        r'''echo "${x%'}'}"''',
+        r'''echo "${x//'"'/}"''',
+        r'''echo ${x:-'}'}''',
+        "cat <<E\n\${x:-it's}\nE",
+      ]) {
+        _expectCode('bash', source);
+        final last = _lex('bash', source).last.last.$2;
+        expect(last, anyOf('"', endsWith('}'), 'E'), reason: source);
+      }
+    });
+
+    test('an expansion may span lines', () {
+      for (final source in const [
+        'A=\${1:?"T \$(\n  echo\n)"}',
+        'B="\${x:-\n it\'s\n \$(ls "a")\n}"',
+        'a=\$(echo \${x:-\$(\n ls) } )',
+        'z=\${(f)"\$(\n ls\n)"}',
+        'a=\${x:-\\}\n}',
+      ]) {
+        _expectCode('bash', source);
+      }
+      final lines = _lex('bash', 'A=\${1:?"T \$(\n  echo\n)"}');
+      expect(lines[1].last, (TokenKind.function, 'echo'));
+      expect(lines[2].last, (TokenKind.variable, '}'));
+    });
+
+    test('an unfinished expansion ends with its line', () {
+      _expectCode('bash', r'echo ${x');
+      _expectCode('bash', 'cat <<E\n\${x:-\nE');
+      _expectCode('bash', r'x="${x:-{}"');
+      _expectCode('bash', r'x="${x:-{}}"');
+      _expectCode('bash', r'x="${b:-${c:-{}}"');
+    });
+
+    test('nested subshells are not arithmetic', () {
+      for (final source in const [
+        r'X=$((python3 a.py --do="b" && echo "it") || echo "no")',
+        '((gzip -c "\$f" 4>&-\n echo "it\'s") 3>&-) 5<&0',
+        '((cd a; ls) | wc)',
+        r'if ((a > (1+2))); then x=$(((1+2)*3)); fi',
+        'x=\$(( a +\n b ))',
+        r'x=$((${#a}*2))',
+      ]) {
+        _expectCode('bash', source);
+      }
+      expect(
+        _lex('bash', r'X=$((ls -l) | wc)').single,
+        contains((TokenKind.function, 'ls')),
+      );
+      expect(
+        _lex('bash', r'X=$((ls - l))').single,
+        contains((TokenKind.variable, 'ls')),
+      );
     });
   });
 
@@ -755,6 +843,7 @@ void main() {
     test('fuzz: skipped lines end where lexed ones do around tables', () {
       const parts = [
         'FROM', 'from', 'JOIN', 'xFROM', '_from', '1', '~', ',', ' ', ';', //
+        '0x', 'b', 'join', '.5', 'e', r'$',
         '(', ')', '#', '#t', '-- x', '/*', '*/', "'", 'a', '.', 'as', 'é',
       ];
       final rng = Random(5);

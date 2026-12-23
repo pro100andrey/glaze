@@ -1,6 +1,8 @@
 /// Perl language definition and lexer.
 library;
 
+import 'dart:typed_data';
+
 import '../kernel/ascii.dart';
 import '../kernel/char_table.dart';
 import '../kernel/language.dart';
@@ -56,6 +58,15 @@ final _words = WordTable.combine([
   (const ['m', 'q', 'qq', 'qw', 'qr', 'qx', 's', 'tr', 'y'], _quoteOpBit),
 ]);
 
+/// `/` and the first letters of the quote operators: `m`, `q`, `s`, `t`, `y`.
+final Uint8List _quoteStarts = () {
+  final table = Uint8List(128);
+  for (final unit in const [chSlash, 0x6D, 0x71, 0x73, 0x74, 0x79]) {
+    table[unit] = 1;
+  }
+  return table;
+}();
+
 final _podHeads = WordSet.split(
   'pod head1 head2 head3 head4 over item back begin end for encoding',
 );
@@ -76,6 +87,18 @@ final class _PerlLexer extends Lexer {
         !_mayQuote(s)) {
       return StateId.root;
     }
+    if (!state.isRoot && s.pos == 0 && !s.isBalancedGuest) {
+      final frame = s.states[state]!;
+      final stays = switch (frame.mode) {
+        // Only a line that starts with `=` leaves or enters documentation.
+        _pod || _data => s.atEnd || s.current != chEquals,
+        _heredoc => !_endsHeredoc(s, frame),
+        _ => false,
+      };
+      if (stays) {
+        return state;
+      }
+    }
     return lexLine(s, state);
   }
 
@@ -84,13 +107,13 @@ final class _PerlLexer extends Lexer {
   static bool _mayQuote(TokenScanner s) {
     final len = s.length;
     for (var i = s.pos; i < len; i++) {
+      i = s.scanOutsideTable(_quoteStarts, i);
+      if (i >= len) {
+        return false;
+      }
       final c = s.unitAt(i);
       if (c == chSlash) {
         return true;
-      }
-      // m, q, s, t, y
-      if (c != 0x6D && c != 0x71 && c != 0x73 && c != 0x74 && c != 0x79) {
-        continue;
       }
       // Not inside a word. `$1m|` and `$^Wm|` end a variable first.
       final before = s.unitAt(i - 1);
@@ -165,14 +188,16 @@ final class _PerlLexer extends Lexer {
   }
 
   LexStateNode? _heredocLine(TokenScanner s, LexStateNode frame) {
-    final tag = frame.text;
-    final lead = frame.flags & _indented != 0 ? s.skipBlanks(0) : 0;
-    final ends =
-        s.pos == 0 &&
-        s.startsWithAt(tag, lead) &&
-        s.skipBlanks(lead + tag.length) == s.length;
+    final ends = s.pos == 0 && _endsHeredoc(s, frame);
     s.emitRest(TokenKind.string);
     return ends ? frame.parent : frame;
+  }
+
+  static bool _endsHeredoc(TokenScanner s, LexStateNode frame) {
+    final tag = frame.text;
+    final lead = frame.flags & _indented != 0 ? s.skipBlanks(0) : 0;
+    return s.startsWithAt(tag, lead) &&
+        s.skipBlanks(lead + tag.length) == s.length;
   }
 
   LexStateNode? _code(TokenScanner s) {
@@ -189,10 +214,7 @@ final class _PerlLexer extends Lexer {
         s.emitRest(TokenKind.comment);
       } else if (c == chDoubleQuote || c == chQuote || c == chBacktick) {
         s.emitLength(TokenKind.string, 1);
-        final next = _quoteBody(
-          s,
-          c == chQuote ? c : c | _interpolates,
-        );
+        final next = _quoteBody(s, c == chQuote ? c : c | _interpolates);
         if (next != null) {
           return next;
         }
@@ -279,6 +301,7 @@ final class _PerlLexer extends Lexer {
     final twoBefore = s.unitAt(start - 2);
     if (before == chGreater && twoBefore == chMinus ||
         before == chColon && twoBefore == chColon ||
+        before == chAmp && twoBefore != chAmp ||
         before == chMinus && twoBefore != chMinus) {
       return -1;
     }
@@ -475,7 +498,7 @@ final class _PerlLexer extends Lexer {
     }
     // After a value `<<` shifts, except in the `print $fh <<EOF` form.
     if (!termExpected &&
-        !(_afterCall(s) && (at == i || quoted)) &&
+        !((_afterCall(s) || _afterPrint(s)) && (at == i || quoted)) &&
         !(isBlankUnit(s.peek(-1)) &&
             at == i &&
             (quoted || flags != 0 || isUpperUnit(s.unitAt(from))))) {
@@ -513,6 +536,40 @@ final class _PerlLexer extends Lexer {
               chOpenBrace => i < 2 || !_isSigil(s.unitAt(i - 2)),
               _ => true,
             });
+  }
+
+  /// Whether a file handle right after `print`, `printf` or `say` precedes
+  /// [TokenScanner.pos]: `print FH<<EOF`, `print {$fh} <<EOF`.
+  static bool _afterPrint(TokenScanner s) {
+    var i = s.pos;
+    if (s.unitAt(i - 1) == chCloseBrace) {
+      while (i > 0 && s.unitAt(i - 1) != chOpenBrace) {
+        i--;
+      }
+      if (i == 0) {
+        return false;
+      }
+      i--;
+    } else {
+      while (i > 0 && isIdentPartUnit(s.unitAt(i - 1))) {
+        i--;
+      }
+      if (s.unitAt(i - 1) == chDollar) {
+        i--;
+      }
+    }
+    var end = i;
+    while (end > 0 && isBlankUnit(s.unitAt(end - 1))) {
+      end--;
+    }
+    var from = end;
+    while (from > 0 && isIdentPartUnit(s.unitAt(from - 1))) {
+      from--;
+    }
+    return i < s.pos &&
+        (s.isWord(from, end, 'print') ||
+            s.isWord(from, end, 'printf') ||
+            s.isWord(from, end, 'say'));
   }
 
   static bool _isSigil(int u) => u == chDollar || u == chAt || u == chPercent;

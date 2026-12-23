@@ -32,7 +32,10 @@
   and Astro comments.
 - Bash, Dockerfile, justfile, PowerShell, log, gitignore, YAML, OCaml, and F#:
   multi-line state leaks, a stack overflow, and quadratic scans. Every form of a
-  Bash `case` pattern inside `$(...)`.
+  Bash `case` pattern inside `$(...)`, `${...}` over several lines and with an
+  apostrophe or an escaped paren, and subshells in `$((a) | b)`.
+- `EditableSourceDocument`: an edit listener removed by another one during an
+  edit is not called for it.
 
 ### Changed
 

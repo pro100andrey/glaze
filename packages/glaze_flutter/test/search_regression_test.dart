@@ -67,6 +67,24 @@ void main() {
     expect(found(), [1, 6]);
   });
 
+  test('a listener that comes before the search may clear or drop it', () {
+    for (final drop in [true, false]) {
+      final document = EditableSourceDocument('foo');
+      final search = GlazeSearchController();
+      document.addEditListener((_) => drop ? search.dispose() : search.clear());
+      search
+        ..attachSource(document)
+        ..setQuery('foo');
+      document.insert(0, 'foo\n');
+      expect(search.matches, drop ? hasLength(1) : isEmpty);
+      if (!drop) {
+        search
+          ..setQuery('foo')
+          ..dispose();
+      }
+    }
+  });
+
   test('the active match keeps its line when lines come before it', () {
     for (final limit in [2, 10]) {
       final document = EditableSourceDocument('a\nfoo\nfoo\nfoo');
