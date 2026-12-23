@@ -24,6 +24,7 @@ import '../theme/glaze_theme.dart';
 import '../theme/glaze_theme_data.dart';
 import 'glaze_code_view_controller.dart';
 import 'glaze_line_decoration.dart';
+import 'glaze_token.dart';
 import 'sliver_glaze_code.dart';
 
 /// High-performance virtualized code viewer capable of displaying 100,000+
@@ -57,6 +58,7 @@ final class GlazeCodeView extends StatefulWidget {
     this.overlaysForLine,
     this.lineDecorationOf,
     this.onLineTap,
+    this.onTokenTap,
     this.checkpointsPerFrame = 8,
     super.key,
   }) : assert(
@@ -87,6 +89,7 @@ final class GlazeCodeView extends StatefulWidget {
     this.overlaysForLine,
     this.lineDecorationOf,
     this.onLineTap,
+    this.onTokenTap,
     this.checkpointsPerFrame = 8,
     super.key,
   }) : code = null,
@@ -116,6 +119,7 @@ final class GlazeCodeView extends StatefulWidget {
     this.overlaysForLine,
     this.lineDecorationOf,
     this.onLineTap,
+    this.onTokenTap,
     this.checkpointsPerFrame = 8,
     super.key,
   }) : code = null,
@@ -145,6 +149,7 @@ final class GlazeCodeView extends StatefulWidget {
     this.overlaysForLine,
     this.lineDecorationOf,
     this.onLineTap,
+    this.onTokenTap,
     this.checkpointsPerFrame = 8,
     super.key,
   }) : code = null,
@@ -178,6 +183,7 @@ final class GlazeCodeView extends StatefulWidget {
     this.overlaysForLine,
     this.lineDecorationOf,
     this.onLineTap,
+    this.onTokenTap,
     this.checkpointsPerFrame = 8,
     super.key,
   }) : code = null,
@@ -258,6 +264,12 @@ final class GlazeCodeView extends StatefulWidget {
 
   /// Optional callback invoked when a gutter line number is tapped (0-based).
   final ValueChanged<int>? onLineTap;
+
+  /// Optional callback invoked when a token of the code is tapped.
+  ///
+  /// A drag, a long press, and a tap beside the text do not call it. Each tap
+  /// of a double tap does. A tap detector around the view gets the tap too.
+  final ValueChanged<GlazeToken>? onTokenTap;
 
   /// Checkpoints caught up per frame when running an internal [Highlighter].
   final int checkpointsPerFrame;
@@ -546,6 +558,7 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
         overlaysForLine: widget.overlaysForLine,
         lineDecorationOf: widget.lineDecorationOf,
         onLineTap: widget.onLineTap,
+        onTokenTap: widget.onTokenTap,
         checkpointsPerFrame: widget.checkpointsPerFrame,
         metricsController: viewController,
       );
@@ -567,6 +580,7 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
         overlaysForLine: widget.overlaysForLine,
         lineDecorationOf: widget.lineDecorationOf,
         onLineTap: widget.onLineTap,
+        onTokenTap: widget.onTokenTap,
         checkpointsPerFrame: widget.checkpointsPerFrame,
         metricsController: viewController,
       );
@@ -587,6 +601,7 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
       overlaysForLine: widget.overlaysForLine,
       lineDecorationOf: widget.lineDecorationOf,
       onLineTap: widget.onLineTap,
+      onTokenTap: widget.onTokenTap,
       checkpointsPerFrame: widget.checkpointsPerFrame,
       metricsController: viewController,
     );

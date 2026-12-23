@@ -28,6 +28,7 @@ own rules and checks belong outside these markers.
 - Run verification through `xtask` from the repository root:
   - `dart run tool/xtask.dart check` — validates `xtask.yaml`, checks formatting, runs `dart analyze --fatal-infos`, and runs both `packages/glaze` and `packages/glaze_flutter` test suites.
   - `dart run tool/xtask.dart bench` — compiles and runs the AOT throughput benchmark and the VM Service allocation check for `packages/glaze`, plus `packages/glaze_flutter/benchmark/flutter_benchmark.dart`.
+  - `dart run tool/xtask.dart compare` — counts instructions per highlighted line with `perf stat` (Linux) for the checkout and for `glaze` 0.1.0 from pub.dev, and fails when a case is above 1.02.
 - **Zero `RegExp` in `lib/`**: every scanner, number parser, directive matcher, shebang parser, search, and word classifier in `packages/*/lib/` uses direct code-unit loops.
 - **Portable 30-bit bitwise math**: never shift by 32 or more bits in code that must run under `dart2js` / `dart2wasm` as well as the Dart VM and AOT.
 - Every public API member requires a doc comment (`public_member_api_docs: true`).

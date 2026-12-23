@@ -61,6 +61,11 @@ tasks:
     needs: [get]
     do: bench
 
+  compare:
+    desc: compare instructions per highlighted line with glaze 0.1.0 (Linux)
+    needs: [get]
+    do: compare
+
   # By hand only, so in no gate: an upload cannot be taken back.
   publish-glaze:
     desc: publish packages/glaze to pub.dev using xtask_kit
