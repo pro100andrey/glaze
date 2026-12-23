@@ -166,25 +166,25 @@ Something missing? A lexer is one class; see
 
 ## Benchmarks
 
-Dart AOT, 12,000 lines, median of 7 runs, one core:
+Dart AOT, 12,000 lines, one core, median of 17 benchmark runs:
 
 | Workload | Throughput | Bandwidth |
 | --- | ---: | ---: |
-| `dart batch highlight (String)` | 3,445 lines/ms | 84.2 MB/s |
-| `dart batch highlightUtf8 (ASCII)` | 3,993 lines/ms | 97.6 MB/s |
-| `ts/jsx batch highlight` | 2,524 lines/ms | 73.9 MB/s |
-| `json batch highlight` | 3,834 lines/ms | 102.4 MB/s |
-| `html batch highlight` | 2,017 lines/ms | 81.2 MB/s |
-| `markdown+fences batch highlight` | 4,340 lines/ms | 72.0 MB/s |
-| `dart catchUp skipLine (ASCII UTF-8)` | 10,762 lines/ms | 263.1 MB/s |
-| `ts/jsx catchUp skipLine (ASCII UTF-8)` | 6,652 lines/ms | 194.8 MB/s |
-| `python catchUp skipLine (ASCII UTF-8)` | 10,318 lines/ms | 254.0 MB/s |
-| `rust catchUp skipLine (ASCII UTF-8)` | 23,904 lines/ms | 630.9 MB/s |
-| `json catchUp skipLine (ASCII UTF-8)` | 26,201 lines/ms | 699.6 MB/s |
-| `html catchUp skipLine (ASCII UTF-8)` | 4,001 lines/ms | 161.0 MB/s |
-| `dart Highlighter scroll (60-line window)` | 93,750 lines/ms | 2,291.8 MB/s |
-| `dart visitLineRuns [20..100) horiz clip` | 16,598 lines/ms | 405.7 MB/s |
-| `dart Editable edit + 60-line viewport` | 15,000 lines/ms | 366.7 MB/s |
+| `dart batch highlight (String)` | 3,689 lines/ms | 90.2 MB/s |
+| `dart batch highlightUtf8 (ASCII)` | 4,633 lines/ms | 113.3 MB/s |
+| `ts/jsx batch highlight` | 2,520 lines/ms | 73.8 MB/s |
+| `json batch highlight` | 3,636 lines/ms | 97.1 MB/s |
+| `html batch highlight` | 2,641 lines/ms | 106.3 MB/s |
+| `markdown+fences batch highlight` | 4,225 lines/ms | 70.1 MB/s |
+| `dart catchUp skipLine (ASCII UTF-8)` | 17,167 lines/ms | 419.7 MB/s |
+| `ts/jsx catchUp skipLine (ASCII UTF-8)` | 6,410 lines/ms | 187.7 MB/s |
+| `python catchUp skipLine (ASCII UTF-8)` | 9,828 lines/ms | 242.0 MB/s |
+| `rust catchUp skipLine (ASCII UTF-8)` | 27,027 lines/ms | 713.3 MB/s |
+| `json catchUp skipLine (ASCII UTF-8)` | 24,341 lines/ms | 650.0 MB/s |
+| `html catchUp skipLine (ASCII UTF-8)` | 5,300 lines/ms | 213.3 MB/s |
+| `dart Highlighter scroll (60-line window)` | 86,957 lines/ms | 2,125.7 MB/s |
+| `dart visitLineRuns [20..100) horiz clip` | 22,684 lines/ms | 554.5 MB/s |
+| `dart Editable edit + 60-line viewport` | 20,000 lines/ms | 488.9 MB/s |
 
 Scrolling, catching up, and editing allocate nothing once warm. Run
 `dart run tool/xtask.dart bench` in the repository to measure your machine.

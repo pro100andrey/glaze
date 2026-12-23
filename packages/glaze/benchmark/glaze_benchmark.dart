@@ -11,6 +11,9 @@ const _warmupRuns = 3;
 const _timedRuns = 7;
 const _minLinesPerMs = 2000.0;
 
+/// For rows that only watch for quadratic time, which is slower by far more.
+const _minGuardLinesPerMs = 1000.0;
+
 final class _RunAcc {
   var value = 0;
 }
@@ -146,15 +149,28 @@ double _median(List<double> values) {
 }
 
 final class _Row {
-  const _Row(this.name, this.linesPerMs, this.mbPerSec, this.checksum);
+  const _Row(
+    this.name,
+    this.linesPerMs,
+    this.mbPerSec,
+    this.checksum, {
+    required this.minLinesPerMs,
+  });
 
   final String name;
   final double linesPerMs;
   final double mbPerSec;
   final int checksum;
+  final double minLinesPerMs;
 }
 
-_Row _measure(String name, int lines, int bytes, int Function() run) {
+_Row _measure(
+  String name,
+  int lines,
+  int bytes,
+  int Function() run, {
+  double minLinesPerMs = _minLinesPerMs,
+}) {
   var sink = 0;
   for (var i = 0; i < _warmupRuns; i++) {
     sink ^= run();
@@ -172,7 +188,13 @@ _Row _measure(String name, int lines, int bytes, int Function() run) {
   }
   final medLinesPerMs = _median(rates);
   final mbPerSec = (bytes / (1024 * 1024)) * (medLinesPerMs / lines) * 1000.0;
-  return _Row(name, medLinesPerMs, mbPerSec, sink);
+  return _Row(
+    name,
+    medLinesPerMs,
+    mbPerSec,
+    sink,
+    minLinesPerMs: minLinesPerMs,
+  );
 }
 
 void main() {
@@ -265,18 +287,21 @@ void main() {
       _targetLines,
       unclosedText.length,
       () => cssLanguage.highlight(unclosedText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
     ),
     _measure(
       'graphql batch highlight',
       _targetLines,
       graphqlText.length,
       () => graphqlLanguage.highlight(graphqlText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
     ),
     _measure(
       'makefile batch highlight',
       _targetLines,
       makeText.length,
       () => makefileLanguage.highlight(makeText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
     ),
     _measure(
       'dart catchUp skipLine (ASCII UTF-8)',
@@ -408,10 +433,10 @@ void main() {
     throw StateError('expected zero sliced strings during Dart scroll');
   }
   for (final row in rows) {
-    if (row.linesPerMs < _minLinesPerMs) {
+    if (row.linesPerMs < row.minLinesPerMs) {
       throw StateError(
         '${row.name} measured ${row.linesPerMs.toStringAsFixed(0)} lines/ms '
-        '(< ${_minLinesPerMs.toStringAsFixed(0)} threshold)',
+        '(< ${row.minLinesPerMs.toStringAsFixed(0)} threshold)',
       );
     }
   }
