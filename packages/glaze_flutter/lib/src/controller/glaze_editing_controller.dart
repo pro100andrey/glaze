@@ -11,6 +11,7 @@ import 'package:glaze/glaze.dart';
 import '../internal/bracket_checkpoints.dart';
 import '../internal/catch_up.dart';
 import '../internal/line_states.dart';
+import '../internal/typing_state.dart';
 import '../span/language_spec.dart';
 import '../span/line_overlay.dart';
 import '../span/span_builder.dart';
@@ -18,6 +19,10 @@ import '../theme/glaze_theme.dart';
 import '../theme/glaze_theme_data.dart';
 import '../theme/presets.dart';
 import 'glaze_search_controller.dart';
+
+/// The state the typing formatters of [controller] share.
+TypingState typingStateOf(GlazeEditingController controller) =>
+    controller._typing ??= TypingState(controller.value);
 
 /// A [TextEditingController] providing incremental syntax highlighting inside
 /// standard Flutter `TextField` / `EditableText` widgets.
@@ -117,6 +122,9 @@ final class GlazeEditingController extends TextEditingController {
   late LineStates _lineStates;
   var _overlaysStale = false;
   var _refreshingSearch = false;
+
+  // Made for the first typing formatter.
+  TypingState? _typing;
 
   // [Highlighter.corrections] that [_lineSpans] reflect.
   var _seenCorrections = 0;
@@ -285,6 +293,7 @@ final class GlazeEditingController extends TextEditingController {
       return;
     }
     _highlighter.dispose();
+    _typing?.drop();
     _language = next;
     _highlighter = Highlighter(
       _language,
@@ -322,8 +331,12 @@ final class GlazeEditingController extends TextEditingController {
       return;
     }
     final nextText = value.text;
-    if (nextText != _syncedText) {
+    final changed = nextText != _syncedText;
+    if (changed) {
       _syncDocument(nextText);
+    }
+    _typing?.valueChanged(value);
+    if (changed) {
       final search = _searchController;
       if (search == null || search.query.isEmpty) {
         return;
@@ -369,6 +382,14 @@ final class GlazeEditingController extends TextEditingController {
 
     _syncedText = nextText;
     final oldEnd = oldLen - suffix;
+    _typing?.follow(
+      oldText,
+      nextText,
+      prefix,
+      oldEnd,
+      newLen - suffix,
+      value.selection,
+    );
     final inserted = prefix == newLen - suffix
         ? ''
         : nextText.substring(prefix, newLen - suffix);
