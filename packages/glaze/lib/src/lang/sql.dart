@@ -32,10 +32,14 @@ const sqlLanguage = Language(
   lexer: _SqlLexer(),
 );
 
-const _comment = 0; // flags: nesting depth
+const _comment = 0; // flags: nesting depth above the bits of the table before
 const _string = 1; // flags: 1 when backslash escapes enabled
 const _dollarQuoted = 2; // text: closing `$tag$`
 const _tableNext = 3; // a table name follows; flags: 1 in the list of `FROM`
+
+const _inTableList = 1;
+const _beforeTable = 2;
+const _depthShift = 2;
 
 const _kwBit = 1;
 const _typeBit = 2;
@@ -213,8 +217,14 @@ final class _Line {
   }
 
   LexStateNode? commentRest(LexStateNode frame) {
-    final depth = _commentFrom(s.pos, frame.flags);
-    return depth == 0 ? null : frame.withFlags(depth);
+    final flags = frame.flags;
+    final depth = _commentFrom(s.pos, flags >> _depthShift);
+    if (depth > 0) {
+      return frame.withFlags(depth << _depthShift | flags & 3);
+    }
+    _tableFollows = flags & _beforeTable != 0;
+    _tableList = flags & _inTableList != 0;
+    return null;
   }
 
   int _commentFrom(int from, int depth) {
@@ -289,7 +299,13 @@ final class _Line {
       } else if (c == chSlash && next == chStar) {
         final depth = _commentFrom(s.pos + 2, 1);
         if (depth > 0) {
-          return s.states.node(_comment, flags: depth);
+          return s.states.node(
+            _comment,
+            flags:
+                depth << _depthShift |
+                (tableHere ? _beforeTable : 0) |
+                (_tableList ? _inTableList : 0),
+          );
         }
         _tableFollows = tableHere;
       } else if (c == chDollar) {
@@ -461,6 +477,16 @@ final class _Line {
     return i;
   }
 
+  /// Whether only a comma precedes [TokenScanner.pos] on the line, as in a list
+  /// that goes on from the line before.
+  bool _afterLeadingComma() {
+    var i = s.pos;
+    while (i > 0 && isBlankUnit(s.unitAt(i - 1))) {
+      i--;
+    }
+    return i > 0 && s.unitAt(i - 1) == chComma && s.skipBlanks(0) == i - 1;
+  }
+
   /// Whether the `#` at [TokenScanner.pos] starts a MySQL comment rather
   /// than PostgreSQL's `#>`, `#>>`, `#-` or `#` operator, or a `#temp` name.
   bool _hashComment({required bool tableHere}) {
@@ -473,7 +499,7 @@ final class _Line {
       return false;
     }
     if ((isIdentStartUnit(next) || next == chHash) &&
-        _namesTable(tableHere: tableHere)) {
+        (_namesTable(tableHere: tableHere) || _afterLeadingComma())) {
       return false;
     }
     if (!value) {

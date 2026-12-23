@@ -119,6 +119,10 @@ final class GlazeSearchController extends ChangeNotifier {
   // The document whose edits since [_matches] were indexed add up to replacing
   // its lines `[_editStart, _editEnd)` with [_editInserted] ones, or `null`.
   EditableSourceDocument? _watched;
+
+  // [EditableSourceDocument.version] those edits lead to, or `-1` when one of
+  // them came out of order.
+  var _watchedVersion = 0;
   var _editStart = -1;
   var _editEnd = 0;
   var _editInserted = 0;
@@ -274,7 +278,11 @@ final class GlazeSearchController extends ChangeNotifier {
   /// unless fewer than [maxMatches] are left of more.
   void refresh() {
     _searchGeneration++;
-    if (_query.isEmpty || _watched == null || !identical(_watched, _document)) {
+    final document = _document;
+    if (_query.isEmpty ||
+        document == null ||
+        !identical(_watched, document) ||
+        document.version != _watchedVersion) {
       _reindex(preserveActive: true);
       return;
     }
@@ -376,6 +384,7 @@ final class GlazeSearchController extends ChangeNotifier {
     _editStart = -1;
     _editEnd = 0;
     _editInserted = 0;
+    _watchedVersion = document?.version ?? 0;
     if (!identical(document, _watched)) {
       _watched?.removeEditListener(_handleEdit);
       _watched = document?..addEditListener(_handleEdit);
@@ -383,6 +392,11 @@ final class GlazeSearchController extends ChangeNotifier {
   }
 
   void _handleEdit(LineEdit edit) {
+    final version = _watched!.version;
+    if (version == _watchedVersion) {
+      return; // a listener called before this one has refreshed already
+    }
+    _watchedVersion = version == _watchedVersion + 1 ? version : -1;
     if (_editStart < 0) {
       _editStart = edit.start;
       _editEnd = edit.end;

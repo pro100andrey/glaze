@@ -40,6 +40,33 @@ void main() {
     }
   });
 
+  test('a listener that comes before the search may refresh it', () {
+    final document = EditableSourceDocument('a\nfoo\nb');
+    final search = GlazeSearchController();
+    addTearDown(search.dispose);
+    var nested = false;
+    document.addEditListener((_) {
+      if (nested) {
+        nested = false;
+        document.insert(0, 'foo\n');
+      }
+      search.refresh();
+    });
+    search
+      ..attachSource(document)
+      ..setQuery('foo');
+    List<int> found() => [for (final match in search.matches) match.line];
+    document.insert(0, 'new\n');
+    expect(found(), [2]);
+    document.insert(0, 'new\n');
+    expect(found(), [3]);
+    nested = true;
+    document.insert(0, 'new\n');
+    expect(found(), [0, 5]);
+    document.insert(0, 'new\n');
+    expect(found(), [1, 6]);
+  });
+
   test('the active match keeps its line when lines come before it', () {
     for (final limit in [2, 10]) {
       final document = EditableSourceDocument('a\nfoo\nfoo\nfoo');

@@ -475,6 +475,7 @@ final class _PerlLexer extends Lexer {
     }
     // After a value `<<` shifts, except in the `print $fh <<EOF` form.
     if (!termExpected &&
+        !(_afterCall(s) && (at == i || quoted)) &&
         !(isBlankUnit(s.peek(-1)) &&
             at == i &&
             (quoted || flags != 0 || isUpperUnit(s.unitAt(from))))) {
@@ -488,6 +489,33 @@ final class _PerlLexer extends Lexer {
     opened.labels.add((label, flags));
     return true;
   }
+
+  /// Whether a name such as `croak` and blanks precede [TokenScanner.pos], so
+  /// that an argument may follow. Constants in capitals take none.
+  static bool _afterCall(TokenScanner s) {
+    var i = s.pos;
+    while (i > 0 && isBlankUnit(s.unitAt(i - 1))) {
+      i--;
+    }
+    if (i == s.pos) {
+      return false;
+    }
+    var lower = false;
+    while (i > 0 && isIdentPartUnit(s.unitAt(i - 1))) {
+      i--;
+      lower |= isLowerUnit(s.unitAt(i));
+    }
+    return lower &&
+        isIdentStartUnit(s.unitAt(i)) &&
+        (i == 0 ||
+            switch (s.unitAt(i - 1)) {
+              chDollar || chAt || chPercent || chAmp || chGreater => false,
+              chOpenBrace => i < 2 || !_isSigil(s.unitAt(i - 2)),
+              _ => true,
+            });
+  }
+
+  static bool _isSigil(int u) => u == chDollar || u == chAt || u == chPercent;
 
   static bool _startsData(TokenScanner s) {
     final end = s.startsWith('__END__') ? 7 : 8;

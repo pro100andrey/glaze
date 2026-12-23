@@ -410,6 +410,34 @@ void main() {
     }
   });
 
+  testWidgets('past wrapped code the last line is the visible one', (
+    tester,
+  ) async {
+    final controller = GlazeCodeViewController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      app(
+        CustomScrollView(
+          controller: controller.verticalController,
+          slivers: [
+            SliverGlazeCode.highlighted(
+              Language.plain.highlight(List.filled(100, 'x').join('\n')),
+              softWrap: true,
+              metricsController: controller,
+            ),
+            const SliverToBoxAdapter(child: SizedBox(height: 3000)),
+          ],
+        ),
+      ),
+    );
+    final position = controller.verticalController.position;
+    // The footer grows into place once every row has been measured.
+    position.jumpTo(position.maxScrollExtent - 3000 + 600 + 20);
+    await tester.pumpAndSettle();
+    expect(controller.lastVisibleLine, 99);
+    expect(controller.firstVisibleLine, 99);
+  });
+
   testWidgets('a wrapped seek yields to the user', (tester) async {
     final controller = GlazeCodeViewController();
     addTearDown(controller.dispose);

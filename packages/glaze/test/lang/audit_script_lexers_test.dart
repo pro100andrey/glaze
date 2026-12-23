@@ -319,6 +319,18 @@ void main() {
       final lines = _lex('perl', 'print <<EOF . f(1);\nhi\nEOF');
       expect(lines[0], contains((TokenKind.function, 'f')));
       expect(lines[1], [(TokenKind.string, 'hi')]);
+      for (final source in const [
+        "print <<eof;\ndon't\neof",
+        'croak << "HERE";\ndon\'t\nHERE',
+        "croak <<eof;\ndon't\neof",
+        "if (1) {croak <<eof}\ndon't\neof",
+        r'my $x = $y <<shift;',
+        r'my $x = FLAG <<shift;',
+        r'my $x = ${y} << "2";',
+        r'my $x = $self->bits << "2";',
+      ]) {
+        _expectCode('perl', source, word: r'my $zz');
+      }
     });
   });
 
@@ -718,9 +730,18 @@ void main() {
       for (final source in const [
         'SELECT * FROM a,\n  #b x',
         'SELECT * FROM\n  a, -- one\n  b,\n\n  #c x',
+        'SELECT * FROM a\n  , #b x',
       ]) {
         final last = _lex('sql', source).last;
         expect(last.map((t) => t.$1), isNot(contains(TokenKind.comment)));
+      }
+      for (final source in const [
+        'SELECT * FROM /* pick\n one */ #temp',
+        'SELECT * FROM /* /* pick\n */ one\n */ #temp',
+        'SELECT * FROM a /* pick\n one */, #temp',
+      ]) {
+        final last = _lex('sql', source).last.last;
+        expect(last.$1, isNot(TokenKind.comment), reason: source);
       }
       for (final source in const [
         'SELECT\n  x,\n  #the first one',
@@ -827,8 +848,6 @@ void main() {
       'out <<", " unless out.empty?',
       r'buf <<"\n"',
       "line <<' '",
-      'line <<"text"',
-      'line <<"Hello"',
       'f(x)<<"EOS"',
       'line<<"EOS"',
     ]) {
@@ -837,6 +856,8 @@ void main() {
     }
     for (final source in const [
       'puts <<"EOS"',
+      "puts <<'sql'",
+      'raw <<"eof"',
       "module_eval <<'.,.,', 'parser.y', 20",
       'class_eval <<"end_eval", __FILE__',
       'x = <<"text"',

@@ -61,7 +61,7 @@ final class GlazeCodeViewController {
           return row.line;
         }
       }
-      return 0;
+      return rows.last.line;
     }
     return (verticalController.offset / _lineExtent).floor().clamp(
       0,

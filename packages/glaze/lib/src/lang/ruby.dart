@@ -494,7 +494,8 @@ final class _RubyLexer extends Lexer {
     }
     final from = i;
     i = s.scanIdentifier(i);
-    if (quote != 0 && s.unitAt(i) != quote) {
+    final named = s.unitAt(i) == quote;
+    if (quote != 0 && !named) {
       i = s.indexOfChar(quote, i); // `<<'.,.,'`
       if (i <= from) {
         return false;
@@ -506,11 +507,11 @@ final class _RubyLexer extends Lexer {
         return false;
       }
       i++;
-      // After a name it may as well append: `out <<", "`. A label in capitals
-      // or an argument after it tells a heredoc.
+      // After a name it may as well append: `out <<", "`. A label that is a
+      // name or an argument after it tells a heredoc.
       if (!marked &&
+          !named &&
           s.unitAt(i) != chComma &&
-          !_isCapitals(label) &&
           !_valueExpected(s, afterName: false)) {
         return false;
       }
@@ -523,16 +524,6 @@ final class _RubyLexer extends Lexer {
     final opened = kept is _Heredocs ? kept : _Heredocs();
     s.scratch = opened;
     opened.labels.add((label, flags));
-    return true;
-  }
-
-  static bool _isCapitals(String label) {
-    for (var i = 0; i < label.length; i++) {
-      final u = label.codeUnitAt(i);
-      if (!isUpperUnit(u) && u != 0x5F && (i == 0 || !isDigitUnit(u))) {
-        return false;
-      }
-    }
     return true;
   }
 
