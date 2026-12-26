@@ -135,6 +135,20 @@ void main() {
       );
     });
 
+    test('does not take a commented-out word for Typst', () {
+      const texts = {
+        'ini': '# Settings\n#set to true to enable\nenabled=false\nport=80\n',
+        'ruby': 'class A\n#set up\n  def x; end\nend\n',
+        'python':
+            'import os\n#show the path\n#if x:\n#set y\n'
+            'def f(a):\n    return a\n',
+      };
+      for (final MapEntry(key: name, value: text) in texts.entries) {
+        expect(detectLanguage(text)?.language.name, name);
+      }
+      expect(detectLanguage('cd /tmp\n#set -x\nls\n'), isNull);
+    });
+
     test('reads minified JSON, however long its line', () {
       final long = '{"a":"x",${'"key":"value",' * 600}"z":1}';
       expect(long.length, greaterThan(4096));

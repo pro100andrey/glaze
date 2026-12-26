@@ -40,6 +40,24 @@ index 1111111..2222222 100644
     expect(diff.changeSpanOf(7), (start: 14, end: 16));
   });
 
+  test('oldPath and newPath are the two paths of the first file', () {
+    const added = '--- /dev/null\n+++ b/new.dart\n@@ -0,0 +1 @@\n+a\n';
+    const removed = '--- a/gone.dart\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n';
+    const edited = '--- a/old.py\n+++ b/old.py\n@@ -1 +1 @@\n-a\n+b\n';
+    var diff = UnifiedDiff.parse('$added$edited');
+    expect((diff.oldPath, diff.newPath), (null, 'new.dart'));
+    diff = UnifiedDiff.parse('$removed$edited');
+    expect((diff.oldPath, diff.newPath), ('gone.dart', null));
+    expect(diff.maxLineNumber, 1);
+  });
+
+  test('maxLineNumber is the largest number of either file', () {
+    const far = '@@ -98,2 +7,2 @@\n-a\n+b\n c\n';
+    const near = '@@ -5 +5 @@\n-a\n+b\n';
+    expect(UnifiedDiff.parse('--- a/a\n+++ b/a\n$far$near').maxLineNumber, 99);
+    expect(UnifiedDiff.parse('no patch').maxLineNumber, 0);
+  });
+
   test('treats deleted --- lines inside active hunks as removed code', () {
     const patch = '''
 --- a/doc.yaml

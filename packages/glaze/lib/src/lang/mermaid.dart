@@ -308,7 +308,11 @@ final class _MermaidLexer extends Lexer {
           }
         }
       } else if (c == chCloseBrace) {
-        if (s.peek(1) == chCloseBrace && braceDepth == 0) {
+        final erArrow = braceDepth == 0 ? _erArrow(s) : 0;
+        if (erArrow > 0) {
+          s.emitLength(TokenKind.operator, erArrow);
+          expectActor = true;
+        } else if (s.peek(1) == chCloseBrace && braceDepth == 0) {
           s.emitLength(TokenKind.punctuation, 2);
         } else {
           s.emitLength(TokenKind.punctuation, 1);

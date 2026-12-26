@@ -144,15 +144,18 @@ final class _StarlarkLexer extends Lexer {
     final raw = (flags & _raw) != 0;
     final len = s.length;
     while (!s.atEnd) {
-      final at = raw ? s.indexOfChar(quote) : s.scanUntil2(quote, chBackslash);
-      final end = at < 0 ? len : at;
-      s.emit(TokenKind.string, end);
+      s.emit(TokenKind.string, s.scanUntil2(quote, chBackslash));
       if (s.atEnd) {
         return triple ? frame : null;
       }
-      if (!raw && s.current == chBackslash) {
+      if (s.current == chBackslash) {
+        // In a raw string the backslash is text, and still keeps a quote after
+        // it from closing the string.
         final next = s.pos + 1;
-        s.emit(TokenKind.escape, next < len ? s.characterEnd(next) : len);
+        s.emit(
+          raw ? TokenKind.string : TokenKind.escape,
+          next < len ? s.characterEnd(next) : len,
+        );
       } else if (triple) {
         if (s.peek(1) == quote && s.peek(2) == quote) {
           s.emitLength(TokenKind.string, 3);

@@ -62,6 +62,17 @@ Map<String, TokenKind> _kinds(Language lang, String line) {
   return out;
 }
 
+/// The runs of line [index] of [source] that are not plain, as `kind:text`.
+List<String> _marked(Language lang, String source, [int index = 0]) {
+  final h = lang.highlight(source);
+  final line = h.lineText(index);
+  return [
+    for (final run in h.runsOf(index))
+      if (run.kind != TokenKind.plain)
+        '${run.kind.name}:${line.substring(run.start, run.end)}',
+  ];
+}
+
 void main() {
   group('csvLanguage and tsvLanguage', () {
     const csv = 'id,name,note\n1,"Ada ""L""",ok\n2,"line1\nline2",42\n';
@@ -98,6 +109,31 @@ model User {
   @@map("users")
 }
 ''';
+
+    test('takes a quote inside an unquoted field for text', () {
+      const csv = 'vinyl,12" record,x\nnext,1';
+      expect(_marked(csvLanguage, csv), [
+        'key:vinyl',
+        'punctuation:,',
+        'string:12" record',
+        'punctuation:,',
+        'number:x',
+      ]);
+      expect(_marked(csvLanguage, csv, 1), [
+        'key:next',
+        'punctuation:,',
+        'string:1',
+      ]);
+      expect(_marked(tsvLanguage, 'a\t5" pipe\t3\nb\tc', 1), [
+        'key:b',
+        'punctuation:\t',
+        'string:c',
+      ]);
+      // Text after a closing quote does not open the field again.
+      expect(_marked(csvLanguage, '"a"b"c,d\ne', 1), ['key:e']);
+      expect(_checkInvariants(csvLanguage, csv), isNull);
+      expect(_checkInvariants(csvLanguage, '"a"b"c,"d\n"",e",f"\ng'), isNull);
+    });
 
     test('highlights Prisma models, types, doc comments, and attributes', () {
       expect(_checkInvariants(prismaLanguage, sample), isNull);
@@ -168,6 +204,18 @@ kernel void add(device const float4* a [[buffer(0)]],
   half4 v = half4(a[id]);
 }
 ''';
+
+    test('keeps an escaped quote inside a raw Starlark string', () {
+      expect(_marked(starlarkLanguage, r'x = r"a\"b" + y'), [
+        'key:x',
+        'operator:=',
+        r'string:r"a\"b"',
+        'operator:+',
+      ]);
+      const triple = "x = r'''a\\''''\ny";
+      expect(_marked(starlarkLanguage, triple, 1), isEmpty);
+      expect(_checkInvariants(starlarkLanguage, triple), isNull);
+    });
 
     test('highlights Metal qualifiers, types, and attributes', () {
       expect(_checkInvariants(metalLanguage, sample), isNull);

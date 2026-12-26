@@ -50,6 +50,7 @@ final class _DelimitedLexer extends Lexer {
       return StateId.root;
     }
     var inQuote = !state.isRoot;
+    var atStart = state.isRoot;
     var col = state.isRoot ? 0 : ((s.states[state]!.flags >> 1) & 7);
     final len = s.length;
     var i = 0;
@@ -66,17 +67,19 @@ final class _DelimitedLexer extends Lexer {
           i = at + 1;
         }
       } else {
-        final at = s.scanUntil2(chDoubleQuote, delimiter, i);
-        if (at >= len) {
+        if (atStart && s.unitAt(i) == chDoubleQuote) {
+          atStart = false;
+          inQuote = true;
+          i++;
+          continue;
+        }
+        final at = s.indexOfChar(delimiter, i);
+        if (at < 0) {
           break;
         }
-        if (s.unitAt(at) == delimiter) {
-          col = (col + 1) & 7;
-          i = at + 1;
-        } else {
-          inQuote = true;
-          i = at + 1;
-        }
+        col = (col + 1) & 7;
+        atStart = true;
+        i = at + 1;
       }
     }
     return inQuote
@@ -87,6 +90,8 @@ final class _DelimitedLexer extends Lexer {
   @override
   StateId lexLine(TokenScanner s, StateId state) {
     var inQuote = !state.isRoot;
+    // A quote opens a quoted field only as its first character.
+    var atStart = state.isRoot;
     var col = state.isRoot ? 0 : ((s.states[state]!.flags >> 1) & 7);
     final len = s.length;
     while (!s.atEnd) {
@@ -105,18 +110,22 @@ final class _DelimitedLexer extends Lexer {
           inQuote = false;
         }
       } else {
-        final at = s.scanUntil2(chDoubleQuote, delimiter);
-        s.emit(kind, at);
-        if (s.atEnd) {
+        if (atStart && s.current == chDoubleQuote) {
+          s.emitLength(kind, 1);
+          atStart = false;
+          inQuote = true;
+          continue;
+        }
+        final at = s.indexOfChar(delimiter);
+        if (at < 0) {
+          s.emitRest(kind);
           break;
         }
-        if (s.current == delimiter) {
-          s.emitLength(TokenKind.punctuation, 1);
-          col = (col + 1) & 7;
-        } else {
-          s.emitLength(kind, 1);
-          inQuote = true;
-        }
+        s
+          ..emit(kind, at)
+          ..emitLength(TokenKind.punctuation, 1);
+        col = (col + 1) & 7;
+        atStart = true;
       }
     }
     // Keep quote state accurate on empty lines and end of line.

@@ -86,6 +86,7 @@ final class UnifiedDiff {
     var firstResolved = explicitLang;
     String? firstOldPath;
     String? firstNewPath;
+    var pathsKnown = false;
     String? curOldPath;
     String? curNewPath;
     var curLang = explicitLang ?? Language.plain;
@@ -200,10 +201,16 @@ final class UnifiedDiff {
         }
         if (_startsWith(patch, rawStart, rawEnd, '--- ')) {
           curOldPath = _extractDiffPath(patch, rawStart + 4, rawEnd, 'a/');
-          firstOldPath ??= curOldPath;
+          if (!pathsKnown) {
+            firstOldPath = curOldPath;
+          }
         } else if (_startsWith(patch, rawStart, rawEnd, '+++ ')) {
           curNewPath = _extractDiffPath(patch, rawStart + 4, rawEnd, 'b/');
-          firstNewPath ??= curNewPath;
+          if (!pathsKnown) {
+            // Both of one file: null stands for `/dev/null`.
+            firstNewPath = curNewPath;
+            pathsKnown = true;
+          }
         }
         lineLangs[i] = curLang;
       } else {
@@ -266,10 +273,12 @@ final class UnifiedDiff {
   /// Target language resolved for this diff (or [Language.plain]).
   final Language language;
 
-  /// Old file path from the first `---` header, or `null`.
+  /// Old path of the first file in this diff, or `null` when that file is new
+  /// or has no `---` header.
   final String? oldPath;
 
-  /// New file path from the first `+++` header, or `null`.
+  /// New path of the first file in this diff, or `null` when that file is
+  /// deleted or has no `+++` header.
   final String? newPath;
 
   /// Syntax-highlighted snapshot of the diff lines.
@@ -280,6 +289,20 @@ final class UnifiedDiff {
   final Int32List _newLines;
   final Int32List _changeStarts;
   final Int32List _changeEnds;
+
+  /// Largest number that [oldLineNumber] and [newLineNumber] give for any line
+  /// of this diff, or 0 when no line has one.
+  late final int maxLineNumber = _maxOf(_newLines, _maxOf(_oldLines, 0));
+
+  static int _maxOf(Int32List numbers, int least) {
+    var most = least;
+    for (final number in numbers) {
+      if (number > most) {
+        most = number;
+      }
+    }
+    return most;
+  }
 
   /// Total number of lines in this diff.
   int get lineCount => _kinds.length;

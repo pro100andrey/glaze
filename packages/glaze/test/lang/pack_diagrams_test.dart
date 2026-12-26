@@ -62,6 +62,17 @@ Map<String, TokenKind> _kinds(Language lang, String line) {
   return out;
 }
 
+/// The runs of line [index] of [source] that are not plain, as `kind:text`.
+List<String> _marked(Language lang, String source, [int index = 0]) {
+  final h = lang.highlight(source);
+  final line = h.lineText(index);
+  return [
+    for (final run in h.runsOf(index))
+      if (run.kind != TokenKind.plain)
+        '${run.kind.name}:${line.substring(run.start, run.end)}',
+  ];
+}
+
 void main() {
   group('mermaidLanguage', () {
     const seq = '''
@@ -226,6 +237,28 @@ strict digraph G {
 }
 ''';
 
+    test('reads every relationship of an ER diagram as one operator', () {
+      const ends = ['||', '|o', 'o|', '}|', '}o', '|{', 'o{'];
+      for (final left in ['||', '|o', '}|', '}o']) {
+        for (final line in ['--', '..']) {
+          for (final right in ends) {
+            final arrow = '$left$line$right';
+            final source = 'erDiagram\n  A $arrow B : has';
+            expect(
+              _marked(mermaidLanguage, source, 1),
+              contains('operator:$arrow'),
+            );
+            expect(_checkInvariants(mermaidLanguage, source), isNull);
+          }
+        }
+      }
+      // A closing brace of a shape stays one.
+      expect(
+        _marked(mermaidLanguage, 'flowchart LR\n  A{x} --> B', 1),
+        containsAllInOrder(['punctuation:}', 'operator:-->']),
+      );
+    });
+
     test('highlights DOT graph, attributes, ports, and HTML labels', () {
       expect(_checkInvariants(dotLanguage, sample), isNull);
       final k = _kinds(dotLanguage, '  a -> b [label="hi", color=#ff9900];');
@@ -340,6 +373,21 @@ final x = 1;
         isTrue,
         reason: 'dart fenced raw block should embed Dart lexer',
       );
+    });
+
+    test('takes `_` and `*` inside a word for text', () {
+      for (final text in [
+        'see file_name and other_name here',
+        'имя_файла и имя_папки',
+        '3*4*5',
+      ]) {
+        expect(_marked(typstLanguage, text), isEmpty, reason: text);
+      }
+      expect(_marked(typstLanguage, r'_a_b\_ c_ (*d*) *e*'), [
+        r'markupItalic:_a_b\_ c_',
+        'markupBold:*d*',
+        'markupBold:*e*',
+      ]);
     });
 
     test('highlights URLs and multi-line #let code/content bodies', () {

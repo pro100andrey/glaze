@@ -354,7 +354,7 @@ final class _TypstLexer extends Lexer {
     }
     if (c == chStar || c == chUnderscore) {
       final kind = c == chStar ? TokenKind.markupBold : TokenKind.markupItalic;
-      final close = s.indexOfChar(c, s.pos + 1);
+      final close = _isInsideWord(s, s.pos) ? -1 : _markClose(s, c);
       if (close > s.pos + 1 && !isBlankUnit(s.peek(1))) {
         s.emit(kind, close + 1);
         return frame;
@@ -384,6 +384,29 @@ final class _TypstLexer extends Lexer {
     s.emit(TokenKind.plain, next <= s.pos ? s.characterEnd(s.pos) : next);
     return frame;
   }
+
+  /// The next [mark] that closes the one at the current position, or -1.
+  static int _markClose(TokenScanner s, int mark) {
+    var at = s.indexOfChar(mark, s.pos + 1);
+    while (at >= 0 &&
+        (s.unitAt(at - 1) == chBackslash || _isInsideWord(s, at))) {
+      at = s.indexOfChar(mark, at + 1);
+    }
+    return at;
+  }
+
+  /// Whether the `*` or `_` at [at] has a letter or a digit on both sides, as
+  /// in `file_name`, where Typst takes it for text.
+  static bool _isInsideWord(TokenScanner s, int at) =>
+      at > 0 &&
+      at + 1 < s.length &&
+      _isWordUnit(s.unitAt(at - 1)) &&
+      _isWordUnit(s.unitAt(at + 1));
+
+  /// Letters above ASCII are taken by range: up to the general punctuation, so
+  /// not the scripts that write no spaces, which Typst excludes as well.
+  static bool _isWordUnit(int unit) =>
+      isAlphaUnit(unit) || isDigitUnit(unit) || unit >= 0xC0 && unit < 0x2000;
 
   static LexStateNode? _hashExpr(TokenScanner s, LexStateNode? frame) {
     final len = s.length;
