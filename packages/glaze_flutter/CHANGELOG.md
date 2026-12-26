@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+- `GlazeCodeView.diff`, `SliverGlazeCode.diff`, and `GlazeDiffAdapter`
+  display parsed `UnifiedDiff`s with target-language syntax highlighting,
+  dual line numbers, `+` / `−` marks, and intraline change overlays.
+- `GlazeThemeAnsi.toAnsiStyles` exports a `GlazeThemeData` as TrueColor
+  ANSI SGR styles for `package:glaze/ansi.dart`.
+- `GlazeCodeBlock` accepts `maxHeight` and `virtualizeThreshold` to bound
+  tall blocks, scroll vertically, and virtualize rows, and both
+  `GlazeCodeBlock` and `GlazeCodeView` pan sideways by touch.
+
 ## 0.2.0
 
 ### Breaking

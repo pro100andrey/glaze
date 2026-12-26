@@ -27,7 +27,7 @@ Or in `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  glaze_flutter: ^0.2.0
+  glaze_flutter: ^0.3.0
 ```
 
 ```dart

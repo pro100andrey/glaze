@@ -30,7 +30,7 @@ Or in `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  glaze: ^0.2.0
+  glaze: ^0.3.0
 ```
 
 Highlight a string and read the runs of each line:
@@ -209,8 +209,9 @@ void main() {
 `writeAnsi` writes a range of lines to a `StringSink`. Pass
 `defaultAnsiLightStyles` or a custom `TokenTable<String>` (validated with
 `checkAnsiSgr`); `ansiRgb`, `ansi256`, and `ansiSgr` build SGR parameter
-strings. [`glaze_flutter`][flutter] exports its themes as TrueColor ANSI
-tables via `toAnsiStyles`.
+strings. Terminal control codes in the source text are replaced by default;
+pass `escapeControls: false` to pass them through. [`glaze_flutter`][flutter]
+exports its themes as TrueColor ANSI tables via `toAnsiStyles`.
 
 ## Unified diffs
 

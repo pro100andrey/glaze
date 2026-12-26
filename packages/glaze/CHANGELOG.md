@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0
+
+- 79 languages: Mermaid, Graphviz DOT, PlantUML, Typst, CSV, TSV, Prisma,
+  KDL, Starlark, Metal, Jinja, and Handlebars are new.
+- `LanguageRegistry.of` and `LanguageRegistry.empty` build registries with
+  only the lexers an application needs, so unused built-in lexers can be
+  tree-shaken.
+- `Highlighter` starts with a 16-slot line cache that grows with the source,
+  and `SourceDocument.fromUtf8` allocates its line cache only when non-ASCII
+  lines are decoded.
+- `package:glaze/ansi.dart`: `renderAnsi`, `writeAnsi`,
+  `defaultAnsiDarkStyles`, `defaultAnsiLightStyles`, `ansiSgr`, `ansi256`,
+  `ansiRgb`, and `checkAnsiSgr`, replacing terminal control codes in the
+  source text by default.
+- `package:glaze/diff.dart`: `UnifiedDiff.parse` parses unified diffs
+  without regular expressions, highlights old and new lines on separate
+  lexer states per hunk, unquotes C-quoted paths, and computes dual line
+  numbers and bounded intraline change spans.
+
 ## 0.2.1
 
 - A `Highlighter` of a short source takes much less memory: its token buffers

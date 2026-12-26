@@ -108,6 +108,10 @@ void main() {
       _numbers(_release('../glaze/CHANGELOG.md', '0.2.0'), 'languages'),
       [67],
     );
+    expect(
+      _numbers(_release('../glaze/CHANGELOG.md', '0.3.0'), 'languages'),
+      [languages.length],
+    );
     expect(_numbers(_release('CHANGELOG.md', '0.1.0'), 'presets'), [5]);
   });
 
