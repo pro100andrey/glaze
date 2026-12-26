@@ -1,0 +1,349 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:glaze/glaze.dart';
+import 'package:glaze/lexer.dart';
+import 'package:glaze/src/lang/dot.dart';
+import 'package:glaze/src/lang/mermaid.dart';
+import 'package:glaze/src/lang/plantuml.dart';
+import 'package:glaze/src/lang/typst.dart';
+import 'package:test/test.dart';
+
+String? _checkInvariants(Language lang, String source) {
+  final doc = SourceDocument.fromString(source);
+  final batch = lang.highlight(source);
+  final states = StateTable();
+  final sFull = TokenScanner('', states);
+  final sSkip = TokenScanner('', states)..skipTokens = true;
+  var state = StateId.root;
+  for (var i = 0; i < doc.lineCount; i++) {
+    doc
+      ..feedScanner(sFull, i, first: i == 0)
+      ..feedScanner(sSkip, i, first: i == 0);
+    final nextFull = lang.lexer.lexLine(sFull, state);
+    final nextSkip = lang.lexer.skipLine(sSkip, state);
+    if (nextSkip != nextFull) {
+      return 'line $i: skipLine $nextSkip != lexLine $nextFull';
+    }
+    final packed = sFull.packed;
+    var pos = 0;
+    var lastKind = -1;
+    for (var t = 0; t < packed.count; t++) {
+      final end = packed.tokenEnd(t);
+      final kind = packed.tokenKindIndex(t);
+      if (end <= pos || end > sFull.length || kind == lastKind) {
+        return 'line $i: invalid token at $t (end=$end, kind=$kind)';
+      }
+      pos = end;
+      lastKind = kind;
+    }
+    final bTok = batch.lineTokens(i);
+    if (bTok.count != packed.count) {
+      return 'line $i: batch count mismatch';
+    }
+    state = nextFull;
+  }
+  if (doc.isAscii) {
+    final utf8Doc = SourceDocument.fromUtf8(utf8.encode(source));
+    final h = Highlighter(lang, utf8Doc)..catchUp(1000);
+    for (var i = 0; i < utf8Doc.lineCount; i++) {
+      h.lineTokenCount(i);
+    }
+    if (utf8Doc.linesMade != 0 || h.linesSliced != 0) {
+      return 'ASCII UTF-8 sliced strings: '
+          '${utf8Doc.linesMade}/${h.linesSliced}';
+    }
+  }
+  return null;
+}
+
+Map<String, TokenKind> _kinds(Language lang, String line) {
+  final snap = lang.highlight(line);
+  final out = <String, TokenKind>{};
+  for (final run in snap.runsOf(0)) {
+    out[line.substring(run.start, run.end)] = run.kind;
+  }
+  return out;
+}
+
+void main() {
+  group('mermaidLanguage', () {
+    const seq = '''
+---
+title: Checkout flow
+---
+%%{init: {'theme': 'dark'}}%%
+sequenceDiagram
+  autonumber
+  actor User
+  participant API as Checkout API
+  participant DB@{ "type": "database" }
+  box rgb(33, 66, 99) Backend
+    create participant Pay as Payment
+  end
+  User->>+API: Don't wait! Send order<br/>#35;42
+  API-->>-User: 200 OK %% inline comment
+  API-xPay: Charge card
+  Pay--)API: Ack
+  API<<->>DB: Sync state
+  Note left of User: Browser waits
+  Note over API,DB: Transaction
+  loop Retry 3 times
+    API->>DB: Query
+  end
+  alt Success
+    API->>User: Done
+  else Failure
+    destroy Pay
+    API->>User: Error
+  end
+  opt Extra
+    API->>DB: Audit
+  end
+  par Notify
+    API->>User: Email
+  and Analytics
+    API->>DB: Track
+  end
+  critical Connect
+    API->>DB: Open
+  option Timeout
+    API->>User: Retry
+  end
+  break Aborted
+    API->>User: Stop
+  end
+  rect rgba(0, 255, 0, 0.1)
+    API->>User: Receipt
+  end
+  link API: Docs @ https://example.com
+  links API: {"Dashboard": "https://example.com/d"}
+''';
+
+    test('highlights full sequenceDiagram syntax', () {
+      expect(_checkInvariants(mermaidLanguage, seq), isNull);
+      final snap = mermaidLanguage.highlight(seq);
+      expect(snap.lineText(0), '---');
+      expect(snap.runsOf(1).first.kind, TokenKind.key); // YAML frontmatter
+      expect(snap.runsOf(3).first.kind, TokenKind.annotation); // %%{init:...}%%
+      expect(
+        _kinds(mermaidLanguage, 'sequenceDiagram')['sequenceDiagram'],
+        TokenKind.keyword,
+      );
+      expect(
+        _kinds(mermaidLanguage, '  autonumber')['autonumber'],
+        TokenKind.keyword,
+      );
+      expect(_kinds(mermaidLanguage, '  actor User')['User'], TokenKind.type);
+      expect(
+        _kinds(mermaidLanguage, '  participant API as Checkout API')['API'],
+        TokenKind.type,
+      );
+      expect(
+        _kinds(mermaidLanguage, '  participant DB@{ "type": "database" }')['@'],
+        TokenKind.annotation,
+      );
+      final msg = _kinds(
+        mermaidLanguage,
+        "  User->>+API: Don't wait!<br/>#35;42",
+      );
+      expect(msg['User'], TokenKind.type);
+      expect(msg['->>+'], TokenKind.operator);
+      expect(msg['API'], TokenKind.type);
+      expect(msg["Don't wait!"], TokenKind.string);
+      expect(msg['<br/>'], TokenKind.tag);
+      expect(msg['#35;'], TokenKind.escape);
+      expect(
+        _kinds(mermaidLanguage, '  API-->>-User: ok')['-->>-'],
+        TokenKind.operator,
+      );
+      expect(
+        _kinds(mermaidLanguage, '  API<<->>DB: sync')['<<->>'],
+        TokenKind.operator,
+      );
+      expect(
+        _kinds(mermaidLanguage, '  loop Retry loop end')['Retry loop end'],
+        TokenKind.string,
+      );
+      expect(
+        _kinds(mermaidLanguage, '  box rgb(33, 66, 99) Backend')['rgb'],
+        TokenKind.function,
+      );
+    });
+
+    test('highlights flowchart, class, state, er, and gantt diagrams', () {
+      const others = '''
+flowchart LR
+  A[User's Start] -->|go| B((End))
+  A:::hot --> B
+  classDef hot fill:#f9f,stroke:#333
+  C o--o D
+stateDiagram-v2
+  [*] --> Idle
+classDiagram
+  Animal <|-- Duck
+  <<interface>> Flyable
+erDiagram
+  CUSTOMER ||--o{ ORDER : places
+gantt
+  title Roadmap
+  dateFormat YYYY-MM-DD
+  section Core
+  Build :done, a1, 2026-01-01, 7d
+''';
+      expect(_checkInvariants(mermaidLanguage, others), isNull);
+      expect(
+        _kinds(mermaidLanguage, 'flowchart LR')['LR'],
+        TokenKind.constant,
+      );
+      expect(
+        _kinds(mermaidLanguage, 'stateDiagram-v2')['stateDiagram-v2'],
+        TokenKind.keyword,
+      );
+      expect(
+        _kinds(mermaidLanguage, '  CUSTOMER ||--o{ ORDER : places')['||--o{'],
+        TokenKind.operator,
+      );
+      expect(
+        _kinds(mermaidLanguage, '  A:::hot --> B')[':::hot'],
+        TokenKind.annotation,
+      );
+      expect(
+        _kinds(mermaidLanguage, '  C o--o D')['o--o'],
+        TokenKind.operator,
+      );
+    });
+  });
+
+  group('dotLanguage', () {
+    const sample = r'''
+# file comment
+strict digraph G {
+  rankdir=LR;
+  /* multi-line
+     comment */
+  a -> b [label="hi\n", color=#ff9900];
+  a:ne -- c:sw;
+  d [label=<
+    <table><tr><td>cell</td></tr></table>
+  >];
+}
+''';
+
+    test('highlights DOT graph, attributes, ports, and HTML labels', () {
+      expect(_checkInvariants(dotLanguage, sample), isNull);
+      final k = _kinds(dotLanguage, '  a -> b [label="hi", color=#ff9900];');
+      expect(k['->'], TokenKind.operator);
+      expect(k['label'], TokenKind.attribute);
+      expect(k['#ff9900'], TokenKind.constant);
+      expect(
+        _kinds(dotLanguage, 'strict digraph G {')['digraph'],
+        TokenKind.keyword,
+      );
+      expect(_kinds(dotLanguage, '  a:ne -- c:sw;')['ne'], TokenKind.constant);
+      final html = _kinds(dotLanguage, '  d [label=<<table>hi</table>>];');
+      expect(html['<table>'], TokenKind.tag);
+      expect(html['hi'], TokenKind.string);
+      expect(html['</table>'], TokenKind.tag);
+    });
+  });
+
+  group('plantumlLanguage', () {
+    const sample = '''
+@startuml
+!include theme.puml
+' single-line comment
+/' multi-line
+   comment '/
+actor User #lightblue
+participant API <<service>>
+User -[#red]-> API : Don't fail
+loop Retry
+  API --> User : ok
+end
+@enduml
+''';
+
+    test('highlights PlantUML directives, comments, arrows, and prose', () {
+      expect(_checkInvariants(plantumlLanguage, sample), isNull);
+      expect(
+        _kinds(plantumlLanguage, '@startuml')['@startuml'],
+        TokenKind.macro,
+      );
+      expect(
+        _kinds(plantumlLanguage, '!include theme.puml')['!include theme.puml'],
+        TokenKind.macro,
+      );
+      final msg = _kinds(plantumlLanguage, "User -[#red]-> API : Don't fail");
+      expect(msg['User'], TokenKind.type);
+      expect(msg['-[#red]->'], TokenKind.operator);
+      expect(msg['API'], TokenKind.type);
+      expect(msg["Don't fail"], TokenKind.string);
+      expect(
+        _kinds(plantumlLanguage, 'participant API <<service>>')['<<service>>'],
+        TokenKind.annotation,
+      );
+    });
+  });
+
+  group('typstLanguage', () {
+    const sample = r'''
+= Heading // note
+/* outer /* inner */ end */
+#let name = "glaze"
+#set text(size: 12pt)
+*bold* _italic_ <intro> @knuth
+Inline $a_1 + \alpha$ math.
+```dart
+final x = 1;
+```
+''';
+
+    test('highlights Typst headings, math, code, and raw fences', () {
+      expect(_checkInvariants(typstLanguage, sample), isNull);
+      expect(
+        _kinds(typstLanguage, '= Heading')['= Heading'],
+        TokenKind.markupHeading,
+      );
+      expect(
+        _kinds(typstLanguage, '#let name = "glaze"')['let'],
+        TokenKind.keyword,
+      );
+      expect(_kinds(typstLanguage, '*bold*')['*bold*'], TokenKind.markupBold);
+      expect(
+        _kinds(typstLanguage, '_italic_')['_italic_'],
+        TokenKind.markupItalic,
+      );
+      expect(_kinds(typstLanguage, '<intro>')['<intro>'], TokenKind.annotation);
+      expect(_kinds(typstLanguage, '@knuth')['@knuth'], TokenKind.markupLink);
+      final snap = typstLanguage.highlight(sample);
+      expect(
+        snap.runsOf(7).any((r) => r.kind == TokenKind.keyword),
+        isTrue,
+        reason: 'dart fenced raw block should embed Dart lexer',
+      );
+    });
+  });
+
+  group('fuzz invariants', () {
+    const alphabet = 'aZ09 \t\n"\'`\\/<>:|+-*={}[]()@#%!._-;\n%%{';
+    for (final lang in [
+      mermaidLanguage,
+      dotLanguage,
+      plantumlLanguage,
+      typstLanguage,
+    ]) {
+      test('${lang.name} handles 300 random fuzz inputs', () {
+        final rng = Random(lang.name.hashCode & 0xFFFF);
+        for (var n = 0; n < 300; n++) {
+          final len = rng.nextInt(100);
+          final text = String.fromCharCodes([
+            for (var i = 0; i < len; i++)
+              alphabet.codeUnitAt(rng.nextInt(alphabet.length)),
+          ]);
+          expect(_checkInvariants(lang, text), isNull, reason: 'fuzz #$n');
+        }
+      });
+    }
+  });
+}
