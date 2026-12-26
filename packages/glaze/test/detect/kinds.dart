@@ -577,6 +577,17 @@ endif()
   ),
   (
     'bash',
+    'array length without a shebang',
+    r'''
+arr=(one two three)
+echo "count: ${#arr[@]}"
+for item in "${arr[@]}"; do
+  echo "$item"
+done
+''',
+  ),
+  (
+    'bash',
     'a script that calls Python',
     r'''
 # Collect the versions.

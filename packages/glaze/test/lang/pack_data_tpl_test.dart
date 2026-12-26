@@ -223,6 +223,31 @@ kernel void add(device const float4* a [[buffer(0)]],
         TokenKind.variable,
       );
     });
+
+    test('treats Jinja raw and trimmed raw blocks as plain text', () {
+      const rawDoc = '''
+{% raw %}{{ x }} {% if y %} {# z #}{% endraw %}
+{%- raw -%}
+  {{ untouched }}
+{%- endraw -%}
+<p>{{ active }}</p>
+''';
+      expect(_checkInvariants(jinjaLanguage, rawDoc), isNull);
+      final snap = jinjaLanguage.highlight(rawDoc);
+      expect(
+        snap.runsOf(0).any((r) => r.kind == TokenKind.comment),
+        isFalse,
+      );
+      expect(
+        snap.runsOf(0).where((r) => r.kind == TokenKind.interpolation),
+        hasLength(4),
+      );
+      expect(snap.runsOf(2), isEmpty, reason: 'body inside raw stays plain');
+      expect(
+        snap.runsOf(4).any((r) => r.kind == TokenKind.interpolation),
+        isTrue,
+      );
+    });
   });
 
   group('fuzz invariants', () {

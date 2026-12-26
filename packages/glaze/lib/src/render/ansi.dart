@@ -231,6 +231,12 @@ void _writeAttrs(
 /// self-contained. CRLF and standalone CR line breaks are normalized to `\n`,
 /// and no write to [sink] splits a UTF-16 surrogate pair.
 ///
+/// When [escapeControls] is `true` (the default), C0 control characters
+/// (except `\t` and line breaks), `DEL` (`0x7F`), and C1 control characters
+/// (`0x80`–`0x9F`, including 8-bit CSI/OSC) in the source text are replaced
+/// with visible Unicode control pictures or `\uFFFD` so untrusted input cannot
+/// inject terminal escape sequences.
+///
 /// Throws a [RangeError] for invalid line ranges and an [ArgumentError] if any
 /// entry of [styles] fails [checkAnsiSgr].
 void writeAnsi(
@@ -239,6 +245,7 @@ void writeAnsi(
   TokenTable<String>? styles,
   int startLine = 0,
   int? endLine,
+  bool escapeControls = true,
 }) {
   final last = RangeError.checkValidRange(
     startLine,
@@ -257,7 +264,12 @@ void writeAnsi(
     return;
   }
   final (text, base, endsInCr) = textOfLines(highlighted, startLine, last);
-  final writer = _AnsiWriter(sink, text, table);
+  final writer = _AnsiWriter(
+    sink,
+    text,
+    table,
+    escapeControls: escapeControls,
+  );
   for (var line = startLine; line < last; line++) {
     if (line > startLine) {
       sink.write('\n');
@@ -281,6 +293,7 @@ String renderAnsi(
   TokenTable<String>? styles,
   int startLine = 0,
   int? endLine,
+  bool escapeControls = true,
 }) {
   final buffer = StringBuffer();
   writeAnsi(
@@ -289,16 +302,23 @@ String renderAnsi(
     styles: styles,
     startLine: startLine,
     endLine: endLine,
+    escapeControls: escapeControls,
   );
   return buffer.toString();
 }
 
 final class _AnsiWriter {
-  _AnsiWriter(this.sink, this.text, this.styles);
+  _AnsiWriter(
+    this.sink,
+    this.text,
+    this.styles, {
+    required this.escapeControls,
+  });
 
   final StringSink sink;
   final String text;
   final TokenTable<String> styles;
+  final bool escapeControls;
 
   var lineStart = 0;
   var lineEnd = 0;
@@ -360,13 +380,32 @@ final class _AnsiWriter {
   void writeNormalized(int from, int to) {
     var piece = from;
     for (var i = from; i < to; i++) {
-      if (text.codeUnitAt(i) == 0x0D) {
+      final unit = text.codeUnitAt(i);
+      if (unit == 0x0D) {
         if (i > piece) {
           sink.write(text.substring(piece, i));
         }
         sink.write('\n');
         piece = i + 1;
+        continue;
       }
+      if (!escapeControls ||
+          (unit >= 0x20 && unit < 0x7F) ||
+          unit >= 0xA0 ||
+          unit == 0x09) {
+        continue;
+      }
+      if (i > piece) {
+        sink.write(text.substring(piece, i));
+      }
+      if (unit < 0x20) {
+        sink.writeCharCode(0x2400 + unit);
+      } else if (unit == 0x7F) {
+        sink.writeCharCode(0x2421);
+      } else {
+        sink.writeCharCode(0xFFFD);
+      }
+      piece = i + 1;
     }
     if (to > piece) {
       sink.write(text.substring(piece, to));

@@ -125,4 +125,23 @@ void main() {
       expect(() => checkAnsiSgr(bad), throwsArgumentError, reason: bad);
     }
   });
+
+  test('neutralizes terminal control codes from source text by default', () {
+    const hostile = 'a\x1B[2J\x1B]52;c;evil\x07\u009B31m\x00\x08\x7Fb';
+    final snap = Language.plain.highlight(hostile);
+    final safe = renderAnsi(snap);
+    expect(safe.contains('\x1B'), isFalse);
+    expect(safe.contains('\x07'), isFalse);
+    expect(safe.contains('\u009B'), isFalse);
+    expect(safe.contains('\x00'), isFalse);
+    expect(safe.contains('\x08'), isFalse);
+    expect(safe.contains('\x7F'), isFalse);
+    expect(
+      safe,
+      'a\u241B[2J\u241B]52;c;evil\u2407\uFFFD31m\u2400\u2408\u2421b',
+    );
+
+    final raw = renderAnsi(snap, escapeControls: false);
+    expect(raw, hostile);
+  });
 }

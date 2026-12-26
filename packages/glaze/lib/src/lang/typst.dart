@@ -32,6 +32,10 @@ const _comment = 1; // flags: nesting depth 1..StateTable.maxDepth
 const _string = 2;
 const _raw = 3; // flags: backtick fence length; lang: guest id + 1
 const _math = 4;
+const _code = 5; // flags: (depth << 2) | (isParen ? 2 : 0) | (inStmt ? 1 : 0)
+const _content = 6; // flags: `[` nesting depth 1.._maxCodeDepth
+
+const _maxCodeDepth = 255;
 
 const _kwBit = 1;
 const _constBit = 2;
@@ -113,6 +117,7 @@ final class _TypstLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
+        s.indexOfChar(chHash) < 0 &&
         s.scanUntil4(chSlash, chDoubleQuote, chBacktick, chDollar) >=
             s.length) {
       return StateId.root;
@@ -127,18 +132,24 @@ final class _TypstLexer extends Lexer {
       frame = _rawBody(s, frame!);
     }
     final firstNonBlank = s.skipBlanks(0);
-    if (frame == null &&
+    if ((frame == null || frame.mode == _content) &&
         firstNonBlank < s.length &&
         s.unitAt(firstNonBlank) == chEquals) {
       final eqEnd = s.scanRunOf(chEquals, firstNonBlank);
       if (eqEnd == s.length || isBlankUnit(s.unitAt(eqEnd))) {
         s.emit(TokenKind.plain, firstNonBlank);
-        final comment = _commentStartOnLine(s, eqEnd);
-        if (comment < 0) {
-          s.emitRest(TokenKind.markupHeading);
-          return StateId.root;
+        var stop = _commentStartOnLine(s, eqEnd);
+        if (frame?.mode == _content) {
+          final close = s.indexOfChar(chCloseBracket, eqEnd);
+          if (close >= 0 && (stop < 0 || close < stop)) {
+            stop = close;
+          }
         }
-        s.emit(TokenKind.markupHeading, comment);
+        if (stop < 0) {
+          s.emitRest(TokenKind.markupHeading);
+          return s.states.idOf(frame);
+        }
+        s.emit(TokenKind.markupHeading, stop);
       }
     }
     while (!s.atEnd) {
@@ -156,6 +167,11 @@ final class _TypstLexer extends Lexer {
           case _math:
             frame = _mathBody(s, frame);
             continue;
+          case _code:
+            frame = _codeBody(s, frame);
+            continue;
+          case _content:
+            break;
         }
       }
       frame = _markup(s, frame);
@@ -170,18 +186,127 @@ final class _TypstLexer extends Lexer {
     }
     final len = s.length;
     for (var i = slash; i + 1 < len; i++) {
-      if (s.unitAt(i) == chSlash &&
-          (s.unitAt(i + 1) == chSlash || s.unitAt(i + 1) == chStar)) {
-        return i;
+      if (s.unitAt(i) == chSlash) {
+        final next = s.unitAt(i + 1);
+        if (next == chSlash) {
+          if (i > 0 &&
+              s.unitAt(i - 1) == chColon &&
+              _hasAsciiSchemeBefore(s, i - 1)) {
+            i++;
+            continue;
+          }
+          return i;
+        }
+        if (next == chStar) {
+          return i;
+        }
       }
     }
     return -1;
   }
 
+  static bool _hasAsciiSchemeBefore(TokenScanner s, int colonPos) {
+    if (colonPos <= 0) {
+      return false;
+    }
+    var i = colonPos - 1;
+    while (i >= 0) {
+      final u = s.unitAt(i);
+      if (isAlphaUnit(u) ||
+          isDigitUnit(u) ||
+          u == chPlus ||
+          u == chMinus ||
+          u == chDot) {
+        i--;
+      } else {
+        break;
+      }
+    }
+    final start = i + 1;
+    return start < colonPos && isAlphaUnit(s.unitAt(start));
+  }
+
+  static int _urlSchemeStart(TokenScanner s, int colonPos) {
+    if (colonPos >= 5 &&
+        s.startsWithAt('https', colonPos - 5) &&
+        (colonPos - 5 == 0 || !isIdentPartUnit(s.unitAt(colonPos - 6)))) {
+      return colonPos - 5;
+    }
+    if (colonPos >= 4 &&
+        s.startsWithAt('http', colonPos - 4) &&
+        (colonPos - 4 == 0 || !isIdentPartUnit(s.unitAt(colonPos - 5)))) {
+      return colonPos - 4;
+    }
+    return -1;
+  }
+
+  static int _scanTypstUrlEnd(TokenScanner s, int afterSlashes) {
+    final len = s.length;
+    var i = afterSlashes;
+    var parenDepth = 0;
+    while (i < len) {
+      final u = s.unitAt(i);
+      if (isBlankUnit(u) ||
+          u >= 0x7F ||
+          u == chOpenBracket ||
+          u == chCloseBracket ||
+          u == chLess ||
+          u == chGreater ||
+          u == chDoubleQuote ||
+          u == chBacktick) {
+        break;
+      }
+      if (u == chOpenParen) {
+        parenDepth++;
+      } else if (u == chCloseParen) {
+        if (parenDepth == 0) {
+          break;
+        }
+        parenDepth--;
+      }
+      i++;
+    }
+    while (i > afterSlashes) {
+      final last = s.unitAt(i - 1);
+      if (last == chDot ||
+          last == chComma ||
+          last == chSemicolon ||
+          last == chColon ||
+          last == chBang ||
+          last == chQuestion ||
+          last == chQuote) {
+        i--;
+      } else {
+        break;
+      }
+    }
+    return i;
+  }
+
   static LexStateNode? _markup(TokenScanner s, LexStateNode? frame) {
     final c = s.current;
+    if (frame?.mode == _content) {
+      if (c == chOpenBracket) {
+        final depth = frame!.flags;
+        s.emitLength(TokenKind.punctuation, 1);
+        return frame.withFlags(
+          depth < _maxCodeDepth ? depth + 1 : _maxCodeDepth,
+        );
+      }
+      if (c == chCloseBracket) {
+        final depth = frame!.flags;
+        s.emitLength(TokenKind.punctuation, 1);
+        return depth <= 1 ? frame.parent : frame.withFlags(depth - 1);
+      }
+    }
     if (c == chSlash && s.peek(1) == chSlash) {
-      s.emitRest(TokenKind.comment);
+      if (!(s.pos > 0 &&
+          s.unitAt(s.pos - 1) == chColon &&
+          _hasAsciiSchemeBefore(s, s.pos - 1))) {
+        s.emitRest(TokenKind.comment);
+        return frame;
+      }
+      s.emitLength(TokenKind.plain, 2);
       return frame;
     }
     if (c == chSlash && s.peek(1) == chStar) {
@@ -234,6 +359,20 @@ final class _TypstLexer extends Lexer {
       return frame;
     }
     final next = s.scanOutsideTable(_markupSpecial, s.pos + 1);
+    if (next + 1 < s.length &&
+        s.unitAt(next) == chSlash &&
+        s.unitAt(next + 1) == chSlash &&
+        next > s.pos &&
+        s.unitAt(next - 1) == chColon) {
+      final schemeStart = _urlSchemeStart(s, next - 1);
+      if (schemeStart >= s.pos) {
+        if (schemeStart > s.pos) {
+          s.emit(TokenKind.plain, schemeStart);
+        }
+        s.emit(TokenKind.markupLink, _scanTypstUrlEnd(s, next + 2));
+        return frame;
+      }
+    }
     s.emit(TokenKind.plain, next <= s.pos ? s.characterEnd(s.pos) : next);
     return frame;
   }
@@ -250,7 +389,7 @@ final class _TypstLexer extends Lexer {
       return s.states.node(_string, parent: frame);
     }
     if (isDigitUnit(c)) {
-      s.emit(TokenKind.number, s.numberEnd());
+      s.emit(TokenKind.number, _scanTypstNumber(s));
       return frame;
     }
     if (isIdentStartUnit(c)) {
@@ -259,32 +398,75 @@ final class _TypstLexer extends Lexer {
       final tag = s.lookupRange(_words, start, end);
       if ((tag & _kwBit) != 0) {
         s.emit(TokenKind.keyword, end);
-        return _codeTail(s, frame);
+        return _stmtTail(s, frame);
       }
       if ((tag & _constBit) != 0) {
         s.emit(TokenKind.constant, end);
         return frame;
       }
-      final after = s.skipBlanks(end);
+      final nextUnit = end < len ? s.unitAt(end) : -1;
       s.emit(
-        after < len && s.unitAt(after) == chOpenParen
+        nextUnit == chOpenParen || nextUnit == chOpenBracket
             ? TokenKind.function
             : TokenKind.variable,
         end,
       );
-      if (after < len && s.unitAt(after) == chOpenParen) {
-        return _codeTail(s, frame);
+      while (!s.atEnd && s.current == chDot && isIdentStartUnit(s.peek(1))) {
+        s.emitLength(TokenKind.punctuation, 1);
+        final segEnd = _scanTypstIdent(s, s.pos);
+        final segUnit = segEnd < len ? s.unitAt(segEnd) : -1;
+        s.emit(
+          segUnit == chOpenParen || segUnit == chOpenBracket
+              ? TokenKind.function
+              : TokenKind.property,
+          segEnd,
+        );
+      }
+      if (!s.atEnd && s.current == chOpenParen) {
+        s.emitLength(TokenKind.punctuation, 1);
+        return s.states.node(_code, flags: (1 << 2) | 2, parent: frame);
+      }
+      if (!s.atEnd && s.current == chOpenBracket) {
+        s.emitLength(TokenKind.punctuation, 1);
+        return s.states.node(_content, flags: 1, parent: frame);
       }
       return frame;
     }
     if (c == chOpenBrace || c == chOpenParen) {
-      return _codeTail(s, frame);
+      s.emitLength(TokenKind.punctuation, 1);
+      return s.states.node(
+        _code,
+        flags: (1 << 2) | (c == chOpenParen ? 2 : 0),
+        parent: frame,
+      );
+    }
+    if (c == chOpenBracket) {
+      s.emitLength(TokenKind.punctuation, 1);
+      return s.states.node(_content, flags: 1, parent: frame);
     }
     return frame;
   }
 
-  static LexStateNode? _codeTail(TokenScanner s, LexStateNode? frame) {
-    var depth = 0;
+  static int _scanTypstNumber(TokenScanner s) {
+    var end = s.numberEnd();
+    if (end < s.length && s.unitAt(end) == chPercent) {
+      return end + 1;
+    }
+    if (end < s.length && isAlphaUnit(s.unitAt(end))) {
+      end = s.scanIdentifier(end);
+    }
+    return end;
+  }
+
+  static bool _startsWithElse(TokenScanner s, int at) {
+    if (!s.startsWithAt('else', at)) {
+      return false;
+    }
+    final after = at + 4;
+    return after >= s.length || !isIdentPartUnit(s.unitAt(after));
+  }
+
+  static LexStateNode? _stmtTail(TokenScanner s, LexStateNode? frame) {
     while (!s.atEnd) {
       final c = s.current;
       if (isBlankUnit(c)) {
@@ -294,42 +476,146 @@ final class _TypstLexer extends Lexer {
         return frame;
       } else if (c == chSlash && s.peek(1) == chStar) {
         s.emitLength(TokenKind.comment, 2);
-        return s.states.node(_comment, flags: 1, parent: frame);
+        final open = _commentBody(s, s.states.node(_comment, flags: 1));
+        if (open != null) {
+          return s.states.node(_comment, flags: open.flags, parent: frame);
+        }
       } else if (c == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
-        return s.states.node(_string, parent: frame);
+        final open = _stringBody(s, s.states.node(_string));
+        if (open != null) {
+          return s.states.node(_string, parent: frame);
+        }
       } else if (c == chDollar) {
         s.emitLength(TokenKind.interpolation, 1);
-        return s.states.node(_math, parent: frame);
-      } else if (c == chOpenParen || c == chOpenBrace || c == chOpenBracket) {
-        depth++;
-        s.emitLength(TokenKind.punctuation, 1);
-      } else if (c == chCloseParen ||
-          c == chCloseBrace ||
-          c == chCloseBracket) {
-        s.emitLength(TokenKind.punctuation, 1);
-        if (depth > 0) {
-          depth--;
+        final open = _mathBody(s, s.states.node(_math));
+        if (open != null) {
+          return s.states.node(_math, parent: frame);
         }
-        if (depth == 0) {
-          return frame;
-        }
+      } else if (c == chBacktick) {
+        return _openRaw(s, frame);
+      } else if (c == chOpenBrace || c == chOpenParen) {
+        s.emitLength(TokenKind.punctuation, 1);
+        return s.states.node(
+          _code,
+          flags: (1 << 2) | (c == chOpenParen ? 2 : 0) | 1,
+          parent: frame,
+        );
+      } else if (c == chOpenBracket) {
+        s.emitLength(TokenKind.punctuation, 1);
+        return s.states.node(_content, flags: 1, parent: frame);
+      } else if (c == chCloseBracket && frame?.mode == _content) {
+        return frame;
+      } else if (c == chSemicolon) {
+        s.emitLength(TokenKind.punctuation, 1);
+        return frame;
       } else if (isDigitUnit(c)) {
-        s.emit(TokenKind.number, s.numberEnd());
+        s.emit(TokenKind.number, _scanTypstNumber(s));
       } else if (isIdentStartUnit(c)) {
         final start = s.pos;
         final end = _scanTypstIdent(s, start);
         final tag = s.lookupRange(_words, start, end);
+        final after = s.skipBlanks(end);
+        final next = after < s.length ? s.unitAt(after) : -1;
         if ((tag & _kwBit) != 0) {
           s.emit(TokenKind.keyword, end);
         } else if ((tag & _constBit) != 0) {
           s.emit(TokenKind.constant, end);
-        } else if (s.unitAt(s.skipBlanks(end)) == chOpenParen) {
+        } else if (next == chOpenParen || next == chOpenBracket) {
           s.emit(TokenKind.function, end);
-        } else if (s.unitAt(s.skipBlanks(end)) == chColon) {
+        } else if (next == chColon) {
           s.emit(TokenKind.key, end);
         } else {
-          s.emit(TokenKind.plain, end);
+          s.emit(TokenKind.variable, end);
+        }
+      } else if (c == chComma || c == chColon || c == chDot) {
+        s.emitLength(TokenKind.punctuation, 1);
+      } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
+        s.emitLength(TokenKind.operator, 1);
+      } else {
+        s.emit(TokenKind.plain, s.characterEnd(s.pos));
+      }
+    }
+    return frame;
+  }
+
+  static LexStateNode? _codeBody(TokenScanner s, LexStateNode frame) {
+    var depth = frame.flags >> 2;
+    final isParen = (frame.flags & 2) != 0;
+    final inStmt = (frame.flags & 1) != 0;
+    while (!s.atEnd) {
+      final c = s.current;
+      if (isBlankUnit(c)) {
+        s.emit(TokenKind.plain, s.skipBlanks());
+      } else if (c == chSlash && s.peek(1) == chSlash) {
+        s.emitRest(TokenKind.comment);
+        return frame.withFlags((depth << 2) | (frame.flags & 3));
+      } else if (c == chSlash && s.peek(1) == chStar) {
+        s.emitLength(TokenKind.comment, 2);
+        return s.states.node(
+          _comment,
+          flags: 1,
+          parent: frame.withFlags((depth << 2) | (frame.flags & 3)),
+        );
+      } else if (c == chDoubleQuote) {
+        s.emitLength(TokenKind.string, 1);
+        return s.states.node(
+          _string,
+          parent: frame.withFlags((depth << 2) | (frame.flags & 3)),
+        );
+      } else if (c == chDollar) {
+        s.emitLength(TokenKind.interpolation, 1);
+        return s.states.node(
+          _math,
+          parent: frame.withFlags((depth << 2) | (frame.flags & 3)),
+        );
+      } else if (c == chBacktick) {
+        return _openRaw(
+          s,
+          frame.withFlags((depth << 2) | (frame.flags & 3)),
+        );
+      } else if (c == chOpenBracket) {
+        s.emitLength(TokenKind.punctuation, 1);
+        return s.states.node(
+          _content,
+          flags: 1,
+          parent: frame.withFlags((depth << 2) | (frame.flags & 3)),
+        );
+      } else if (c == chOpenParen || c == chOpenBrace) {
+        if (depth < _maxCodeDepth) {
+          depth++;
+        }
+        s.emitLength(TokenKind.punctuation, 1);
+      } else if (c == chCloseParen || c == chCloseBrace) {
+        s.emitLength(TokenKind.punctuation, 1);
+        depth--;
+        if (depth <= 0) {
+          final parent = frame.parent;
+          if (inStmt && (isParen || _startsWithElse(s, s.skipBlanks(s.pos)))) {
+            return _stmtTail(s, parent);
+          }
+          return parent;
+        }
+      } else if (c == chCloseBracket) {
+        s.emitLength(TokenKind.punctuation, 1);
+      } else if (isDigitUnit(c)) {
+        s.emit(TokenKind.number, _scanTypstNumber(s));
+      } else if (isIdentStartUnit(c)) {
+        final start = s.pos;
+        final end = _scanTypstIdent(s, start);
+        final tag = s.lookupRange(_words, start, end);
+        final after = s.skipBlanks(end);
+        final next = after < s.length ? s.unitAt(after) : -1;
+        if ((tag & _kwBit) != 0) {
+          s.emit(TokenKind.keyword, end);
+        } else if ((tag & _constBit) != 0) {
+          s.emit(TokenKind.constant, end);
+        } else if (next == chOpenParen || next == chOpenBracket) {
+          s.emit(TokenKind.function, end);
+        } else if (next == chColon) {
+          s.emit(TokenKind.key, end);
+        } else {
+          s.emit(TokenKind.variable, end);
         }
       } else if (c == chComma ||
           c == chColon ||
@@ -342,7 +628,7 @@ final class _TypstLexer extends Lexer {
         s.emit(TokenKind.plain, s.characterEnd(s.pos));
       }
     }
-    return frame;
+    return frame.withFlags((depth << 2) | (frame.flags & 3));
   }
 
   static int _scanTypstIdent(TokenScanner s, int start) {

@@ -45,6 +45,8 @@ const _jinjaTag = 3; // flags: 1 for `{%`, 2 for `{{`; inner: saved HTML state
 const _hbsBlockComment = 4; // inner: saved HTML state
 const _hbsComment = 5; // inner: saved HTML state
 const _hbsExpr = 6; // flags: 1 for `{{{`, 0 for `{{`; inner: saved HTML state
+const _jinjaRaw =
+    7; // flags: 1 for raw, 2 for verbatim; inner: saved HTML state
 
 const RawEmbedExit _jinjaOpenExit = _JinjaOpenExit();
 const RawEmbedExit _hbsOpenExit = _HbsOpenExit();
@@ -142,6 +144,10 @@ final class _JinjaLexer extends Lexer {
         frame = _closeComment(s, frame, '#}');
         continue;
       }
+      if (frame != null && frame.mode == _jinjaRaw) {
+        frame = _lexJinjaRaw(s, frame);
+        continue;
+      }
       if (frame != null && frame.mode == _jinjaTag) {
         frame = _lexJinjaTag(s, frame);
         continue;
@@ -182,31 +188,53 @@ final class _JinjaLexer extends Lexer {
     final isExpr = frame.flags == 2;
     final closeChar = isExpr ? chCloseBrace : chPercent;
     var afterPipe = false;
+    var rawKind = 0;
+    var otherTokens = false;
     while (!s.atEnd) {
       final c = s.current;
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
-      } else if (c == chMinus &&
+      } else if ((c == chMinus || c == chPlus) &&
           s.peek(1) == closeChar &&
           s.peek(2) == chCloseBrace) {
         s.emitLength(TokenKind.interpolation, 3);
+        if (!isExpr && !otherTokens && rawKind != 0) {
+          return s.states.node(_jinjaRaw, flags: rawKind, inner: frame.inner);
+        }
         return _htmlState(s, frame.inner);
       } else if (c == closeChar && s.peek(1) == chCloseBrace) {
         s.emitLength(TokenKind.interpolation, 2);
+        if (!isExpr && !otherTokens && rawKind != 0) {
+          return s.states.node(_jinjaRaw, flags: rawKind, inner: frame.inner);
+        }
         return _htmlState(s, frame.inner);
       } else if (c == chDoubleQuote || c == chQuote) {
         _inlineQuoted(s, c);
         afterPipe = false;
+        otherTokens = true;
       } else if (c == chBar) {
         s.emitLength(TokenKind.operator, 1);
         afterPipe = true;
+        otherTokens = true;
       } else if (isDigitUnit(c)) {
         s.emit(TokenKind.number, s.numberEnd());
         afterPipe = false;
+        otherTokens = true;
       } else if (isIdentStartUnit(c)) {
         final start = s.pos;
         final end = s.scanWord();
         final tag = s.lookupLastWord(_jinjaWords, start, end);
+        if (!isExpr && !otherTokens && rawKind == 0) {
+          if (end - start == 3 && s.startsWithAt('raw', start)) {
+            rawKind = 1;
+          } else if (end - start == 8 && s.startsWithAt('verbatim', start)) {
+            rawKind = 2;
+          } else {
+            otherTokens = true;
+          }
+        } else {
+          otherTokens = true;
+        }
         if (afterPipe || s.unitAt(s.skipBlanks(end)) == chOpenParen) {
           s.emit(TokenKind.function, end);
         } else if ((tag & _kwBit) != 0) {
@@ -220,14 +248,64 @@ final class _JinjaLexer extends Lexer {
       } else if (c < 128 && (asciiFlags[c] & charCOp) != 0) {
         s.emitLength(TokenKind.operator, 1);
         afterPipe = false;
+        otherTokens = true;
       } else if (c < 128 && (asciiFlags[c] & charCPunct) != 0 ||
           c == chOpenBrace ||
           c == chCloseBrace) {
         s.emitLength(TokenKind.punctuation, 1);
+        otherTokens = true;
       } else {
         s.emit(TokenKind.plain, s.characterEnd(s.pos));
+        otherTokens = true;
       }
     }
+    return frame;
+  }
+
+  static LexStateNode? _lexJinjaRaw(TokenScanner s, LexStateNode frame) {
+    final target = frame.flags == 1 ? 'endraw' : 'endverbatim';
+    final len = s.length;
+    var i = s.pos;
+    while (i + 1 < len) {
+      final at = s.indexFrom('{%', i);
+      if (at < 0) {
+        break;
+      }
+      var p = at + 2;
+      var openLen = 2;
+      if (p < len && (s.unitAt(p) == chMinus || s.unitAt(p) == chPlus)) {
+        p++;
+        openLen = 3;
+      }
+      final kwStart = s.skipBlanks(p);
+      if (s.startsWithAt(target, kwStart)) {
+        final kwEnd = kwStart + target.length;
+        final afterKw = s.skipBlanks(kwEnd);
+        var closeEnd = -1;
+        if (afterKw + 1 < len &&
+            s.unitAt(afterKw) == chPercent &&
+            s.unitAt(afterKw + 1) == chCloseBrace) {
+          closeEnd = afterKw + 2;
+        } else if (afterKw + 2 < len &&
+            (s.unitAt(afterKw) == chMinus || s.unitAt(afterKw) == chPlus) &&
+            s.unitAt(afterKw + 1) == chPercent &&
+            s.unitAt(afterKw + 2) == chCloseBrace) {
+          closeEnd = afterKw + 3;
+        }
+        if (closeEnd >= 0) {
+          s
+            ..emit(TokenKind.plain, at)
+            ..emitLength(TokenKind.interpolation, openLen)
+            ..emit(TokenKind.plain, kwStart)
+            ..emit(TokenKind.keyword, kwEnd)
+            ..emit(TokenKind.plain, afterKw)
+            ..emit(TokenKind.interpolation, closeEnd);
+          return _htmlState(s, frame.inner);
+        }
+      }
+      i = at + 2;
+    }
+    s.emitRest(TokenKind.plain);
     return frame;
   }
 }

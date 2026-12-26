@@ -280,6 +280,28 @@ end
         TokenKind.annotation,
       );
     });
+
+    test('keeps apostrophes inside notes without starting comments', () {
+      const notes = '''
+@startuml
+note left of Alice
+  Alice's token doesn't expire
+end note
+note "floating's" as N1
+Alice -> Bob : it's fine
+@enduml
+''';
+      expect(_checkInvariants(plantumlLanguage, notes), isNull);
+      final snap = plantumlLanguage.highlight(notes);
+      expect(snap.runsOf(2).first.kind, TokenKind.string);
+      expect(snap.runsOf(2).every((r) => r.kind != TokenKind.comment), isTrue);
+      expect(snap.runsOf(3).first.kind, TokenKind.keyword);
+      expect(
+        snap.runsOf(4).any((r) => r.kind == TokenKind.string),
+        isTrue,
+      );
+      expect(snap.runsOf(4).every((r) => r.kind != TokenKind.comment), isTrue);
+    });
   });
 
   group('typstLanguage', () {
@@ -317,6 +339,55 @@ final x = 1;
         snap.runsOf(7).any((r) => r.kind == TokenKind.keyword),
         isTrue,
         reason: 'dart fenced raw block should embed Dart lexer',
+      );
+    });
+
+    test('highlights URLs and multi-line #let code/content bodies', () {
+      const doc = '''
+Visit https://typst.app for docs.
+= Docs https://typst.app // note
+#let f(x) = {
+  let y = x + 12pt
+  [Value: *#y*]
+}
+''';
+      expect(_checkInvariants(typstLanguage, doc), isNull);
+      final snap = typstLanguage.highlight(doc);
+      expect(
+        _kinds(
+          typstLanguage,
+          'Visit https://typst.app for docs.',
+        )['https://typst.app'],
+        TokenKind.markupLink,
+      );
+      expect(snap.runsOf(1).first.kind, TokenKind.markupHeading);
+      expect(
+        snap.runsOf(1).any((r) => r.kind == TokenKind.comment),
+        isTrue,
+      );
+      final headingRuns = snap.runsOf(1);
+      expect(
+        doc
+            .split('\n')[1]
+            .substring(headingRuns.first.start, headingRuns.first.end),
+        '= Docs https://typst.app ',
+      );
+      // Multi-line #let body highlights keywords, unit numbers, and content.
+      expect(
+        snap.runsOf(3).any((r) => r.kind == TokenKind.keyword),
+        isTrue,
+      );
+      expect(
+        snap.runsOf(3).any((r) => r.kind == TokenKind.number),
+        isTrue,
+      );
+      expect(
+        snap.runsOf(4).any((r) => r.kind == TokenKind.markupBold),
+        isTrue,
+      );
+      expect(
+        snap.runsOf(5).any((r) => r.kind == TokenKind.punctuation),
+        isTrue,
       );
     });
   });
