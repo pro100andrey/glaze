@@ -149,4 +149,152 @@ void main() {
     expect(tester.getSize(find.byType(GlazeCodeBlock)).height, 240.0);
     expect(find.byType(RichText).evaluate().length, lessThan(60));
   });
+
+  testWidgets('preserves vertical scroll offset across virtualizeThreshold', (
+    tester,
+  ) async {
+    final controller = GlazeStreamController(
+      language: dartLanguage,
+      initialText: _generateLines(55),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      _host(
+        GlazeCodeBlock(
+          streamController: controller,
+          maxHeight: 200,
+          showLineNumbers: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ListView), findsNothing);
+    final eagerScroll = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byType(GlazeCodeBlock),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Scrollable &&
+              axisDirectionToAxis(w.axisDirection) == Axis.vertical,
+        ),
+      ),
+    );
+    eagerScroll.position.jumpTo(400);
+    await tester.pumpAndSettle();
+    expect(eagerScroll.position.pixels, 400.0);
+
+    controller.append('\n${_generateLines(20)}');
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ListView), findsOneWidget);
+    final virtualScroll = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(virtualScroll.position.pixels, 400.0);
+  });
+
+  testWidgets('virtualized block works inside AlertDialog', (tester) async {
+    final code = _generateLines(200);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => AlertDialog(
+                  title: const Text('Snippet'),
+                  content: GlazeCodeBlock(
+                    code: code,
+                    language: dartLanguage,
+                    maxHeight: 220,
+                  ),
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ListView), findsOneWidget);
+    expect(
+      tester.getSize(find.byType(GlazeCodeBlock)).height,
+      lessThanOrEqualTo(220.0),
+    );
+  });
+
+  testWidgets('touch drag pans virtualized block and code view sideways', (
+    tester,
+  ) async {
+    final wide = List.generate(
+      100,
+      (i) => 'final longIdentifier$i = "${'x' * 80}";',
+    ).join('\n');
+
+    await tester.pumpWidget(
+      _host(
+        GlazeCodeBlock(code: wide, language: dartLanguage, maxHeight: 220),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final blockH = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byType(GlazeCodeBlock),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Scrollable &&
+              axisDirectionToAxis(w.axisDirection) == Axis.horizontal,
+        ),
+      ),
+    );
+    expect(blockH.position.pixels, 0.0);
+    await tester.drag(
+      find.byType(ListView),
+      const Offset(-120, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(blockH.position.pixels, greaterThan(50.0));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            height: 300,
+            child: GlazeCodeView(code: wide, language: dartLanguage),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final viewH = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byType(GlazeCodeView),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Scrollable &&
+              axisDirectionToAxis(w.axisDirection) == Axis.horizontal,
+        ),
+      ),
+    );
+    expect(viewH.position.pixels, 0.0);
+    await tester.drag(
+      find.byType(GlazeCodeView),
+      const Offset(-120, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(viewH.position.pixels, greaterThan(50.0));
+  });
 }

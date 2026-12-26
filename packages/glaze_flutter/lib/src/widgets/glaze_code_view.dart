@@ -367,6 +367,7 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
 
   // Document whose edits [_handleEdit] hears of.
   EditableSourceDocument? _followed;
+  Drag? _pan;
 
   GlazeCodeViewController get _viewController =>
       widget.controller ?? (_ownedController ??= GlazeCodeViewController());
@@ -543,6 +544,8 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
 
   @override
   void dispose() {
+    _pan?.cancel();
+    _pan = null;
     _follow(null);
     widget.streamController?.removeListener(_onStreamChanged);
     widget.searchController?.removeListener(_handleSearchChanged);
@@ -605,6 +608,13 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
     );
     if (!kept) {
       _extentSource = null;
+    }
+  }
+
+  void _startPan(DragStartDetails details) {
+    final hc = _viewController.horizontalController;
+    if (hc.positions.isNotEmpty) {
+      _pan = hc.positions.last.drag(details, () => _pan = null);
     }
   }
 
@@ -797,7 +807,26 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
         },
         child: Column(
           children: [
-            Expanded(child: scrollView),
+            Expanded(
+              child: Stack(
+                fit: StackFit.passthrough,
+                children: [
+                  scrollView,
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      supportedDevices: const {PointerDeviceKind.touch},
+                      excludeFromSemantics: true,
+                      onHorizontalDragStart: _startPan,
+                      onHorizontalDragUpdate: (details) =>
+                          _pan?.update(details),
+                      onHorizontalDragEnd: (details) => _pan?.end(details),
+                      onHorizontalDragCancel: () => _pan?.cancel(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             Padding(
               padding: EdgeInsets.only(left: gutterWidth),
               child: RawScrollbar(

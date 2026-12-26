@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -140,9 +141,10 @@ final class GlazeCodeBlock extends StatefulWidget {
 }
 
 class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
-  final _horizontal = ScrollController();
-  final _vertical = ScrollController();
+  final _horizontal = _TrackingScrollController();
+  final _vertical = _TrackingScrollController();
   final _horizontalOffset = ValueNotifier<double>(0);
+  Drag? _pan;
   final _metrics = GlazeTextMetricsCache();
   final _brackets = BracketCheckpoints();
   final _extent = CodeExtent();
@@ -196,7 +198,13 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
 
   void _syncHorizontal() {
     if (_horizontal.hasClients) {
-      _horizontalOffset.value = _horizontal.offset;
+      _horizontalOffset.value = _horizontal.currentPixels;
+    }
+  }
+
+  void _startPan(DragStartDetails details) {
+    if (_horizontal.positions.isNotEmpty) {
+      _pan = _horizontal.positions.last.drag(details, () => _pan = null);
     }
   }
 
@@ -442,6 +450,8 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   @override
   void dispose() {
     _disposed = true;
+    _pan?.cancel();
+    _pan = null;
     _copiedTimer?.cancel();
     _horizontal.removeListener(_syncHorizontal);
     widget.streamController?.removeListener(_onStreamUpdate);
@@ -791,9 +801,9 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
       final virtualColumn = Listener(
         onPointerSignal: (event) {
           if (event is PointerScrollEvent && event.scrollDelta.dx != 0) {
-            if (_horizontal.hasClients) {
-              final pos = _horizontal.position;
-              _horizontal.jumpTo(
+            if (_horizontal.positions.isNotEmpty) {
+              final pos = _horizontal.positions.last;
+              pos.jumpTo(
                 (pos.pixels + event.scrollDelta.dx).clamp(
                   pos.minScrollExtent,
                   pos.maxScrollExtent,
@@ -804,7 +814,26 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         },
         child: Column(
           children: [
-            Expanded(child: verticalList),
+            Expanded(
+              child: Stack(
+                fit: StackFit.passthrough,
+                children: [
+                  verticalList,
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      supportedDevices: const {PointerDeviceKind.touch},
+                      excludeFromSemantics: true,
+                      onHorizontalDragStart: _startPan,
+                      onHorizontalDragUpdate: (details) =>
+                          _pan?.update(details),
+                      onHorizontalDragEnd: (details) => _pan?.end(details),
+                      onHorizontalDragCancel: () => _pan?.cancel(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
             Padding(
               padding: EdgeInsets.only(left: gutterWidth),
               child: RawScrollbar(
@@ -830,13 +859,17 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         ),
       );
 
+      final intrinsicHeight =
+          displayLines * lineHeight + block.padding.vertical + 10;
       body = Directionality(
         textDirection: TextDirection.ltr,
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: displayLines * lineHeight + block.padding.vertical + 10,
+          constraints: BoxConstraints(maxHeight: intrinsicHeight),
+          child: _VirtualBodyBox(
+            intrinsicWidth: gutterWidth + contentWidth,
+            intrinsicHeight: intrinsicHeight,
+            child: virtualColumn,
           ),
-          child: virtualColumn,
         ),
       );
     } else {
@@ -1238,4 +1271,91 @@ final class _CheckIconPainter extends CustomPainter {
   @override
   bool shouldRepaint(_CheckIconPainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+/// Preserves scroll offset across transitions between eager and virtualized
+/// scroll views sharing the same controller instance.
+final class _TrackingScrollController extends ScrollController {
+  var _lastPixels = 0.0;
+
+  @override
+  double get initialScrollOffset => _lastPixels;
+
+  double get currentPixels =>
+      positions.isEmpty ? _lastPixels : positions.last.pixels;
+
+  @override
+  void attach(ScrollPosition position) {
+    super.attach(position);
+    position.addListener(_record);
+  }
+
+  @override
+  void detach(ScrollPosition position) {
+    position.removeListener(_record);
+    super.detach(position);
+  }
+
+  void _record() {
+    if (positions.isNotEmpty) {
+      _lastPixels = positions.last.pixels;
+    }
+  }
+}
+
+/// Supplies O(1) intrinsic and dry-layout dimensions above a virtualized
+/// [ListView.builder] so dialogs such as `AlertDialog` can measure the block.
+final class _VirtualBodyBox extends SingleChildRenderObjectWidget {
+  const _VirtualBodyBox({
+    required this.intrinsicWidth,
+    required this.intrinsicHeight,
+    required super.child,
+  });
+
+  final double intrinsicWidth;
+  final double intrinsicHeight;
+
+  @override
+  _RenderVirtualBodyBox createRenderObject(BuildContext context) =>
+      _RenderVirtualBodyBox(intrinsicWidth, intrinsicHeight);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderVirtualBodyBox renderObject,
+  ) {
+    renderObject.update(intrinsicWidth, intrinsicHeight);
+  }
+}
+
+final class _RenderVirtualBodyBox extends RenderProxyBox {
+  _RenderVirtualBodyBox(this._intrinsicWidth, this._intrinsicHeight);
+
+  double _intrinsicWidth;
+  double _intrinsicHeight;
+
+  void update(double width, double height) {
+    if (_intrinsicWidth == width && _intrinsicHeight == height) {
+      return;
+    }
+    _intrinsicWidth = width;
+    _intrinsicHeight = height;
+    markNeedsLayout();
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) => _intrinsicWidth;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => _intrinsicWidth;
+
+  @override
+  double computeMinIntrinsicHeight(double width) => _intrinsicHeight;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => _intrinsicHeight;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      constraints.constrain(Size(_intrinsicWidth, _intrinsicHeight));
 }
