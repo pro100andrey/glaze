@@ -159,6 +159,47 @@ void main() {
       expect(inc.retainedBytes, greaterThan(0));
     });
 
+    test('a short source keeps no more than its tokens take', () {
+      // the first token buffer starts at 1 KB and the second is made when the
+      // first is full, so a view of many small snippets stays small
+      final h = Highlighter(
+        dartLanguage,
+        SourceDocument.fromString('final x = 1;'),
+        cachedLines: 64,
+      )..lineTokens(0);
+      expect(h.retainedBytes, lessThan(4096));
+    });
+
+    test('tokens stay as they are when their buffer grows and rotates', () {
+      final text = List.generate(
+        6000,
+        (i) => 'final a$i = f($i, "s$i"); // $i',
+      ).join('\n');
+      final batch = dartLanguage.highlight(text);
+      final h = Highlighter.fromString(dartLanguage, text);
+      final first = h.lineTokens(0);
+      // forward through every size of the buffer and the first rotations,
+      // then back over lines of the warm one
+      for (final from in [0, 5900, 0]) {
+        for (var i = from; i < from + 100; i++) {
+          expect(
+            h.lineTokens(i).toTokens(h.line(i)),
+            batch.lineTokens(i).toTokens(batch.lineText(i)),
+          );
+        }
+      }
+      for (var i = 0; i < 700; i++) {
+        final tokens = h.lineTokens(i).toTokens(h.line(i));
+        expect(tokens, batch.lineTokens(i).toTokens(batch.lineText(i)));
+        if (i == 60) {
+          expect(
+            first.toTokens(h.line(0)),
+            batch.lineTokens(0).toTokens(batch.lineText(0)),
+          );
+        }
+      }
+    });
+
     test('speculates on long jumps and notifies onCorrected when wrong', () {
       final lines = List.generate(1000, (i) => 'item$i');
       // Open a block comment early so root-state speculation far ahead fails.

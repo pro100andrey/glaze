@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- A `Highlighter` of a short source takes much less memory: its token buffers
+  start at 1 KB and grow with the source, where they were 64 KB from the start.
+
 ## 0.2.0
 
 - 67 languages: Solidity, Julia, Clojure, Erlang, LaTeX, nginx, Batch, and

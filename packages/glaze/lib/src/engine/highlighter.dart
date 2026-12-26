@@ -102,6 +102,7 @@ final class Highlighter {
   static const defaultSpeculateAfter = 8;
 
   static const _slabWords = 8192;
+  static const _firstSlabWords = 256;
   static const int _maxSlabLine = _slabWords ~/ 4;
   static const _ways = 4;
   static const _noLine = 0x3FFFFFFF;
@@ -141,9 +142,11 @@ final class Highlighter {
   var _known = 1;
   var _barrier = 0;
 
-  // Two-generation ping-pong token slab arena.
-  var _activeSlab = Uint32List(_slabWords);
-  var _warmSlab = Uint32List(_slabWords);
+  // Two-generation ping-pong token slab arena. The first slab starts small and
+  // doubles up to _slabWords, and the second is made at the first rotation: a
+  // highlighter of a short source keeps no more than its tokens take.
+  var _activeSlab = Uint32List(_firstSlabWords);
+  var _warmSlab = Uint32List(0);
   var _activeTop = 0;
   var _generation = 1;
   var _warmGen = 0;
@@ -469,6 +472,10 @@ final class Highlighter {
       }
       final inState = state.id;
       _lines.feedScanner(s, at, first: at == 0);
+      if (_activeSlab.length - _activeTop < 64 &&
+          _activeSlab.length < _slabWords) {
+        _growSlab(_activeTop + 64);
+      }
       final boundOffset = _activeSlab.length - _activeTop >= 64
           ? _activeTop
           : -1;

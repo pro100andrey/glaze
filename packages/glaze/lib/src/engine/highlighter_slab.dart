@@ -71,7 +71,7 @@ extension _HighlighterSlab on Highlighter {
         final oldOffset = _slotOffset[slot];
         final count = _slotCount[slot];
         _slotRef[slot] = 1;
-        if (_activeTop + count <= Highlighter._slabWords) {
+        if (_activeTop + count <= _activeSlab.length) {
           final newOffset = _activeTop;
           final active = _activeSlab;
           final warm = _warmSlab;
@@ -146,8 +146,12 @@ extension _HighlighterSlab on Highlighter {
       _slotCount[slot] = count;
       return slot;
     }
-    if (_activeTop + count > Highlighter._slabWords) {
-      _flipSlab();
+    if (_activeTop + count > _activeSlab.length) {
+      if (_activeTop + count > Highlighter._slabWords) {
+        _flipSlab();
+      } else {
+        _growSlab(_activeTop + count);
+      }
     }
     final offset = _activeTop;
     scanner.copyPackedInto(_activeSlab, offset);
@@ -193,10 +197,26 @@ extension _HighlighterSlab on Highlighter {
     }
   }
 
+  /// Replaces the active slab by one of at least [words] words, its tokens at
+  /// the same offsets. Tokens handed out keep the one they point into.
+  @pragma('vm:never-inline')
+  void _growSlab(int words) {
+    var size = _activeSlab.length * 2;
+    while (size < words) {
+      size *= 2;
+    }
+    if (size > Highlighter._slabWords) {
+      size = Highlighter._slabWords;
+    }
+    _activeSlab = Uint32List(size)..setRange(0, _activeTop, _activeSlab);
+  }
+
   void _flipSlab() {
     final recycled = _warmSlab;
     _warmSlab = _activeSlab;
-    _activeSlab = recycled;
+    _activeSlab = recycled.isEmpty
+        ? Uint32List(Highlighter._slabWords)
+        : recycled;
     _warmGen = _generation;
     _generation++;
     _activeTop = 0;
