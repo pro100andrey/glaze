@@ -6,6 +6,8 @@ const _noComments = {
   'json': 'JSON has none; jsonc and json5 share the descriptor',
   'diff': 'every line is part of the patch',
   'log': 'a log line is data',
+  'csv': 'tabular data has no comments',
+  'tsv': 'tabular data has no comments',
 };
 
 /// Text a language needs before a comment means one.

@@ -1,7 +1,7 @@
 # glaze_flutter
 
 Code blocks, a virtualized code viewer, a code editor, search, and themes for
-Flutter, built on [`glaze`][glaze]: 67 languages, pure Dart, no regular
+Flutter, built on [`glaze`][glaze]: 79 languages, pure Dart, no regular
 expressions.
 
 ![Code viewer with search and bracket colors](https://raw.githubusercontent.com/pro100andrey/glaze/main/packages/glaze_flutter/doc/images/code_view.png)

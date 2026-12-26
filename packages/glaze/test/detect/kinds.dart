@@ -3,6 +3,136 @@
 /// Name of the language and a sample of it.
 const kinds = <(String, String, String)>[
   (
+    'mermaid',
+    'a sequence diagram',
+    '''
+sequenceDiagram
+  autonumber
+  actor User
+  participant API
+  User->>+API: Send request
+  API-->>-User: Return 200 OK
+''',
+  ),
+  (
+    'mermaid',
+    'a flowchart',
+    '''
+flowchart LR
+  A[Start] --> B{Ready?}
+  B -->|yes| C[Run]
+  classDef hot fill:#f9f
+''',
+  ),
+  (
+    'dot',
+    'a digraph',
+    '''
+digraph G {
+  rankdir=LR;
+  node [shape=box];
+  a -> b [label="edge"];
+  b -> c [color=red];
+}
+''',
+  ),
+  (
+    'plantuml',
+    'a sequence diagram',
+    '''
+@startuml
+actor User
+participant API
+User -> API : Request
+API --> User : Response
+@enduml
+''',
+  ),
+  (
+    'typst',
+    'a short document',
+    '''
+#set text(size: 12pt)
+#show heading: set text(weight: "bold")
+= Introduction
+#let title = "glaze"
+''',
+  ),
+  (
+    'prisma',
+    'a model schema',
+    '''
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+model User {
+  id    Int    @id @default(autoincrement())
+  email String @unique
+}
+''',
+  ),
+  (
+    'kdl',
+    'a node config',
+    '''
+/- disabled true
+server host="localhost" port=8080 {
+  tls #true
+  retries #false
+  fallback #null
+}
+''',
+  ),
+  (
+    'starlark',
+    'a Bazel module file',
+    '''
+bazel_dep(name = "rules_cc", version = "0.0.9")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+cc_library(
+    name = "demo",
+    srcs = glob(["*.cc"]),
+)
+''',
+  ),
+  (
+    'metal',
+    'a compute shader',
+    '''
+#include <metal_stdlib>
+using namespace metal;
+kernel void add(device const float4* a [[buffer(0)]],
+                uint id [[thread_position_in_grid]]) {
+  float4 v = a[id];
+}
+''',
+  ),
+  (
+    'jinja',
+    'an HTML template',
+    '''
+{# page header #}
+<div class="card">
+  {% if user.active %}
+    <p>{{ user.name | upper }}</p>
+  {% endif %}
+</div>
+''',
+  ),
+  (
+    'handlebars',
+    'an HTML template',
+    '''
+{{!-- list template --}}
+<ul>
+  {{#each items}}
+    <li>{{@index}}: {{this}}</li>
+  {{/each}}
+</ul>
+''',
+  ),
+  (
     'latex',
     'a chapter with no preamble',
     r'''
@@ -303,7 +433,7 @@ int scale(int value) { return value * 3; }
 ''',
   ),
   (
-    'html',
+    'handlebars',
     'a fragment of a template engine',
     '''
 <div class="post">

@@ -1,6 +1,6 @@
 # glaze
 
-Fast syntax highlighting for Dart and Flutter: 67 languages, incremental,
+Fast syntax highlighting for Dart and Flutter: 79 languages, incremental,
 without regular expressions.
 
 ![Code viewer with search and bracket colors](packages/glaze_flutter/doc/images/code_view.png)

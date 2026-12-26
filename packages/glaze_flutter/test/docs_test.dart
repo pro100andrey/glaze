@@ -75,7 +75,6 @@ void main() {
         'README.md',
       ])
         path: _read(path),
-      '../glaze/CHANGELOG.md': _release('../glaze/CHANGELOG.md', '0.2.0'),
     };
     for (final MapEntry(key: path, value: text) in texts.entries) {
       expect(
@@ -100,10 +99,14 @@ void main() {
     }
   });
 
-  test('the entries of 0.1.0 keep the numbers of 0.1.0', () {
+  test('the entries of 0.1.0 and 0.2.0 keep their historical numbers', () {
     expect(
       _numbers(_release('../glaze/CHANGELOG.md', '0.1.0'), 'languages'),
       [59],
+    );
+    expect(
+      _numbers(_release('../glaze/CHANGELOG.md', '0.2.0'), 'languages'),
+      [67],
     );
     expect(_numbers(_release('CHANGELOG.md', '0.1.0'), 'presets'), [5]);
   });

@@ -1,5 +1,5 @@
 /// Comprehensive invariants, fuzzing, static audits, and cross-mode
-/// equivalence tests covering all 67 built-in languages.
+/// equivalence tests covering all 79 built-in languages.
 @TestOn('vm')
 library;
 
@@ -225,6 +225,41 @@ const _samples = <String, String>{
       '// c\r\n# c\n-- c\n;; c\n/* c\n*/ <!-- c\n--> x\n'
       'if (f(a, "s\\n", \'c\')) { x = 0xFF + .5 } // https://a.b\n'
       'don\'t stop; i--; #fff #12\n"""\ndoc\n""" """"); 🚀 если\n',
+  'mermaid':
+      '---\ntitle: demo\n---\n%%{init: {"theme": "dark"}}%%\n'
+      'sequenceDiagram\n  actor User\n  participant API\n'
+      "  User->>+API: Don't wait!<br/>#35;1\n  API-->>-User: ok\n",
+  'dot':
+      '# note\ndigraph G {\n  rankdir=LR;\n  a -> b [label="x"];\n'
+      '  c [label=<<table>hi</table>>];\n}\n',
+  'plantuml':
+      "@startuml\n!include t.puml\n' c\n/' block '/\n"
+      "actor U\nU -> API : Don't fail\n@enduml\n",
+  'typst':
+      '= Heading\n/* a /* b */ c */\n#let x = "hi"\n#set text(size: 12pt)\n'
+      '\$a + b\$ *bold* _it_ <lbl> @ref\n```dart\nfinal n = 1;\n```\n',
+  'csv': 'id,name,note\n1,"Ada ""L""",ok\n2,"a\nb",3\n',
+  'tsv': 'id\tname\tnote\n1\t"Ada"\tok\n2\t"a\nb"\t3\n',
+  'prisma':
+      '/// doc\nmodel User {\n  id Int @id @default(autoincrement())\n'
+      '  email String @unique\n}\n',
+  'kdl':
+      '// c\n/- skip\nnode key="val" (u32)1 {\n  raw #"a "b""#\n'
+      '  flag #true\n}\n',
+  'starlark':
+      '# build\nload("@rules//defs.bzl", "lib")\n'
+      'bazel_dep(name = "rules", version = "1.0")\n'
+      'def f(x):\n    return glob(["*.c"])\n',
+  'metal':
+      '#include <metal_stdlib>\nusing namespace metal;\n'
+      'kernel void add(device const float4* a [[buffer(0)]]) {\n'
+      '  half4 v = half4(a[0]);\n}\n',
+  'jinja':
+      '{# comment #}\n<div class="x">\n{% if ok %}\n'
+      '  <p>{{ name | upper }}</p>\n{% endif %}\n</div>\n',
+  'handlebars':
+      '{{!-- comment --}}\n\\{{ lit }}\n<ul>\n'
+      '  {{#each items}}<li>{{@index}} {{this}}</li>{{/each}}\n</ul>\n',
 };
 
 const _unicodeChunks = <String>[
@@ -426,9 +461,9 @@ List<String> _libDartFiles() {
 }
 
 void main() {
-  test('registers all 67 built-in languages', () {
-    expect(languages.length, 67);
-    expect(LanguageRegistry.standard.all.length, 68);
+  test('registers all 79 built-in languages', () {
+    expect(languages.length, 79);
+    expect(LanguageRegistry.standard.all.length, 80);
     expect(
       {for (final l in languages) l.name},
       _samples.keys.toSet(),

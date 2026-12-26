@@ -105,6 +105,10 @@ void main() {
   final latexText = repeatToLines(latexChunk, _targetLines);
   final nginxText = repeatToLines(nginxChunk, _targetLines);
   final batchText = repeatToLines(batchChunk, _targetLines);
+  final mermaidText = repeatToLines(mermaidChunk, _targetLines);
+  final typstText = repeatToLines(typstChunk, _targetLines);
+  final csvText = repeatToLines(csvChunk, _targetLines);
+  final jinjaText = repeatToLines(jinjaChunk, _targetLines);
   // No `*/` is left, so every line stays inside the comment.
   final unclosedText = '/*\n${dartText.replaceAll('*/', '* ')}';
 
@@ -243,6 +247,34 @@ void main() {
       _targetLines,
       batchText.length,
       () => batchLanguage.highlight(batchText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
+    ),
+    _measure(
+      'mermaid batch highlight',
+      _targetLines,
+      mermaidText.length,
+      () => mermaidLanguage.highlight(mermaidText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
+    ),
+    _measure(
+      'typst batch highlight',
+      _targetLines,
+      typstText.length,
+      () => typstLanguage.highlight(typstText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
+    ),
+    _measure(
+      'csv batch highlight',
+      _targetLines,
+      csvText.length,
+      () => csvLanguage.highlight(csvText).runCount,
+      minLinesPerMs: _minGuardLinesPerMs,
+    ),
+    _measure(
+      'jinja batch highlight',
+      _targetLines,
+      jinjaText.length,
+      () => jinjaLanguage.highlight(jinjaText).runCount,
       minLinesPerMs: _minGuardLinesPerMs,
     ),
     // A data lexer, over the text of the first row.

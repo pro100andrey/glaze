@@ -83,8 +83,52 @@ void main() {
       'rake': 'ruby',
       'gemspec': 'ruby',
       'podspec': 'ruby',
+      'mermaid': 'mermaid',
+      'mmd': 'mermaid',
+      'dot': 'dot',
+      'graphviz': 'dot',
+      'puml': 'plantuml',
+      'typ': 'typst',
+      'csv': 'csv',
+      'tsv': 'tsv',
+      'prisma': 'prisma',
+      'kdl': 'kdl',
+      'bzl': 'starlark',
+      'msl': 'metal',
+      'j2': 'jinja',
+      'hbs': 'handlebars',
     }.entries) {
       expect(registry.byName(fence)?.name, name, reason: fence);
     }
+  });
+
+  test('new language extensions and file names resolve', () {
+    expectFiles({
+      'docs/flow.mmd': 'mermaid',
+      'docs/flow.mermaid': 'mermaid',
+      'graph.gv': 'dot',
+      'seq.puml': 'plantuml',
+      'paper.typ': 'typst',
+      'data.csv': 'csv',
+      'data.tsv': 'tsv',
+      'schema.prisma': 'prisma',
+      'config.kdl': 'kdl',
+      'BUILD.bazel': 'starlark',
+      'MODULE.bazel': 'starlark',
+      'shader.metal': 'metal',
+      'page.html.j2': 'jinja',
+      'card.hbs': 'handlebars',
+    });
+  });
+
+  test('markdown embeds mermaid fenced code blocks', () {
+    final snap = markdownLanguage.highlight(
+      '```mermaid\nsequenceDiagram\n  Alice->>Bob: hi\n```\n',
+    );
+    expect(snap.runsOf(1).first.kind, TokenKind.keyword);
+    expect(
+      snap.runsOf(2).any((r) => r.kind == TokenKind.operator),
+      isTrue,
+    );
   });
 }

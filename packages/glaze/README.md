@@ -1,6 +1,6 @@
 # glaze
 
-Fast syntax highlighting in pure Dart: 67 languages, incremental, no
+Fast syntax highlighting in pure Dart: 79 languages, incremental, no
 dependencies.
 
 ![Code blocks in four languages and themes][blocks]
@@ -188,21 +188,23 @@ style if you pass `styles`. `writeHtml` writes a range of lines to a
 
 ## Languages
 
-67 languages, and `Language.plain` for text without highlighting:
+79 languages, and `Language.plain` for text without highlighting:
 
 - **Systems & Core**: `c`, `cpp`, `csharp`, `java`, `kotlin`, `groovy`,
   `swift`, `dart`, `javascript`, `typescript`, `tsx`, `rust`, `go`, `gomod`,
-  `python`, `zig`, `objc`, `scala`, `solidity`, `glsl`, `wgsl`
+  `python`, `zig`, `objc`, `scala`, `solidity`, `glsl`, `wgsl`, `metal`
 - **Functional & Scripting**: `ruby`, `lua`, `bash`, `elixir`, `haskell`,
   `ocaml`, `fsharp`, `reason`, `powershell`, `perl`, `r`, `julia`, `clojure`,
-  `erlang`, `batch`
+  `erlang`, `batch`, `starlark`
 - **Data, API & Infrastructure**: `json`, `yaml`, `toml`, `ini`, `dotenv`,
-  `sql`, `protobuf`, `graphql`, `hcl`, `nix`, `just`, `nginx`
+  `sql`, `protobuf`, `graphql`, `hcl`, `nix`, `just`, `nginx`, `csv`, `tsv`,
+  `prisma`, `kdl`
 - **Low-level & Diff**: `assembly`, `ld`, `diff`
 - **Web, Markup, Build & Diagnostics**: `css`, `scss` (with Less), `html`,
-  `php`, `vue`, `svelte` (with Astro), `cmake`, `dockerfile`, `makefile`,
-  `meson`, `markdown`, `latex`, `http`, `log`, `gitignore` (with
-  `.gitattributes` & `CODEOWNERS`)
+  `php`, `vue`, `svelte` (with Astro), `jinja` (with Twig, Nunjucks, Django,
+  Liquid), `handlebars` (with Mustache), `cmake`, `dockerfile`, `makefile`,
+  `meson`, `markdown`, `latex`, `typst`, `mermaid`, `dot`, `plantuml`, `http`,
+  `log`, `gitignore` (with `.gitattributes` & `CODEOWNERS`)
 - **Any other code**: `generic` colors comments, strings, numbers, and common
   keywords
 

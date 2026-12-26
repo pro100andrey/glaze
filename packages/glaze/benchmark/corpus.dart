@@ -396,3 +396,38 @@ exit /b 0
 :done
 endlocal
 ''';
+
+/// Mermaid sequenceDiagram.
+const mermaidChunk = '''
+sequenceDiagram
+  actor User
+  participant API as Checkout API
+  User->>+API: Send order #35;42<br/>now
+  API-->>-User: 200 OK %% done
+  loop Retry
+    API->>API: Check status
+  end
+''';
+
+/// Typst.
+const typstChunk = r'''
+= Section Heading
+#let title = "glaze"
+#set text(size: 12pt)
+Some *bold* and _italic_ prose with $a_1 + b_1$ and @knuth.
+''';
+
+/// CSV.
+const csvChunk = '''
+1,"Ada Lovelace",99.5,active,eng,2026-01-01,admin,true
+2,"Grace Hopper",100.0,active,core,2026-01-02,lead,true
+''';
+
+/// Jinja.
+const jinjaChunk = '''
+<div class="card">
+  {% if user.active %}
+    <span>{{ user.name | upper }}</span>
+  {% endif %}
+</div>
+''';

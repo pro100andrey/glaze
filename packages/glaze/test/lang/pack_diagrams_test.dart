@@ -3,10 +3,6 @@ import 'dart:math';
 
 import 'package:glaze/glaze.dart';
 import 'package:glaze/lexer.dart';
-import 'package:glaze/src/lang/dot.dart';
-import 'package:glaze/src/lang/mermaid.dart';
-import 'package:glaze/src/lang/plantuml.dart';
-import 'package:glaze/src/lang/typst.dart';
 import 'package:test/test.dart';
 
 String? _checkInvariants(Language lang, String source) {
