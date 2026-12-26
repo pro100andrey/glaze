@@ -297,4 +297,89 @@ void main() {
     await tester.pumpAndSettle();
     expect(viewH.position.pixels, greaterThan(50.0));
   });
+
+  testWidgets('keeps touch drag alive when stream crosses line 64', (
+    tester,
+  ) async {
+    final controller = GlazeStreamController(
+      language: dartLanguage,
+      initialText: _generateLines(55),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      _host(
+        GlazeCodeBlock(
+          streamController: controller,
+          maxHeight: 200,
+          showLineNumbers: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(GlazeCodeBlock)),
+    );
+    await gesture.moveBy(const Offset(0, -120));
+    await tester.pump();
+
+    ScrollableState verticalScroll() => tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byType(GlazeCodeBlock),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Scrollable &&
+              axisDirectionToAxis(w.axisDirection) == Axis.vertical,
+        ),
+      ),
+    );
+    final beforeCross = verticalScroll().position.pixels;
+    expect(beforeCross, greaterThan(50.0));
+
+    // Cross line 64 while finger is still down: drag must keep scrolling.
+    controller.append('\n${_generateLines(25)}');
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, -120));
+    await tester.pump();
+
+    final afterCross = verticalScroll().position.pixels;
+    expect(afterCross, greaterThan(beforeCross + 50.0));
+
+    // Once released, the block transitions into ListView preserving offset.
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(ListView), findsOneWidget);
+    expect(verticalScroll().position.pixels, greaterThan(beforeCross + 50.0));
+  });
+
+  testWidgets('does not overflow when maxHeight is smaller than header', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        GlazeCodeBlock(
+          code: _generateLines(100),
+          language: dartLanguage,
+          maxHeight: 12,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.byType(GlazeCodeBlock)).height, 12.0);
+
+    await tester.pumpWidget(
+      _host(
+        const GlazeCodeBlock(
+          code: 'final a = 1;',
+          language: dartLanguage,
+          maxHeight: 12,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.byType(GlazeCodeBlock)).height, 12.0);
+  });
 }

@@ -3,9 +3,16 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show RenderProxyBox;
+import 'package:flutter/rendering.dart'
+    show
+        BoxHitTestResult,
+        ContainerBoxParentData,
+        ContainerRenderObjectMixin,
+        RenderBoxContainerDefaultsMixin,
+        RenderProxyBox;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -158,6 +165,7 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   var _catchUpScheduled = false;
   var _bracketCatchUpScheduled = false;
   var _bracketCorrections = 0;
+  var _latchedVirtualized = false;
   var _disposed = false;
 
   String? _cachedCode;
@@ -191,9 +199,33 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   @override
   void initState() {
     super.initState();
-    _horizontal.addListener(_syncHorizontal);
+    _vertical.onDragSettled = _handleDragSettled;
+    _horizontal
+      ..onDragSettled = _handleDragSettled
+      ..addListener(_syncHorizontal);
     widget.streamController?.addListener(_onStreamUpdate);
     widget.streamController?.document.addEditListener(_handleStreamEdit);
+  }
+
+  void _handleDragSettled() {
+    if (_disposed || !mounted) {
+      return;
+    }
+    final maxHeight = widget.maxHeight;
+    final bounded = maxHeight != null && maxHeight.isFinite;
+    final want =
+        bounded && _currentDisplayLines() >= widget.virtualizeThreshold;
+    if (want != _latchedVirtualized &&
+        !_vertical.isPointerDragging &&
+        !_horizontal.isPointerDragging) {
+      SchedulerBinding.instance
+        ..addPostFrameCallback((_) {
+          if (!_disposed && mounted) {
+            setState(() {});
+          }
+        })
+        ..ensureVisualUpdate();
+    }
   }
 
   void _syncHorizontal() {
@@ -590,7 +622,13 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
 
     final maxHeight = widget.maxHeight;
     final bounded = maxHeight != null && maxHeight.isFinite;
-    final virtualized = bounded && displayLines >= widget.virtualizeThreshold;
+    final wantVirtualized =
+        bounded && displayLines >= widget.virtualizeThreshold;
+    final activelyDragging =
+        _vertical.isPointerDragging || _horizontal.isPointerDragging;
+    final virtualized =
+        bounded && (activelyDragging ? _latchedVirtualized : wantVirtualized);
+    _latchedVirtualized = virtualized;
 
     final Widget body;
     if (virtualized) {
@@ -1110,13 +1148,6 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         header = SelectionContainer.disabled(child: header);
       }
     }
-    final contentBody = bounded
-        ? Flexible(
-            child: virtualized
-                ? body
-                : SingleChildScrollView(controller: _vertical, child: body),
-          )
-        : body;
     final card = DecoratedBox(
       // Over the child, whose backgrounds reach the edges.
       position: DecorationPosition.foreground,
@@ -1126,11 +1157,25 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
       ),
       child: ClipRRect(
         borderRadius: block.borderRadius,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [?header, contentBody],
-        ),
+        child: bounded
+            ? _BoundedBlockLayout(
+                hasHeader: header != null,
+                children: [
+                  ?header,
+                  if (virtualized)
+                    body
+                  else
+                    SingleChildScrollView(
+                      controller: _vertical,
+                      child: body,
+                    ),
+                ],
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [?header, body],
+              ),
       ),
     );
     final decorated = DecoratedBox(
@@ -1273,9 +1318,10 @@ final class _CheckIconPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// Preserves scroll offset across transitions between eager and virtualized
-/// scroll views sharing the same controller instance.
+/// Preserves scroll offset and pointer-drag state across transitions between
+/// eager and virtualized scroll views sharing the same controller instance.
 final class _TrackingScrollController extends ScrollController {
+  VoidCallback? onDragSettled;
   var _lastPixels = 0.0;
 
   @override
@@ -1283,6 +1329,24 @@ final class _TrackingScrollController extends ScrollController {
 
   double get currentPixels =>
       positions.isEmpty ? _lastPixels : positions.last.pixels;
+
+  bool get isPointerDragging => positions.any(
+    (p) => p is _TrackingScrollPosition && p.isPointerDragging,
+  );
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _TrackingScrollPosition(
+    physics: physics,
+    context: context,
+    initialPixels: initialScrollOffset,
+    keepScrollOffset: keepScrollOffset,
+    oldPosition: oldPosition,
+    onDragEnded: () => onDragSettled?.call(),
+  );
 
   @override
   void attach(ScrollPosition position) {
@@ -1300,6 +1364,217 @@ final class _TrackingScrollController extends ScrollController {
     if (positions.isNotEmpty) {
       _lastPixels = positions.last.pixels;
     }
+  }
+}
+
+final class _TrackingScrollPosition extends ScrollPositionWithSingleContext {
+  _TrackingScrollPosition({
+    required super.physics,
+    required super.context,
+    required super.initialPixels,
+    required super.keepScrollOffset,
+    required super.oldPosition,
+    required this.onDragEnded,
+  });
+
+  final VoidCallback onDragEnded;
+  var isPointerDragging = false;
+
+  @override
+  Drag drag(DragStartDetails details, VoidCallback dragCancelCallback) {
+    isPointerDragging = true;
+    return super.drag(details, () {
+      isPointerDragging = false;
+      dragCancelCallback();
+      onDragEnded();
+    });
+  }
+
+  @override
+  void goBallistic(double velocity) {
+    final wasDragging = isPointerDragging;
+    isPointerDragging = false;
+    super.goBallistic(velocity);
+    if (wasDragging) {
+      onDragEnded();
+    }
+  }
+
+  @override
+  void goIdle() {
+    final wasDragging = isPointerDragging;
+    isPointerDragging = false;
+    super.goIdle();
+    if (wasDragging) {
+      onDragEnded();
+    }
+  }
+}
+
+/// Lays out an optional header and bounded code body without triggering
+/// `RenderFlex` overflow when `maxHeight` is smaller than the header height.
+final class _BoundedBlockLayout extends MultiChildRenderObjectWidget {
+  const _BoundedBlockLayout({
+    required this.hasHeader,
+    required super.children,
+  });
+
+  final bool hasHeader;
+
+  @override
+  _RenderBoundedBlockLayout createRenderObject(BuildContext context) =>
+      _RenderBoundedBlockLayout(hasHeader);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderBoundedBlockLayout renderObject,
+  ) {
+    renderObject.hasHeader = hasHeader;
+  }
+}
+
+final class _BlockSlotParentData extends ContainerBoxParentData<RenderBox> {}
+
+final class _RenderBoundedBlockLayout extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _BlockSlotParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _BlockSlotParentData> {
+  _RenderBoundedBlockLayout(this._hasHeader);
+
+  bool _hasHeader;
+
+  bool get hasHeader => _hasHeader;
+
+  set hasHeader(bool value) {
+    if (_hasHeader == value) {
+      return;
+    }
+    _hasHeader = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _BlockSlotParentData) {
+      child.parentData = _BlockSlotParentData();
+    }
+  }
+
+  (RenderBox?, RenderBox) _slots() {
+    final first = firstChild!;
+    if (_hasHeader) {
+      return (first, childAfter(first)!);
+    }
+    return (null, first);
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) {
+    final (header, body) = _slots();
+    final hw = header?.getMinIntrinsicWidth(double.infinity) ?? 0.0;
+    return math.max(hw, body.getMinIntrinsicWidth(height));
+  }
+
+  @override
+  double computeMaxIntrinsicWidth(double height) {
+    final (header, body) = _slots();
+    final hw = header?.getMaxIntrinsicWidth(double.infinity) ?? 0.0;
+    return math.max(hw, body.getMaxIntrinsicWidth(height));
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) {
+    final (header, body) = _slots();
+    final hh = header?.getMinIntrinsicHeight(width) ?? 0.0;
+    return hh + body.getMinIntrinsicHeight(width);
+  }
+
+  @override
+  double computeMaxIntrinsicHeight(double width) {
+    final (header, body) = _slots();
+    final hh = header?.getMaxIntrinsicHeight(width) ?? 0.0;
+    return hh + body.getMaxIntrinsicHeight(width);
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final (header, body) = _slots();
+    final width = constraints.maxWidth;
+    final headerH = header == null
+        ? 0.0
+        : header
+              .getDryLayout(BoxConstraints(minWidth: width, maxWidth: width))
+              .height;
+    final headerShown = math.min(headerH, constraints.maxHeight);
+    final remaining = math.max<double>(0, constraints.maxHeight - headerH);
+    final bodyH = body
+        .getDryLayout(
+          BoxConstraints(
+            minWidth: width,
+            maxWidth: width,
+            maxHeight: remaining,
+          ),
+        )
+        .height;
+    return constraints.constrain(Size(width, headerShown + bodyH));
+  }
+
+  @override
+  void performLayout() {
+    final (header, body) = _slots();
+    final width = constraints.maxWidth;
+    var headerH = 0.0;
+    if (header != null) {
+      header.layout(
+        BoxConstraints(minWidth: width, maxWidth: width),
+        parentUsesSize: true,
+      );
+      (header.parentData! as _BlockSlotParentData).offset = Offset.zero;
+      headerH = header.size.height;
+    }
+    final headerShown = math.min(headerH, constraints.maxHeight);
+    final remaining = math.max<double>(0, constraints.maxHeight - headerH);
+    body.layout(
+      BoxConstraints(minWidth: width, maxWidth: width, maxHeight: remaining),
+      parentUsesSize: true,
+    );
+    (body.parentData! as _BlockSlotParentData).offset = Offset(0, headerShown);
+    size = constraints.constrain(Size(width, headerShown + body.size.height));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (size.height <= 0) {
+      return;
+    }
+    final (header, body) = _slots();
+    if (header != null) {
+      context.paintChild(header, offset);
+    }
+    if (body.size.height > 0) {
+      final data = body.parentData! as _BlockSlotParentData;
+      context.paintChild(body, offset + data.offset);
+    }
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final (header, body) = _slots();
+    if (body.size.height > 0) {
+      final data = body.parentData! as _BlockSlotParentData;
+      if (result.addWithPaintOffset(
+        offset: data.offset,
+        position: position,
+        hitTest: (r, p) => body.hitTest(r, position: p),
+      )) {
+        return true;
+      }
+    }
+    if (header != null && size.height > 0) {
+      return header.hitTest(result, position: position);
+    }
+    return false;
   }
 }
 

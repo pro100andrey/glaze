@@ -390,6 +390,50 @@ Visit https://typst.app for docs.
         isTrue,
       );
     });
+
+    test('highlights else keyword after content blocks', () {
+      const cond = '''
+#if ok [yes] else [no]
+#if ok [
+  yes
+] else if alt [
+  maybe
+] else [
+  no
+]
+''';
+      expect(_checkInvariants(typstLanguage, cond), isNull);
+      final single = _kinds(typstLanguage, '#if ok [yes] else [no]');
+      expect(single['if'], TokenKind.keyword);
+      expect(single['else'], TokenKind.keyword);
+      final snap = typstLanguage.highlight(cond);
+      final line3 = cond.split('\n')[3];
+      expect(
+        snap
+            .runsOf(3)
+            .where((r) => line3.substring(r.start, r.end) == 'else')
+            .single
+            .kind,
+        TokenKind.keyword,
+      );
+      expect(
+        snap
+            .runsOf(3)
+            .where((r) => line3.substring(r.start, r.end) == 'if')
+            .single
+            .kind,
+        TokenKind.keyword,
+      );
+      final line5 = cond.split('\n')[5];
+      expect(
+        snap
+            .runsOf(5)
+            .where((r) => line5.substring(r.start, r.end) == 'else')
+            .single
+            .kind,
+        TokenKind.keyword,
+      );
+    });
   });
 
   group('fuzz invariants', () {

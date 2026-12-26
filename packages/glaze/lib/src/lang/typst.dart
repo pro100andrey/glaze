@@ -33,7 +33,7 @@ const _string = 2;
 const _raw = 3; // flags: backtick fence length; lang: guest id + 1
 const _math = 4;
 const _code = 5; // flags: (depth << 2) | (isParen ? 2 : 0) | (inStmt ? 1 : 0)
-const _content = 6; // flags: `[` nesting depth 1.._maxCodeDepth
+const _content = 6; // flags: (depth << 1) | (inStmt ? 1 : 0)
 
 const _maxCodeDepth = 255;
 
@@ -287,16 +287,24 @@ final class _TypstLexer extends Lexer {
     final c = s.current;
     if (frame?.mode == _content) {
       if (c == chOpenBracket) {
-        final depth = frame!.flags;
+        final depth = frame!.flags >> 1;
+        final inStmt = frame.flags & 1;
+        final nextDepth = depth < _maxCodeDepth ? depth + 1 : _maxCodeDepth;
         s.emitLength(TokenKind.punctuation, 1);
-        return frame.withFlags(
-          depth < _maxCodeDepth ? depth + 1 : _maxCodeDepth,
-        );
+        return frame.withFlags((nextDepth << 1) | inStmt);
       }
       if (c == chCloseBracket) {
-        final depth = frame!.flags;
+        final depth = frame!.flags >> 1;
+        final inStmt = (frame.flags & 1) != 0;
         s.emitLength(TokenKind.punctuation, 1);
-        return depth <= 1 ? frame.parent : frame.withFlags(depth - 1);
+        if (depth <= 1) {
+          final parent = frame.parent;
+          if (inStmt && _startsWithElse(s, s.skipBlanks(s.pos))) {
+            return _stmtTail(s, parent);
+          }
+          return parent;
+        }
+        return frame.withFlags(((depth - 1) << 1) | (frame.flags & 1));
       }
     }
     if (c == chSlash && s.peek(1) == chSlash) {
@@ -428,7 +436,7 @@ final class _TypstLexer extends Lexer {
       }
       if (!s.atEnd && s.current == chOpenBracket) {
         s.emitLength(TokenKind.punctuation, 1);
-        return s.states.node(_content, flags: 1, parent: frame);
+        return s.states.node(_content, flags: 1 << 1, parent: frame);
       }
       return frame;
     }
@@ -442,7 +450,7 @@ final class _TypstLexer extends Lexer {
     }
     if (c == chOpenBracket) {
       s.emitLength(TokenKind.punctuation, 1);
-      return s.states.node(_content, flags: 1, parent: frame);
+      return s.states.node(_content, flags: 1 << 1, parent: frame);
     }
     return frame;
   }
@@ -503,7 +511,7 @@ final class _TypstLexer extends Lexer {
         );
       } else if (c == chOpenBracket) {
         s.emitLength(TokenKind.punctuation, 1);
-        return s.states.node(_content, flags: 1, parent: frame);
+        return s.states.node(_content, flags: (1 << 1) | 1, parent: frame);
       } else if (c == chCloseBracket && frame?.mode == _content) {
         return frame;
       } else if (c == chSemicolon) {
@@ -578,7 +586,7 @@ final class _TypstLexer extends Lexer {
         s.emitLength(TokenKind.punctuation, 1);
         return s.states.node(
           _content,
-          flags: 1,
+          flags: 1 << 1,
           parent: frame.withFlags((depth << 2) | (frame.flags & 3)),
         );
       } else if (c == chOpenParen || c == chOpenBrace) {
