@@ -8,10 +8,12 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
+import 'package:glaze/diff.dart';
 import 'package:glaze/glaze.dart';
 
 import '../controller/glaze_search_controller.dart';
 import '../controller/glaze_stream_controller.dart';
+import '../diff/glaze_diff.dart';
 import '../internal/bracket_checkpoints.dart';
 import '../internal/catch_up.dart';
 import '../internal/min_width.dart';
@@ -73,6 +75,57 @@ final class SliverGlazeCode extends StatefulWidget {
              1,
          'Provide at most one code source.',
        );
+
+  /// Creates a sliver displaying a parsed [UnifiedDiff] with target-language
+  /// syntax highlighting, dual line numbers, `+`/`−` marks, and intraline
+  /// overlays.
+  factory SliverGlazeCode.diff(
+    UnifiedDiff diff, {
+    GlazeThemeData? theme,
+    bool showLineNumbers = true,
+    bool dualLineNumbers = true,
+    bool showDiffMarks = true,
+    bool softWrap = false,
+    bool bridgeSpaces = true,
+    bool? rainbowBrackets,
+    int? activeLine,
+    GlazeSearchController? searchController,
+    GlazeSelectionController? selectionController,
+    ValueListenable<double>? horizontalOffset,
+    List<GlazeLineOverlay>? Function(int line)? overlaysForLine,
+    ValueChanged<int>? onLineTap,
+    ValueChanged<GlazeToken>? onTokenTap,
+    int checkpointsPerFrame = 8,
+    GlazeCodeViewController? metricsController,
+    int tabSize = 0,
+    bool Function(int line)? hasTextOf,
+    Key? key,
+  }) {
+    final adapter = GlazeDiffAdapter.forTheme(diff, theme);
+    return SliverGlazeCode.highlighted(
+      diff.highlighted,
+      theme: theme,
+      showLineNumbers: showLineNumbers,
+      dualLineNumbers: dualLineNumbers,
+      showDiffMarks: showDiffMarks,
+      softWrap: softWrap,
+      bridgeSpaces: bridgeSpaces,
+      rainbowBrackets: rainbowBrackets,
+      activeLine: activeLine,
+      searchController: searchController,
+      selectionController: selectionController,
+      horizontalOffset: horizontalOffset,
+      overlaysForLine: adapter.mergeOverlays(overlaysForLine),
+      lineDecorationOf: adapter.decorationOf,
+      onLineTap: onLineTap,
+      onTokenTap: onTokenTap,
+      checkpointsPerFrame: checkpointsPerFrame,
+      metricsController: metricsController,
+      tabSize: tabSize,
+      hasTextOf: hasTextOf,
+      key: key,
+    );
+  }
 
   /// Creates a sliver backed by a precomputed [Highlighted] snapshot.
   const SliverGlazeCode.highlighted(

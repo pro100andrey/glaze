@@ -299,6 +299,21 @@ final class Highlighted {
   );
 }
 
+/// Internal builder constructing a [Highlighted] snapshot from pre-lexed flat
+/// typed arrays (used by `package:glaze/diff.dart`).
+Highlighted makeHighlighted(
+  String text,
+  Int32List lineStarts,
+  Int32List lineOffsets,
+  Uint32List tokens,
+) => Highlighted._(
+  text: text,
+  bytes: null,
+  lineStarts: lineStarts,
+  lineOffsets: lineOffsets,
+  tokens: tokens,
+);
+
 /// Lexes [source] in [language] into a flat 3-array [Highlighted] snapshot
 /// without allocating per-line substrings.
 Highlighted buildHighlighted(

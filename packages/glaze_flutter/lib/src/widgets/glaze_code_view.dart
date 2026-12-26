@@ -7,12 +7,14 @@ import 'dart:typed_data';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
+import 'package:glaze/diff.dart';
 import 'package:glaze/glaze.dart';
 import 'package:material_ui/material_ui.dart'
     show MaterialLocalizations, SelectionArea;
 
 import '../controller/glaze_search_controller.dart';
 import '../controller/glaze_stream_controller.dart';
+import '../diff/glaze_diff.dart';
 import '../internal/code_extent.dart';
 import '../internal/text_metrics_cache.dart';
 import '../rendering/glaze_gutter.dart';
@@ -73,6 +75,57 @@ final class GlazeCodeView extends StatefulWidget {
              1,
          'Provide at most one code source.',
        );
+
+  /// Creates a viewer displaying a parsed [UnifiedDiff] with target-language
+  /// syntax highlighting, dual line numbers, `+`/`−` marks, and intraline
+  /// overlays.
+  factory GlazeCodeView.diff(
+    UnifiedDiff diff, {
+    GlazeThemeData? theme,
+    GlazeCodeViewController? controller,
+    GlazeSearchController? searchController,
+    GlazeSelectionController? selectionController,
+    bool showLineNumbers = true,
+    bool dualLineNumbers = true,
+    bool showDiffMarks = true,
+    bool softWrap = false,
+    bool selectable = true,
+    bool bridgeSpaces = true,
+    bool? rainbowBrackets,
+    int? activeLine,
+    List<GlazeLineOverlay>? Function(int line)? overlaysForLine,
+    ValueChanged<int>? onLineTap,
+    ValueChanged<GlazeToken>? onTokenTap,
+    int checkpointsPerFrame = 8,
+    int tabSize = 0,
+    bool Function(int line)? hasTextOf,
+    Key? key,
+  }) {
+    final adapter = GlazeDiffAdapter.forTheme(diff, theme);
+    return GlazeCodeView.highlighted(
+      diff.highlighted,
+      theme: theme,
+      controller: controller,
+      searchController: searchController,
+      selectionController: selectionController,
+      showLineNumbers: showLineNumbers,
+      dualLineNumbers: dualLineNumbers,
+      showDiffMarks: showDiffMarks,
+      softWrap: softWrap,
+      selectable: selectable,
+      bridgeSpaces: bridgeSpaces,
+      rainbowBrackets: rainbowBrackets,
+      activeLine: activeLine,
+      overlaysForLine: adapter.mergeOverlays(overlaysForLine),
+      lineDecorationOf: adapter.decorationOf,
+      onLineTap: onLineTap,
+      onTokenTap: onTokenTap,
+      checkpointsPerFrame: checkpointsPerFrame,
+      tabSize: tabSize,
+      hasTextOf: hasTextOf,
+      key: key,
+    );
+  }
 
   /// Creates a viewer displaying a precomputed [Highlighted] snapshot.
   const GlazeCodeView.highlighted(
