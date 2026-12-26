@@ -1,4 +1,4 @@
-/// GLSL/HLSL and WGSL shader language definitions and lexers.
+/// GLSL/HLSL, WGSL, and Metal shader language definitions and lexers.
 library;
 
 import '../kernel/editing.dart';
@@ -40,6 +40,17 @@ const wgslLanguage = Language(
     blockComment: (open: '/*', close: '*/'),
   ),
   lexer: _WgslLexer(),
+);
+
+/// Metal Shading Language (`.metal`): C++14/17 shader syntax with Metal
+/// address spaces, stage qualifiers, vector/matrix/texture types, and
+/// `[[attribute]]` annotations.
+const metalLanguage = Language(
+  name: 'metal',
+  aliases: ['msl'],
+  extensions: ['metal'],
+  editing: doubleQuotedCEditing,
+  lexer: _MetalLexer(),
 );
 
 final _glslWords = WordTable.combine([
@@ -97,6 +108,47 @@ final class _GlslLexer extends CFamilyLexer {
 
   @override
   WordTable get words => _glslWords;
+}
+
+final _metalWords = WordTable.combine([
+  (
+    'auto break case class const constexpr constant continue default device '
+            'do else enum extern for fragment if inline kernel mesh namespace '
+            'object object_data ray_data return sizeof static struct switch '
+            'template thread threadgroup threadgroup_imageblock typedef '
+            'typename union using vertex void volatile while'
+        .split(' '),
+    wordKeyword,
+  ),
+  (
+    'atomic_int atomic_uint bool bool2 bool3 bool4 char char2 char3 char4 '
+            'depth2d double float float2 float3 float4 float2x2 float3x3 '
+            'float4x4 half half2 half3 half4 half2x2 half3x3 half4x4 int int2 '
+            'int3 int4 packed_float3 sampler short short2 short3 short4 '
+            'texture1d texture2d texture2d_array texture3d texturecube uchar '
+            'uchar2 uchar3 uchar4 uint uint2 uint3 uint4 ushort ushort2 '
+            'ushort3 ushort4'
+        .split(' '),
+    wordType,
+  ),
+  (const ['true', 'false', 'nullptr'], wordConstant),
+  (const ['class', 'struct', 'namespace'], wordIntroducer),
+]);
+
+final class _MetalLexer extends CFamilyLexer {
+  const _MetalLexer()
+    : super(
+        preprocessor: true,
+        includes: true,
+        lineContinuation: true,
+        cppAttributes: true,
+        cppRawStrings: true,
+        digitSeparators: true,
+        scopes: true,
+      );
+
+  @override
+  WordTable get words => _metalWords;
 }
 
 final class _WgslLexer extends CFamilyLexer {

@@ -1,0 +1,258 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:glaze/glaze.dart';
+import 'package:glaze/lexer.dart';
+import 'package:glaze/src/lang/csv.dart';
+import 'package:glaze/src/lang/kdl.dart';
+import 'package:glaze/src/lang/prisma.dart';
+import 'package:glaze/src/lang/starlark.dart';
+import 'package:glaze/src/lang/template.dart';
+import 'package:test/test.dart';
+
+String? _checkInvariants(Language lang, String source) {
+  final doc = SourceDocument.fromString(source);
+  final batch = lang.highlight(source);
+  final states = StateTable();
+  final sFull = TokenScanner('', states);
+  final sSkip = TokenScanner('', states)..skipTokens = true;
+  var state = StateId.root;
+  for (var i = 0; i < doc.lineCount; i++) {
+    doc
+      ..feedScanner(sFull, i, first: i == 0)
+      ..feedScanner(sSkip, i, first: i == 0);
+    final nextFull = lang.lexer.lexLine(sFull, state);
+    final nextSkip = lang.lexer.skipLine(sSkip, state);
+    if (nextSkip != nextFull) {
+      return 'line $i: skipLine $nextSkip != lexLine $nextFull';
+    }
+    final packed = sFull.packed;
+    var pos = 0;
+    var lastKind = -1;
+    for (var t = 0; t < packed.count; t++) {
+      final end = packed.tokenEnd(t);
+      final kind = packed.tokenKindIndex(t);
+      if (end <= pos || end > sFull.length || kind == lastKind) {
+        return 'line $i: invalid token at $t (end=$end, kind=$kind)';
+      }
+      pos = end;
+      lastKind = kind;
+    }
+    final bTok = batch.lineTokens(i);
+    if (bTok.count != packed.count) {
+      return 'line $i: batch count mismatch';
+    }
+    state = nextFull;
+  }
+  if (doc.isAscii) {
+    final utf8Doc = SourceDocument.fromUtf8(utf8.encode(source));
+    final h = Highlighter(lang, utf8Doc)..catchUp(1000);
+    for (var i = 0; i < utf8Doc.lineCount; i++) {
+      h.lineTokenCount(i);
+    }
+    if (utf8Doc.linesMade != 0 || h.linesSliced != 0) {
+      return 'ASCII UTF-8 sliced strings: '
+          '${utf8Doc.linesMade}/${h.linesSliced}';
+    }
+  }
+  return null;
+}
+
+Map<String, TokenKind> _kinds(Language lang, String line) {
+  final snap = lang.highlight(line);
+  final out = <String, TokenKind>{};
+  for (final run in snap.runsOf(0)) {
+    out[line.substring(run.start, run.end)] = run.kind;
+  }
+  return out;
+}
+
+void main() {
+  group('csvLanguage and tsvLanguage', () {
+    const csv = 'id,name,note\n1,"Ada ""L""",ok\n2,"line1\nline2",42\n';
+    const tsv = 'id\tname\tscore\n1\tAda\t99\n';
+
+    test('cycles non-keyword column colors and handles quoted newlines', () {
+      expect(_checkInvariants(csvLanguage, csv), isNull);
+      expect(_checkInvariants(tsvLanguage, tsv), isNull);
+      final k = _kinds(csvLanguage, 'id,name,note');
+      expect(k['id'], TokenKind.key);
+      expect(k['name'], TokenKind.string);
+      expect(k['note'], TokenKind.number);
+      expect(
+        csvLanguage
+            .highlight(csv)
+            .runsOf(1)
+            .any((r) => r.kind == TokenKind.escape),
+        isTrue,
+      );
+      final snap = csvLanguage.highlight(csv);
+      // Line 3 starts inside column 1's multi-line quoted string.
+      expect(snap.runsOf(3).first.kind, TokenKind.string);
+      expect(snap.runsOf(3).last.kind, TokenKind.number);
+    });
+  });
+
+  group('prismaLanguage', () {
+    const sample = '''
+/// User record
+model User {
+  id    Int     @id @default(autoincrement())
+  email String  @unique
+  meta  Json?
+  @@map("users")
+}
+''';
+
+    test('highlights Prisma models, types, doc comments, and attributes', () {
+      expect(_checkInvariants(prismaLanguage, sample), isNull);
+      final snap = prismaLanguage.highlight(sample);
+      expect(snap.runsOf(0).first.kind, TokenKind.docComment);
+      final k = _kinds(
+        prismaLanguage,
+        '  id Int @id @default(autoincrement())',
+      );
+      expect(k['Int'], TokenKind.type);
+      expect(k['@id'], TokenKind.annotation);
+      expect(k['@default'], TokenKind.annotation);
+      expect(k['autoincrement'], TokenKind.function);
+    });
+  });
+
+  group('kdlLanguage', () {
+    const sample = '''
+// config
+/- disabled true
+server host="localhost" port=8080 {
+  /* outer /* inner */ end */
+  timeout (u32)30
+  raw #"hello "world""#
+  flag #true
+}
+''';
+
+    test('highlights KDL nodes, properties, types, and raw strings', () {
+      expect(_checkInvariants(kdlLanguage, sample), isNull);
+      final k = _kinds(kdlLanguage, 'server host="localhost" port=8080 {');
+      expect(k['server'], TokenKind.tag);
+      expect(k['host'], TokenKind.attribute);
+      expect(k['port'], TokenKind.attribute);
+      expect(k['8080'], TokenKind.number);
+      expect(_kinds(kdlLanguage, 'flag #true')['#true'], TokenKind.constant);
+      expect(_kinds(kdlLanguage, 'timeout (u32)30')['u32'], TokenKind.type);
+    });
+  });
+
+  group('starlarkLanguage', () {
+    const sample = '''
+# BUILD.bazel
+load("@rules_cc//cc:defs.bzl", "cc_library")
+bazel_dep(name = "rules_go", version = "0.50.0")
+def helper(x):
+    return glob(["**/*.cc"])
+''';
+
+    test('highlights Starlark keywords, Bazel built-ins, and kwargs', () {
+      expect(_checkInvariants(starlarkLanguage, sample), isNull);
+      expect(
+        _kinds(starlarkLanguage, 'load("@a", "b")')['load'],
+        TokenKind.keyword,
+      );
+      final k = _kinds(starlarkLanguage, 'bazel_dep(name = "rules_go")');
+      expect(k['bazel_dep'], TokenKind.function);
+      expect(k['name'], TokenKind.key);
+    });
+  });
+
+  group('metalLanguage', () {
+    const sample = '''
+#include <metal_stdlib>
+using namespace metal;
+kernel void add(device const float4* a [[buffer(0)]],
+                uint id [[thread_position_in_grid]]) {
+  half4 v = half4(a[id]);
+}
+''';
+
+    test('highlights Metal qualifiers, types, and attributes', () {
+      expect(_checkInvariants(metalLanguage, sample), isNull);
+      final k = _kinds(
+        metalLanguage,
+        'kernel void add(device const float4* a [[buffer(0)]]) {',
+      );
+      expect(k['kernel'], TokenKind.keyword);
+      expect(k['device'], TokenKind.keyword);
+      expect(k['float4'], TokenKind.type);
+    });
+  });
+
+  group('jinjaLanguage and handlebarsLanguage', () {
+    const jinja = '''
+{# layout comment #}
+<div class="card">
+  {% if user.active %}
+    <p>{{ user.name | upper }}</p>
+  {% endif %}
+</div>
+''';
+    const hbs = r'''
+{{!-- block comment --}}
+\{{ escaped }}
+<section>
+  {{#each items as |item|}}
+    <span data-i="{{@index}}">{{item.title}}</span>
+  {{/each}}
+</section>
+''';
+
+    test('embeds HTML across Jinja tags and Handlebars blocks', () {
+      expect(_checkInvariants(jinjaLanguage, jinja), isNull);
+      expect(_checkInvariants(handlebarsLanguage, hbs), isNull);
+      final jSnap = jinjaLanguage.highlight(jinja);
+      expect(jSnap.runsOf(0).first.kind, TokenKind.comment);
+      expect(
+        jSnap.runsOf(1).any((r) => r.kind == TokenKind.tag),
+        isTrue,
+        reason: 'HTML markup should be highlighted',
+      );
+      final jExpr = _kinds(jinjaLanguage, '  {{ user.name | upper }}');
+      expect(jExpr['{{'], TokenKind.interpolation);
+      expect(jExpr['upper'], TokenKind.function);
+      expect(jExpr['}}'], TokenKind.interpolation);
+
+      final hSnap = handlebarsLanguage.highlight(hbs);
+      expect(hSnap.runsOf(0).first.kind, TokenKind.comment);
+      expect(hSnap.runsOf(1).first.kind, TokenKind.escape);
+      expect(
+        _kinds(handlebarsLanguage, '  {{@index}}')['@index'],
+        TokenKind.variable,
+      );
+    });
+  });
+
+  group('fuzz invariants', () {
+    const alphabet = 'aZ09 ,\t\n"\'{}[]()<>=-+*/#|@!%#:.;r\\';
+    for (final lang in [
+      csvLanguage,
+      tsvLanguage,
+      prismaLanguage,
+      kdlLanguage,
+      starlarkLanguage,
+      metalLanguage,
+      jinjaLanguage,
+      handlebarsLanguage,
+    ]) {
+      test('${lang.name} handles 300 random fuzz inputs', () {
+        final rng = Random(lang.name.hashCode & 0xFFFF);
+        for (var n = 0; n < 300; n++) {
+          final len = rng.nextInt(100);
+          final text = String.fromCharCodes([
+            for (var i = 0; i < len; i++)
+              alphabet.codeUnitAt(rng.nextInt(alphabet.length)),
+          ]);
+          expect(_checkInvariants(lang, text), isNull, reason: 'fuzz #$n');
+        }
+      });
+    }
+  });
+}
