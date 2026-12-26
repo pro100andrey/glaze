@@ -98,4 +98,80 @@ index 1111111..2222222 100644
       '🚀',
     );
   });
+
+  test('resets block-comment state at hunk boundaries', () {
+    const patch = '''
+--- a/app.dart
++++ b/app.dart
+@@ -1,2 +1,2 @@
+-/* unclosed comment in hunk 1
++final a = 1;
+ /* still unclosed
+@@ -10,2 +10,2 @@
+-final b = 2;
++final b = 3;
+ return b;
+''';
+    final diff = UnifiedDiff.parse(patch);
+    expect(diff.kindOf(6), DiffLineKind.hunk);
+    expect(diff.highlighted.runsOf(7).first.kind, TokenKind.keyword);
+    expect(diff.highlighted.runsOf(8).first.kind, TokenKind.keyword);
+    expect(diff.highlighted.runsOf(9).first.kind, TokenKind.keyword);
+  });
+
+  test('isolates languages in multi-file diff without diff --git', () {
+    const patch = '''
+--- a/script.py
++++ b/script.py
+@@ -1,2 +1,2 @@
+-def greet():
++def hello():
+     return 1
+--- a/schema.sql
++++ b/schema.sql
+@@ -1,1 +1,1 @@
+-SELECT 1;
++SELECT 2;
+''';
+    final diff = UnifiedDiff.parse(patch);
+    expect(diff.language, same(pythonLanguage));
+    expect(diff.highlighted.runsOf(3).first.kind, TokenKind.keyword);
+    expect(diff.highlighted.runsOf(4).first.kind, TokenKind.keyword);
+    // `return` stays a Python keyword and is not re-tagged as SQL.
+    expect(diff.highlighted.runsOf(5).first.kind, TokenKind.keyword);
+    // SQL lines highlight as SQL.
+    expect(diff.highlighted.runsOf(9).first.kind, TokenKind.keyword);
+    expect(diff.highlighted.runsOf(10).first.kind, TokenKind.keyword);
+  });
+
+  test('unquotes C-quoted git diff paths including spaces and UTF-8', () {
+    const patch = r'''
+diff --git "a/dir/my file \303\251.dart" "b/dir/my file \303\251.dart"
+--- "a/dir/my file \303\251.dart"
++++ "b/dir/my file \303\251.dart"
+@@ -1,1 +1,1 @@
+-final x = 1;
++final x = 2;
+''';
+    final diff = UnifiedDiff.parse(patch);
+    expect(diff.oldPath, 'dir/my file é.dart');
+    expect(diff.newPath, 'dir/my file é.dart');
+    expect(diff.language, same(dartLanguage));
+    expect(diff.highlighted.runsOf(4).first.kind, TokenKind.keyword);
+  });
+
+  test('pairs intraline diff spans across No newline meta line', () {
+    const patch = r'''
+--- a/a.dart
++++ b/a.dart
+@@ -1,1 +1,1 @@
+-final count = 10;
+\ No newline at end of file
++final count = 42;
+''';
+    final diff = UnifiedDiff.parse(patch);
+    expect(diff.kindOf(4), DiffLineKind.meta);
+    expect(diff.changeSpanOf(3), (start: 14, end: 16));
+    expect(diff.changeSpanOf(5), (start: 14, end: 16));
+  });
 }

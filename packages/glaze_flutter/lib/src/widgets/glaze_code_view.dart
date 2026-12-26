@@ -14,7 +14,6 @@ import 'package:material_ui/material_ui.dart'
 
 import '../controller/glaze_search_controller.dart';
 import '../controller/glaze_stream_controller.dart';
-import '../diff/glaze_diff.dart';
 import '../internal/code_extent.dart';
 import '../internal/text_metrics_cache.dart';
 import '../rendering/glaze_gutter.dart';
@@ -66,7 +65,8 @@ final class GlazeCodeView extends StatefulWidget {
     this.tabSize = 0,
     this.hasTextOf,
     super.key,
-  }) : assert(
+  }) : _diff = null,
+       assert(
          (code != null ? 1 : 0) +
                  (utf8Bytes != null ? 1 : 0) +
                  (highlighted != null ? 1 : 0) +
@@ -79,53 +79,41 @@ final class GlazeCodeView extends StatefulWidget {
   /// Creates a viewer displaying a parsed [UnifiedDiff] with target-language
   /// syntax highlighting, dual line numbers, `+`/`−` marks, and intraline
   /// overlays.
-  factory GlazeCodeView.diff(
+  ///
+  /// When [theme] is omitted, diff row and intraline colors are derived from
+  /// the ambient `GlazeTheme.of(context)`.
+  GlazeCodeView.diff(
     UnifiedDiff diff, {
-    GlazeThemeData? theme,
-    GlazeCodeViewController? controller,
-    GlazeSearchController? searchController,
-    GlazeSelectionController? selectionController,
-    bool showLineNumbers = true,
-    bool dualLineNumbers = true,
-    bool showDiffMarks = true,
-    bool softWrap = false,
-    bool selectable = true,
-    bool bridgeSpaces = true,
-    bool? rainbowBrackets,
-    int? activeLine,
-    List<GlazeLineOverlay>? Function(int line)? overlaysForLine,
-    ValueChanged<int>? onLineTap,
-    ValueChanged<GlazeToken>? onTokenTap,
-    int checkpointsPerFrame = 8,
-    int tabSize = 0,
-    bool Function(int line)? hasTextOf,
-    Key? key,
-  }) {
-    final adapter = GlazeDiffAdapter.forTheme(diff, theme);
-    return GlazeCodeView.highlighted(
-      diff.highlighted,
-      theme: theme,
-      controller: controller,
-      searchController: searchController,
-      selectionController: selectionController,
-      showLineNumbers: showLineNumbers,
-      dualLineNumbers: dualLineNumbers,
-      showDiffMarks: showDiffMarks,
-      softWrap: softWrap,
-      selectable: selectable,
-      bridgeSpaces: bridgeSpaces,
-      rainbowBrackets: rainbowBrackets,
-      activeLine: activeLine,
-      overlaysForLine: adapter.mergeOverlays(overlaysForLine),
-      lineDecorationOf: adapter.decorationOf,
-      onLineTap: onLineTap,
-      onTokenTap: onTokenTap,
-      checkpointsPerFrame: checkpointsPerFrame,
-      tabSize: tabSize,
-      hasTextOf: hasTextOf,
-      key: key,
-    );
-  }
+    this.theme,
+    this.controller,
+    this.searchController,
+    this.selectionController,
+    this.showLineNumbers = true,
+    this.dualLineNumbers = true,
+    this.showDiffMarks = true,
+    this.softWrap = false,
+    this.selectable = true,
+    this.bridgeSpaces = true,
+    this.rainbowBrackets,
+    this.activeLine,
+    this.overlaysForLine,
+    this.onLineTap,
+    this.onTokenTap,
+    this.checkpointsPerFrame = 8,
+    this.tabSize = 0,
+    this.hasTextOf,
+    super.key,
+  }) : _diff = diff,
+       highlighted = diff.highlighted,
+       lineDecorationOf = null,
+       code = null,
+       utf8Bytes = null,
+       highlighter = null,
+       streamController = null,
+       language = null,
+       path = null,
+       fence = null,
+       registry = null;
 
   /// Creates a viewer displaying a precomputed [Highlighted] snapshot.
   const GlazeCodeView.highlighted(
@@ -150,7 +138,8 @@ final class GlazeCodeView extends StatefulWidget {
     this.tabSize = 0,
     this.hasTextOf,
     super.key,
-  }) : code = null,
+  }) : _diff = null,
+       code = null,
        utf8Bytes = null,
        highlighter = null,
        streamController = null,
@@ -182,7 +171,8 @@ final class GlazeCodeView extends StatefulWidget {
     this.tabSize = 0,
     this.hasTextOf,
     super.key,
-  }) : code = null,
+  }) : _diff = null,
+       code = null,
        utf8Bytes = null,
        highlighted = null,
        streamController = null,
@@ -214,7 +204,8 @@ final class GlazeCodeView extends StatefulWidget {
     this.tabSize = 0,
     this.hasTextOf,
     super.key,
-  }) : code = null,
+  }) : _diff = null,
+       code = null,
        utf8Bytes = null,
        highlighted = null,
        highlighter = null,
@@ -250,10 +241,13 @@ final class GlazeCodeView extends StatefulWidget {
     this.tabSize = 0,
     this.hasTextOf,
     super.key,
-  }) : code = null,
+  }) : _diff = null,
+       code = null,
        highlighted = null,
        highlighter = null,
        streamController = null;
+
+  final UnifiedDiff? _diff;
 
   /// Plain string source.
   final String? code;
@@ -429,6 +423,7 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
         oldWidget.code != widget.code ||
         !identical(oldWidget.utf8Bytes, widget.utf8Bytes) ||
         !identical(oldWidget.highlighted, widget.highlighted) ||
+        !identical(oldWidget._diff, widget._diff) ||
         !identical(oldWidget.highlighter, widget.highlighter) ||
         !identical(oldWidget.streamController, widget.streamController) ||
         !identical(oldWidget.language, widget.language) ||
@@ -620,6 +615,29 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
   ) {
     final sel = widget.selectable ? selectionController : null;
     final shift = widget.softWrap ? null : viewController.horizontalOffset;
+    if (widget._diff case final diff?) {
+      return SliverGlazeCode.diff(
+        diff,
+        theme: theme,
+        showLineNumbers: widget.showLineNumbers,
+        dualLineNumbers: widget.dualLineNumbers,
+        showDiffMarks: widget.showDiffMarks,
+        softWrap: widget.softWrap,
+        bridgeSpaces: widget.bridgeSpaces,
+        rainbowBrackets: widget.rainbowBrackets,
+        activeLine: widget.activeLine,
+        searchController: widget.searchController,
+        selectionController: sel,
+        horizontalOffset: shift,
+        overlaysForLine: widget.overlaysForLine,
+        onLineTap: widget.onLineTap,
+        onTokenTap: widget.onTokenTap,
+        checkpointsPerFrame: widget.checkpointsPerFrame,
+        metricsController: viewController,
+        tabSize: widget.tabSize,
+        hasTextOf: widget.hasTextOf,
+      );
+    }
     if (widget.highlighted case final snap?) {
       return SliverGlazeCode.highlighted(
         snap,

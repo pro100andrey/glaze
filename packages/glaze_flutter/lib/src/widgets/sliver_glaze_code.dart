@@ -66,7 +66,8 @@ final class SliverGlazeCode extends StatefulWidget {
     this.tabSize = 0,
     this.hasTextOf,
     super.key,
-  }) : assert(
+  }) : _diff = null,
+       assert(
          (code != null ? 1 : 0) +
                  (utf8Bytes != null ? 1 : 0) +
                  (highlighted != null ? 1 : 0) +
@@ -79,53 +80,41 @@ final class SliverGlazeCode extends StatefulWidget {
   /// Creates a sliver displaying a parsed [UnifiedDiff] with target-language
   /// syntax highlighting, dual line numbers, `+`/`−` marks, and intraline
   /// overlays.
-  factory SliverGlazeCode.diff(
+  ///
+  /// When [theme] is omitted, diff row and intraline colors are derived from
+  /// the ambient `GlazeTheme.of(context)`.
+  SliverGlazeCode.diff(
     UnifiedDiff diff, {
-    GlazeThemeData? theme,
-    bool showLineNumbers = true,
-    bool dualLineNumbers = true,
-    bool showDiffMarks = true,
-    bool softWrap = false,
-    bool bridgeSpaces = true,
-    bool? rainbowBrackets,
-    int? activeLine,
-    GlazeSearchController? searchController,
-    GlazeSelectionController? selectionController,
-    ValueListenable<double>? horizontalOffset,
-    List<GlazeLineOverlay>? Function(int line)? overlaysForLine,
-    ValueChanged<int>? onLineTap,
-    ValueChanged<GlazeToken>? onTokenTap,
-    int checkpointsPerFrame = 8,
-    GlazeCodeViewController? metricsController,
-    int tabSize = 0,
-    bool Function(int line)? hasTextOf,
-    Key? key,
-  }) {
-    final adapter = GlazeDiffAdapter.forTheme(diff, theme);
-    return SliverGlazeCode.highlighted(
-      diff.highlighted,
-      theme: theme,
-      showLineNumbers: showLineNumbers,
-      dualLineNumbers: dualLineNumbers,
-      showDiffMarks: showDiffMarks,
-      softWrap: softWrap,
-      bridgeSpaces: bridgeSpaces,
-      rainbowBrackets: rainbowBrackets,
-      activeLine: activeLine,
-      searchController: searchController,
-      selectionController: selectionController,
-      horizontalOffset: horizontalOffset,
-      overlaysForLine: adapter.mergeOverlays(overlaysForLine),
-      lineDecorationOf: adapter.decorationOf,
-      onLineTap: onLineTap,
-      onTokenTap: onTokenTap,
-      checkpointsPerFrame: checkpointsPerFrame,
-      metricsController: metricsController,
-      tabSize: tabSize,
-      hasTextOf: hasTextOf,
-      key: key,
-    );
-  }
+    this.theme,
+    this.showLineNumbers = true,
+    this.dualLineNumbers = true,
+    this.showDiffMarks = true,
+    this.softWrap = false,
+    this.bridgeSpaces = true,
+    this.rainbowBrackets,
+    this.activeLine,
+    this.searchController,
+    this.selectionController,
+    this.horizontalOffset,
+    this.overlaysForLine,
+    this.onLineTap,
+    this.onTokenTap,
+    this.checkpointsPerFrame = 8,
+    this.metricsController,
+    this.tabSize = 0,
+    this.hasTextOf,
+    super.key,
+  }) : _diff = diff,
+       highlighted = diff.highlighted,
+       lineDecorationOf = null,
+       code = null,
+       utf8Bytes = null,
+       highlighter = null,
+       streamController = null,
+       language = null,
+       path = null,
+       fence = null,
+       registry = null;
 
   /// Creates a sliver backed by a precomputed [Highlighted] snapshot.
   const SliverGlazeCode.highlighted(
@@ -150,7 +139,8 @@ final class SliverGlazeCode extends StatefulWidget {
     this.tabSize = 0,
     this.hasTextOf,
     super.key,
-  }) : code = null,
+  }) : _diff = null,
+       code = null,
        utf8Bytes = null,
        highlighter = null,
        streamController = null,
@@ -182,7 +172,8 @@ final class SliverGlazeCode extends StatefulWidget {
     this.tabSize = 0,
     this.hasTextOf,
     super.key,
-  }) : code = null,
+  }) : _diff = null,
+       code = null,
        utf8Bytes = null,
        highlighted = null,
        streamController = null,
@@ -214,7 +205,8 @@ final class SliverGlazeCode extends StatefulWidget {
     this.tabSize = 0,
     this.hasTextOf,
     super.key,
-  }) : code = null,
+  }) : _diff = null,
+       code = null,
        utf8Bytes = null,
        highlighted = null,
        highlighter = null,
@@ -250,10 +242,13 @@ final class SliverGlazeCode extends StatefulWidget {
     this.tabSize = 0,
     this.hasTextOf,
     super.key,
-  }) : code = null,
+  }) : _diff = null,
+       code = null,
        highlighted = null,
        highlighter = null,
        streamController = null;
+
+  final UnifiedDiff? _diff;
 
   /// Plain string source.
   final String? code;
@@ -373,6 +368,25 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
   Highlighter? _bracketSource;
   var _bracketVersion = 0;
   var _bracketCorrections = 0;
+  UnifiedDiff? _adapterDiff;
+  GlazeThemeData? _adapterTheme;
+  GlazeDiffAdapter? _adapter;
+
+  GlazeDiffAdapter? _diffAdapter(GlazeThemeData theme) {
+    final diff = widget._diff;
+    if (diff == null) {
+      _adapterDiff = null;
+      _adapterTheme = null;
+      _adapter = null;
+      return null;
+    }
+    if (!identical(_adapterDiff, diff) || _adapterTheme != theme) {
+      _adapterDiff = diff;
+      _adapterTheme = theme;
+      _adapter = GlazeDiffAdapter.forTheme(diff, theme);
+    }
+    return _adapter;
+  }
 
   @override
   void initState() {
@@ -404,6 +418,7 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
         oldWidget.code != widget.code ||
         !identical(oldWidget.utf8Bytes, widget.utf8Bytes) ||
         !identical(oldWidget.highlighted, widget.highlighted) ||
+        !identical(oldWidget._diff, widget._diff) ||
         !identical(oldWidget.highlighter, widget.highlighter) ||
         !identical(oldWidget.streamController, widget.streamController) ||
         !identical(oldWidget.language, widget.language) ||
@@ -756,7 +771,10 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
     );
     final shift = widget.horizontalOffset;
     final onTap = widget.onLineTap;
-    final decorationOf = widget.lineDecorationOf;
+    final adapter = _diffAdapter(theme);
+    final decorationOf = adapter != null
+        ? adapter.decorationOf
+        : widget.lineDecorationOf;
     final onToken = widget.onTokenTap == null ? null : _handleTokenTap;
     final columnOf = tabSize > 0 ? _sourceColumn : null;
     final bracketsEnabled =
@@ -780,7 +798,19 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
     Widget buildRow(BuildContext context, int index) {
       final text = _lineText(index);
       final searchOverlays = search?.overlaysForLine(index, theme.overlays);
-      final extraOverlays = widget.overlaysForLine?.call(index);
+      final diffOverlays = adapter?.overlaysOf(index);
+      final callerOverlays = widget.overlaysForLine?.call(index);
+      List<GlazeLineOverlay>? extraOverlays;
+      if (diffOverlays != null &&
+          diffOverlays.isNotEmpty &&
+          callerOverlays != null &&
+          callerOverlays.isNotEmpty) {
+        extraOverlays = [...diffOverlays, ...callerOverlays];
+      } else if (diffOverlays != null && diffOverlays.isNotEmpty) {
+        extraOverlays = diffOverlays;
+      } else {
+        extraOverlays = callerOverlays;
+      }
       List<GlazeLineOverlay>? mergedOverlays;
       if (searchOverlays != null &&
           searchOverlays.isNotEmpty &&

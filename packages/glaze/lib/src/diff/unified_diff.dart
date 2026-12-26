@@ -1,6 +1,7 @@
 /// Zero-`RegExp` unified diff parser and dual-stream syntax highlighter.
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import '../engine/highlighted.dart';
@@ -89,6 +90,7 @@ final class UnifiedDiff {
     String? curNewPath;
     var curLang = explicitLang ?? Language.plain;
     var fileLangHeaderStart = 0;
+    var inHeaderBlock = false;
 
     var oldLine = 0;
     var newLine = 0;
@@ -175,15 +177,28 @@ final class UnifiedDiff {
           newLeft = parsed.newCount;
           inHunk = true;
         }
-        applyFileLang(i);
+        if (inHeaderBlock) {
+          applyFileLang(i);
+          inHeaderBlock = false;
+        }
         lineLangs[i] = curLang;
-        fileLangHeaderStart = i + 1;
       } else if (kind == DiffLineKind.header) {
-        if (_startsWith(patch, rawStart, rawEnd, 'diff --git ')) {
+        final startsNewFile =
+            !inHeaderBlock ||
+            _startsWith(patch, rawStart, rawEnd, 'diff --git ') ||
+            _startsWith(patch, rawStart, rawEnd, 'Index: ') ||
+            (_startsWith(patch, rawStart, rawEnd, '--- ') &&
+                (curOldPath != null || curNewPath != null));
+        if (startsNewFile) {
+          if (inHeaderBlock) {
+            applyFileLang(i);
+          }
+          inHeaderBlock = true;
+          fileLangHeaderStart = i;
           curOldPath = null;
           curNewPath = null;
-          fileLangHeaderStart = i;
-        } else if (_startsWith(patch, rawStart, rawEnd, '--- ')) {
+        }
+        if (_startsWith(patch, rawStart, rawEnd, '--- ')) {
           curOldPath = _extractDiffPath(patch, rawStart + 4, rawEnd, 'a/');
           firstOldPath ??= curOldPath;
         } else if (_startsWith(patch, rawStart, rawEnd, '+++ ')) {
@@ -205,6 +220,9 @@ final class UnifiedDiff {
       if (i + 1 < lineCount) {
         out.writeCharCode(chLf);
       }
+    }
+    if (inHeaderBlock) {
+      applyFileLang(lineCount);
     }
     dispStarts[lineCount] = out.length + 1;
     final display = out.toString();
@@ -302,6 +320,8 @@ DiffLineKind _classifyOutsideHunk(String s, int start, int end) {
     return DiffLineKind.hunk;
   }
   if (_startsWith(s, start, end, 'diff --git ') ||
+      _startsWith(s, start, end, 'Index: ') ||
+      _startsWith(s, start, end, '===') ||
       _startsWith(s, start, end, 'index ') ||
       _startsWith(s, start, end, '--- ') ||
       _startsWith(s, start, end, '+++ ') ||
@@ -335,19 +355,87 @@ bool _startsWith(String s, int start, int end, String prefix) {
 }
 
 String? _extractDiffPath(String s, int start, int end, String stripPrefix) {
-  var stop = start;
-  while (stop < end && s.codeUnitAt(stop) != chTab) {
-    stop++;
-  }
   var from = start;
-  if (_startsWith(s, from, stop, stripPrefix)) {
-    from += stripPrefix.length;
+  while (from < end && s.codeUnitAt(from) == chSpace) {
+    from++;
   }
-  if (from >= stop) {
+  String rawPath;
+  if (from < end && s.codeUnitAt(from) == chDoubleQuote) {
+    final buf = StringBuffer();
+    final utf8Bytes = <int>[];
+    void flushBytes() {
+      if (utf8Bytes.isNotEmpty) {
+        buf.write(utf8.decode(utf8Bytes, allowMalformed: true));
+        utf8Bytes.clear();
+      }
+    }
+
+    var i = from + 1;
+    while (i < end) {
+      final u = s.codeUnitAt(i);
+      if (u == chDoubleQuote) {
+        break;
+      }
+      if (u == chBackslash && i + 1 < end) {
+        final next = s.codeUnitAt(i + 1);
+        if (next >= chZero && next <= 0x37) {
+          var val = 0;
+          var count = 0;
+          i++;
+          while (i < end && count < 3) {
+            final d = s.codeUnitAt(i);
+            if (d < chZero || d > 0x37) {
+              break;
+            }
+            val = (val << 3) + (d - chZero);
+            i++;
+            count++;
+          }
+          utf8Bytes.add(val & 0xFF);
+          continue;
+        }
+        flushBytes();
+        switch (next) {
+          case 0x6E:
+            buf.writeCharCode(chLf);
+          case 0x74:
+            buf.writeCharCode(chTab);
+          case 0x72:
+            buf.writeCharCode(chCr);
+          case 0x61:
+            buf.writeCharCode(0x07);
+          case 0x62:
+            buf.writeCharCode(0x08);
+          case 0x66:
+            buf.writeCharCode(0x0C);
+          case 0x76:
+            buf.writeCharCode(0x0B);
+          default:
+            buf.writeCharCode(next);
+        }
+        i += 2;
+        continue;
+      }
+      flushBytes();
+      buf.writeCharCode(u);
+      i++;
+    }
+    flushBytes();
+    rawPath = buf.toString();
+  } else {
+    var stop = from;
+    while (stop < end && s.codeUnitAt(stop) != chTab) {
+      stop++;
+    }
+    rawPath = s.substring(from, stop);
+  }
+  if (rawPath == '/dev/null') {
     return null;
   }
-  final path = s.substring(from, stop);
-  return path == '/dev/null' ? null : path;
+  if (rawPath.startsWith(stripPrefix)) {
+    rawPath = rawPath.substring(stripPrefix.length);
+  }
+  return rawPath.isEmpty ? null : rawPath;
 }
 
 ({int oldStart, int oldCount, int newStart, int newCount})? _parseHunkHeader(
@@ -433,6 +521,9 @@ void _computeIntraline(
       i++;
     }
     final r1 = i;
+    while (i < lineCount && kinds[i] == DiffLineKind.meta.index) {
+      i++;
+    }
     final a0 = i;
     while (i < lineCount && kinds[i] == DiffLineKind.added.index) {
       i++;
@@ -545,9 +636,8 @@ Highlighted _highlightDiff(
         newState = StateId.root;
         scanner.emitRest(TokenKind.heading);
       case DiffLineKind.hunk:
-        if (oldState != newState) {
-          oldState = newState;
-        }
+        oldState = StateId.root;
+        newState = StateId.root;
         scanner.emitRest(TokenKind.heading);
       case DiffLineKind.meta:
         scanner.emitRest(TokenKind.comment);

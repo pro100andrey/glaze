@@ -42,4 +42,48 @@ void main() {
     expect(adapter.overlaysOf(3), hasLength(1));
     expect(adapter.overlaysOf(4), hasLength(1));
   });
+
+  testWidgets('GlazeCodeView.diff derives colors from ambient GlazeTheme', (
+    tester,
+  ) async {
+    const patch = '''
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -1,1 +1,1 @@
+-final value = 1;
++final value = 2;
+''';
+    const customInserted = Color(0xFF123456);
+    const customDeleted = Color(0xFF654321);
+    const base = GlazeThemes.githubDark;
+    final custom = base.copyWith(
+      tokens: base.tokens.copyWith(
+        inserted: const TextStyle(color: customInserted),
+        deleted: const TextStyle(color: customDeleted),
+      ),
+    );
+    final diff = UnifiedDiff.parse(patch);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GlazeTheme(
+          data: custom,
+          child: Scaffold(
+            body: SizedBox(
+              width: 600,
+              height: 400,
+              child: GlazeCodeView.diff(diff),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final colors = tester
+        .widgetList<ColoredBox>(find.byType(ColoredBox))
+        .map((box) => box.color)
+        .toSet();
+    expect(colors, contains(customDeleted.withAlpha(0x22)));
+    expect(colors, contains(customInserted.withAlpha(0x22)));
+  });
 }
