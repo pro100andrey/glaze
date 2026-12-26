@@ -144,10 +144,13 @@ import 'package:glaze_flutter/glaze_flutter.dart';
 
 final stream = GlazeStreamController(fence: 'python');
 
-Widget answer() => GlazeCodeBlock(streamController: stream);
+Widget answer() => GlazeCodeBlock(streamController: stream, maxHeight: 320);
 
 void onChunk(String chunk) => stream.append(chunk);
 ```
+
+Passing `maxHeight` bounds the card height, scrolls vertically, and switches to
+lazy row virtualization once the line count reaches `virtualizeThreshold`.
 
 ## Show a diff
 
@@ -155,27 +158,17 @@ void onChunk(String chunk) => stream.append(chunk);
 
 ```dart
 import 'package:flutter/widgets.dart';
+import 'package:glaze/diff.dart';
 import 'package:glaze_flutter/glaze_flutter.dart';
 
-Widget diff(Highlighted code) => GlazeCodeView.highlighted(
-  code,
-  dualLineNumbers: true,
-  showDiffMarks: true,
-  lineDecorationOf: (line) => switch (line) {
-    0 => const GlazeLineDecoration(
-      backgroundColor: Color(0x33F85149),
-      secondaryLineNumber: 1, // In the old file only.
-      mark: '−',
-    ),
-    1 => const GlazeLineDecoration(
-      backgroundColor: Color(0x3346954A),
-      lineNumber: 1, // In the new file only.
-      mark: '+',
-    ),
-    _ => GlazeLineDecoration(secondaryLineNumber: line, lineNumber: line),
-  },
-);
+Widget diff(String patch) => GlazeCodeView.diff(UnifiedDiff.parse(patch));
 ```
+
+`GlazeCodeView.diff` and `SliverGlazeCode.diff` highlight the target language
+on separate old and new lexer states, fill dual line numbers and `+` / `−`
+marks, and apply intraline change overlays through `GlazeDiffAdapter`. You can
+still pass `dualLineNumbers`, `showDiffMarks`, and `lineDecorationOf` directly
+on `GlazeCodeView.highlighted` for custom diff models.
 
 ## Themes
 

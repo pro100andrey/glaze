@@ -150,6 +150,19 @@ String page(Highlighted code) =>
 For inline styles, pass `toInlineStyles()` as `styles` and `toBaseStyle()` as
 the style of the `pre` element.
 
+## Terminal (ANSI)
+
+`toAnsiStyles` converts a theme into TrueColor SGR codes for
+`package:glaze/ansi.dart`:
+
+```dart
+import 'package:glaze/ansi.dart';
+import 'package:glaze_flutter/glaze_flutter.dart';
+
+String terminal(Highlighted code) =>
+    renderAnsi(code, styles: GlazeThemes.githubDark.toAnsiStyles());
+```
+
 ## Sources of a code view
 
 | Constructor | Source |
@@ -159,6 +172,7 @@ the style of the `pre` element.
 | `GlazeCodeView.highlighted` | a finished snapshot |
 | `GlazeCodeView.highlighter` | your `Highlighter`, for example over an `EditableSourceDocument` |
 | `GlazeCodeView.stream` | a `GlazeStreamController` |
+| `GlazeCodeView.diff` | a parsed `UnifiedDiff` |
 
 `SliverGlazeCode` has the same constructors.
 
@@ -213,6 +227,8 @@ are not built. Pass `selectable: false` to turn it off.
 
 - Under a `SelectionArea`, the code of a `GlazeCodeBlock` can be selected, and
   its header cannot.
+- A `GlazeCodeBlock` with `maxHeight` scrolls vertically and virtualizes its
+  rows once `virtualizeThreshold` is reached.
 - A `TextField`, and so `GlazeCodeField`, lays out its whole text after an edit.
   For a long file that is only read, use `GlazeCodeView`.
 - In a long text, `GlazeCodeField` shows one frame without colors after a jump

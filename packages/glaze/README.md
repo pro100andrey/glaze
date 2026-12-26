@@ -14,8 +14,8 @@ dependencies.
 - **Accurate.** Nested languages (Markdown fences, `<script>` and `<style>`,
   JSX, string interpolation, heredocs), multi-line strings and comments.
 - **UI-agnostic.** You get token kinds and offsets, and decide how to draw them.
-- **HTML and detection.** Two extra libraries write HTML and guess the
-  language of a text.
+- **HTML, ANSI, diffs, and detection.** Extra libraries write HTML and ANSI
+  text, parse unified diffs, and guess the language of a text.
 
 For Flutter widgets, themes, a code editor, and search, use
 [`glaze_flutter`][flutter], which is built on this package.
@@ -89,6 +89,14 @@ void main() {
 
 It is a guess: it answers `null` when nothing fits or two languages fit about
 as well. Pass `fileName` when you have one.
+
+To keep web or AOT bundles smaller, build a registry with only the lexers your
+application needs, or start from `LanguageRegistry.empty` (containing only
+`Language.plain`):
+
+```dart
+final minimal = LanguageRegistry.of([dartLanguage, jsonLanguage]);
+```
 
 ## Large files
 
@@ -185,6 +193,40 @@ Each run is a `span` with a class such as `glz-keyword`, or with an inline
 style if you pass `styles`. `writeHtml` writes a range of lines to a
 `StringSink`. The `pre` element is yours, and there are no rainbow brackets.
 [`glaze_flutter`][flutter] turns its themes into the stylesheet.
+
+## Terminal (ANSI)
+
+```dart
+import 'package:glaze/ansi.dart';
+import 'package:glaze/glaze.dart';
+
+void main() {
+  final code = dartLanguage.highlight('final x = 1;');
+  print(renderAnsi(code)); // uses defaultAnsiDarkStyles
+}
+```
+
+`writeAnsi` writes a range of lines to a `StringSink`. Pass
+`defaultAnsiLightStyles` or a custom `TokenTable<String>` (validated with
+`checkAnsiSgr`); `ansiRgb`, `ansi256`, and `ansiSgr` build SGR parameter
+strings. [`glaze_flutter`][flutter] exports its themes as TrueColor ANSI
+tables via `toAnsiStyles`.
+
+## Unified diffs
+
+```dart
+import 'package:glaze/diff.dart';
+
+void main() {
+  final diff = UnifiedDiff.parse(patch);
+  print('${diff.language.name}: ${diff.lineCount} lines');
+}
+```
+
+`UnifiedDiff.parse` parses unified diffs without regular expressions, keeps
+separate lexer states for old and new lines, exposes dual line numbers and
+bounded intraline spans via `changeSpanOf`, and resolves the target language
+from `path` or the `+++`/`---` headers.
 
 ## Languages
 

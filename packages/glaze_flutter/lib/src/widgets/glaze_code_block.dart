@@ -4,19 +4,28 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
 
 import '../controller/glaze_stream_controller.dart';
 import '../internal/block_selection.dart';
+import '../internal/bracket_checkpoints.dart';
+import '../internal/catch_up.dart';
+import '../internal/code_extent.dart';
 import '../internal/min_width.dart';
 import '../internal/text_metrics_cache.dart';
 import '../rendering/glaze_gutter.dart';
+import '../rendering/glaze_horizontal_shift.dart';
+import '../selection/glaze_selection_controller.dart';
+import '../selection/glaze_virtual_selectable.dart';
 import '../span/language_spec.dart';
 import '../span/span_builder.dart';
 import '../theme/glaze_theme.dart';
 import '../theme/glaze_theme_data.dart';
+import 'glaze_line.dart';
 import 'glaze_token.dart';
 import 'token_tap.dart';
 
@@ -43,13 +52,17 @@ final class GlazeCodeBlock extends StatefulWidget {
     this.showCopyButton = true,
     this.showLineNumbers = false,
     this.maxLines,
+    this.maxHeight,
+    this.virtualizeThreshold = 64,
     this.bridgeSpaces = true,
     this.rainbowBrackets,
     this.onLineTap,
     this.onTokenTap,
     this.tabSize = 0,
     super.key,
-  }) : assert(maxLines == null || maxLines >= 0, 'maxLines must be >= 0');
+  }) : assert(maxLines == null || maxLines >= 0, 'maxLines must be >= 0'),
+       assert(maxHeight == null || maxHeight > 0, 'maxHeight must be > 0'),
+       assert(virtualizeThreshold > 0, 'virtualizeThreshold must be > 0');
 
   /// Static source text (ignored when [streamController] is provided).
   final String code;
@@ -87,6 +100,18 @@ final class GlazeCodeBlock extends StatefulWidget {
   /// Optional limit on the number of rendered lines.
   final int? maxLines;
 
+  /// Optional maximum height in logical pixels bounding the block card.
+  ///
+  /// When content exceeds the available height, the code body scrolls
+  /// vertically and automatically switches to lazy row virtualization once
+  /// the displayed line count reaches [virtualizeThreshold].
+  final double? maxHeight;
+
+  /// Minimum displayed line count at which a bounded ([maxHeight] != null)
+  /// block switches from eager column layout to a virtualized
+  /// [ListView.builder].
+  final int virtualizeThreshold;
+
   /// Whether ASCII spaces between identical foreground-only tokens merge.
   final bool bridgeSpaces;
 
@@ -116,11 +141,22 @@ final class GlazeCodeBlock extends StatefulWidget {
 
 class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   final _horizontal = ScrollController();
+  final _vertical = ScrollController();
+  final _horizontalOffset = ValueNotifier<double>(0);
   final _metrics = GlazeTextMetricsCache();
+  final _brackets = BracketCheckpoints();
+  final _extent = CodeExtent();
+  GlazeSelectionController? _ownedSelection;
   GlazeSpanBuilder? _builder;
   GlazeGutterGlyphs? _glyphs;
   Timer? _copiedTimer;
   var _copied = false;
+  Object? _extentSource;
+  var _extentLineCount = 0;
+  var _catchUpScheduled = false;
+  var _bracketCatchUpScheduled = false;
+  var _bracketCorrections = 0;
+  var _disposed = false;
 
   String? _cachedCode;
   LanguageRegistry? _cachedRegistry;
@@ -153,14 +189,47 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   @override
   void initState() {
     super.initState();
+    _horizontal.addListener(_syncHorizontal);
     widget.streamController?.addListener(_onStreamUpdate);
     widget.streamController?.document.addEditListener(_handleStreamEdit);
+  }
+
+  void _syncHorizontal() {
+    if (_horizontal.hasClients) {
+      _horizontalOffset.value = _horizontal.offset;
+    }
+  }
+
+  GlazeSelectionController get _selectionController =>
+      _ownedSelection ??= GlazeSelectionController(
+        lineCount: 0,
+        lineTextOf: _emptyLine,
+      );
+
+  static String _emptyLine(int _) => '';
+
+  String _lineText(int line) =>
+      widget.streamController?.highlighter.line(line) ??
+      _cachedSnapshot!.lineText(line);
+
+  int _lineLength(int line) =>
+      widget.streamController?.highlighter.lineLength(line) ??
+      _cachedSnapshot!.lineLength(line);
+
+  int _currentDisplayLines() {
+    final total =
+        widget.streamController?.lineCount ?? _cachedSnapshot?.lineCount ?? 0;
+    return widget.maxLines == null ? total : widget.maxLines!.clamp(0, total);
   }
 
   @override
   void didUpdateWidget(GlazeCodeBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.streamController, widget.streamController)) {
+    final streamChanged = !identical(
+      oldWidget.streamController,
+      widget.streamController,
+    );
+    if (streamChanged) {
       oldWidget.streamController?.removeListener(_onStreamUpdate);
       oldWidget.streamController?.document.removeEditListener(
         _handleStreamEdit,
@@ -169,12 +238,134 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
       widget.streamController?.addListener(_onStreamUpdate);
       widget.streamController?.document.addEditListener(_handleStreamEdit);
     }
+    final sourceChanged =
+        streamChanged ||
+        oldWidget.code != widget.code ||
+        !identical(oldWidget.language, widget.language) ||
+        oldWidget.path != widget.path ||
+        oldWidget.fence != widget.fence ||
+        !identical(oldWidget.registry, widget.registry);
+    if (sourceChanged) {
+      _brackets.reset();
+      _extentSource = null;
+      _bracketCorrections = 0;
+    } else if (oldWidget.tabSize != widget.tabSize) {
+      _extentSource = null;
+    }
   }
 
   void _handleStreamEdit(LineEdit edit) {
     if (edit.start < _streamDirtyFrom) {
       _streamDirtyFrom = edit.start;
     }
+    _brackets.invalidateFrom(edit.start);
+    final doc = widget.streamController?.document;
+    if (doc != null && identical(doc, _extentSource)) {
+      if (widget.maxLines != null) {
+        _extentSource = null;
+        return;
+      }
+      _extentLineCount = doc.lineCount;
+      final kept = _extent.replace(
+        edit.start,
+        edit.end,
+        edit.inserted,
+        lengthOf: doc.lineLength,
+        isAscii: doc.isAsciiLine,
+        textOf: doc.readLine,
+      );
+      if (!kept) {
+        _extentSource = null;
+      }
+    }
+  }
+
+  void _scheduleCatchUp(Highlighter active) {
+    if (_disposed || _catchUpScheduled || active.isCaughtUp) {
+      return;
+    }
+    _catchUpScheduled = true;
+    SchedulerBinding.instance
+      ..addPostFrameCallback((_) => _runCatchUp(active))
+      ..ensureVisualUpdate();
+  }
+
+  void _runCatchUp(Highlighter active) {
+    _catchUpScheduled = false;
+    if (_disposed || !mounted) {
+      return;
+    }
+    if (!identical(active, widget.streamController?.highlighter)) {
+      if (widget.streamController?.highlighter case final next?) {
+        _scheduleCatchUp(next);
+      }
+      return;
+    }
+    if (active.corrections != _bracketCorrections) {
+      _brackets.reset();
+      _bracketCorrections = active.corrections;
+    }
+    final prior = active.onCorrected;
+    int? correctedFrom;
+    active.onCorrected = (start, end) {
+      correctedFrom ??= start;
+      prior?.call(start, end);
+    };
+    final bool done;
+    try {
+      done = catchUpWithinBudget(active, 8);
+    } finally {
+      active.onCorrected = prior;
+    }
+    if (correctedFrom case final from?) {
+      _brackets.invalidateFrom(from);
+      _bracketCorrections = active.corrections;
+    }
+    if (done || correctedFrom != null) {
+      setState(() {});
+    }
+    if (!done) {
+      _scheduleCatchUp(active);
+    }
+  }
+
+  void _scheduleBracketCatchUp() {
+    final displayLines = _currentDisplayLines();
+    if (_disposed ||
+        _bracketCatchUpScheduled ||
+        _brackets.isCompleteFor(displayLines)) {
+      return;
+    }
+    _bracketCatchUpScheduled = true;
+    SchedulerBinding.instance
+      ..addPostFrameCallback((_) {
+        _bracketCatchUpScheduled = false;
+        if (_disposed || !mounted) {
+          return;
+        }
+        final builder = _builder;
+        if (builder == null) {
+          return;
+        }
+        final count = _currentDisplayLines();
+        final stream = widget.streamController;
+        final liveHighlighter = stream?.highlighter;
+        final staticSnap = stream == null ? _cachedSnapshot : null;
+        final advanced = _brackets.advance(
+          builder,
+          count,
+          16,
+          staticSnap,
+          liveHighlighter,
+        );
+        if (advanced) {
+          setState(() {});
+        }
+        if (!_brackets.isCompleteFor(count)) {
+          _scheduleBracketCatchUp();
+        }
+      })
+      ..ensureVisualUpdate();
   }
 
   /// Rows keep this method and not the callback, which is often a new closure
@@ -250,10 +441,15 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
 
   @override
   void dispose() {
+    _disposed = true;
     _copiedTimer?.cancel();
+    _horizontal.removeListener(_syncHorizontal);
     widget.streamController?.removeListener(_onStreamUpdate);
     widget.streamController?.document.removeEditListener(_handleStreamEdit);
     _horizontal.dispose();
+    _vertical.dispose();
+    _horizontalOffset.dispose();
+    _ownedSelection?.dispose();
     _glyphs?.dispose();
     super.dispose();
   }
@@ -319,11 +515,11 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
     final theme = widget.theme ?? GlazeTheme.of(context);
     final block = theme.block;
     final scaler = MediaQuery.textScalerOf(context);
-    var builder = _builder;
-    if (builder == null || builder.tabSize != widget.tabSize) {
-      builder = _builder = GlazeSpanBuilder(theme, tabSize: widget.tabSize);
-    }
-    builder.updateTheme(theme);
+    final cached = _builder;
+    final builder = cached != null && cached.tabSize == widget.tabSize
+        ? cached
+        : GlazeSpanBuilder(theme, tabSize: widget.tabSize);
+    _builder = builder..updateTheme(theme);
 
     final stream = widget.streamController;
     final Language language;
@@ -368,7 +564,8 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
     final registrar = SelectionContainer.maybeOf(context);
     final selectable = registrar != null;
     final style = renderedCodeStyle(context, theme.textStyle);
-    final lineHeight = _metrics.resolve(style, scaler).lineHeight;
+    final metrics = _metrics.resolve(style, scaler);
+    final lineHeight = metrics.lineHeight;
     final gutter = theme.gutter;
     final glyphs = widget.showLineNumbers
         ? (_glyphs = GlazeGutterGlyphs.reuseOrCreate(_glyphs, gutter, scaler))
@@ -381,135 +578,347 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
             horizontalPadding: gutter.horizontalPadding,
           );
 
-    final List<Widget> codeRows;
-    final List<Widget> gutterRows;
+    final maxHeight = widget.maxHeight;
+    final bounded = maxHeight != null && maxHeight.isFinite;
+    final virtualized = bounded && displayLines >= widget.virtualizeThreshold;
 
-    if (liveHighlighter != null) {
-      if (_streamTheme != theme ||
-          !identical(_streamLanguage, language) ||
-          _streamLineHeight != lineHeight ||
-          _streamGutterWidth != gutterWidth ||
-          !identical(_streamGlyphs, glyphs) ||
-          _streamBridgeSpaces != widget.bridgeSpaces ||
-          _streamRainbowBrackets != widget.rainbowBrackets ||
-          _streamTappable != (widget.onLineTap != null) ||
-          _streamTokenTappable != (widget.onTokenTap != null) ||
-          _streamTabSize != widget.tabSize ||
-          _streamSelectable != selectable) {
-        _resetStreamCache();
-        _streamTheme = theme;
-        _streamLanguage = language;
-        _streamLineHeight = lineHeight;
-        _streamGutterWidth = gutterWidth;
-        _streamGlyphs = glyphs;
-        _streamBridgeSpaces = widget.bridgeSpaces;
-        _streamRainbowBrackets = widget.rainbowBrackets;
-        _streamTappable = widget.onLineTap != null;
-        _streamTokenTappable = widget.onTokenTap != null;
-        _streamTabSize = widget.tabSize;
-        _streamSelectable = selectable;
-      }
-      if (_streamCodeRows.length > displayLines) {
-        _streamCodeRows.length = displayLines;
-        _streamStartDepths.length = displayLines;
-        _streamEndDepths.length = displayLines;
-        if (_streamGutterRows.length > displayLines) {
-          _streamGutterRows.length = displayLines;
-        }
-      }
-      // Rows before the first edited line are not even looked at.
-      final from = _streamDirtyFrom < _streamCodeRows.length
-          ? _streamDirtyFrom
-          : _streamCodeRows.length;
-      var firstChanged = _streamCodeRows.length;
-      var depth = from == 0 ? 0 : _streamEndDepths[from - 1];
-      for (var i = from; i < displayLines; i++) {
-        if (i < _streamDirtyFrom &&
-            i < _streamCodeRows.length &&
-            _streamStartDepths[i] == depth) {
-          depth = _streamEndDepths[i];
-          continue;
-        }
-        if (i < firstChanged) {
-          firstChanged = i;
-        }
-        final lineText = liveHighlighter.line(i);
-        final built = builder.buildHighlighterLineWithBrackets(
-          liveHighlighter,
-          i,
-          lineText: lineText,
-          baseStyle: theme.textStyle,
-          bridgeSpaces: widget.bridgeSpaces,
-          rainbowBrackets: widget.rainbowBrackets,
-          initialBracketDepth: depth,
+    final Widget body;
+    if (virtualized) {
+      final extentSource = staticSnap ?? stream!.document;
+      if (!identical(extentSource, _extentSource) ||
+          displayLines != _extentLineCount) {
+        _extentSource = extentSource;
+        _extentLineCount = displayLines;
+        _extent.tabSize = widget.tabSize;
+        _extent.rescan(
+          displayLines,
+          lengthOf: staticSnap?.lineLength ?? liveHighlighter!.lineLength,
+          isAscii: staticSnap?.isAsciiLine ?? liveHighlighter!.isAsciiLine,
+          textOf: _lineText,
         );
-        final codeRow = _codeRow(
-          built.span,
-          i,
-          lineHeight,
-          blank: selectable && lineText.isEmpty,
-        );
-        if (i < _streamCodeRows.length) {
-          _streamCodeRows[i] = codeRow;
-          _streamStartDepths[i] = depth;
-          _streamEndDepths[i] = built.endBracketDepth;
-        } else {
-          _streamCodeRows.add(codeRow);
-          _streamStartDepths.add(depth);
-          _streamEndDepths.add(built.endBracketDepth);
+      }
+      final contentWidth =
+          _extent.width(
+            charAdvance: metrics.charAdvance,
+            style: style,
+            scaler: scaler,
+            textOf: _lineText,
+          ) +
+          block.padding.horizontal +
+          24;
+
+      if (liveHighlighter != null) {
+        if (liveHighlighter.corrections != _bracketCorrections) {
+          _brackets.reset();
+          _bracketCorrections = liveHighlighter.corrections;
         }
-        if (glyphs != null) {
-          final gutterRow = GlazeGutter(
-            glyphs: glyphs,
-            width: gutterWidth,
-            height: lineHeight,
-            lineNumber: i + 1,
-            lineIndex: i,
-            backgroundColor: gutter.backgroundColor,
-            dividerColor: gutter.dividerColor,
-            horizontalPadding: gutter.horizontalPadding,
-            onLineIndexTap: widget.onLineTap == null ? null : _handleLineTap,
+        _scheduleCatchUp(liveHighlighter);
+      }
+
+      final bracketsEnabled =
+          (widget.rainbowBrackets ?? theme.rainbowBrackets != null) &&
+          theme.rainbowBrackets != null;
+      if (bracketsEnabled && displayLines > 0) {
+        if (_brackets.isFresh && displayLines > 64) {
+          _brackets.advance(
+            builder,
+            displayLines,
+            8,
+            staticSnap,
+            liveHighlighter,
           );
-          if (i < _streamGutterRows.length) {
-            _streamGutterRows[i] = gutterRow;
+        }
+        if (!_brackets.isCompleteFor(displayLines)) {
+          _scheduleBracketCatchUp();
+        }
+      }
+
+      final sel = selectable
+          ? (_selectionController..updateSource(
+              lineCount: displayLines,
+              lineTextOf: _lineText,
+              lineLengthOf: _lineLength,
+            ))
+          : null;
+      final onToken = widget.onTokenTap == null ? null : _handleTokenTap;
+      final columnOf = widget.tabSize > 0 ? _sourceColumn : null;
+      final onLineTap = widget.onLineTap == null ? null : _handleLineTap;
+
+      Widget verticalList = ListView.builder(
+        controller: _vertical,
+        itemExtent: lineHeight,
+        itemCount: displayLines,
+        padding: EdgeInsets.only(
+          top: block.padding.top,
+          bottom: block.padding.bottom,
+        ),
+        itemBuilder: (context, index) {
+          final text = _lineText(index);
+          final TextSpan span;
+          if (bracketsEnabled) {
+            if (_brackets.covers(index)) {
+              final startDepth = _brackets.depthBefore(
+                builder,
+                index,
+                staticSnap,
+                liveHighlighter,
+              );
+              final built = staticSnap != null
+                  ? builder.buildHighlightedLineWithBrackets(
+                      staticSnap,
+                      index,
+                      lineText: text,
+                      baseStyle: theme.textStyle,
+                      bridgeSpaces: widget.bridgeSpaces,
+                      rainbowBrackets: widget.rainbowBrackets,
+                      initialBracketDepth: startDepth,
+                    )
+                  : builder.buildHighlighterLineWithBrackets(
+                      liveHighlighter!,
+                      index,
+                      lineText: text,
+                      baseStyle: theme.textStyle,
+                      bridgeSpaces: widget.bridgeSpaces,
+                      rainbowBrackets: widget.rainbowBrackets,
+                      initialBracketDepth: startDepth,
+                    );
+              _brackets.recordCursor(index, built.endBracketDepth);
+              span = built.span;
+            } else {
+              span = staticSnap != null
+                  ? builder.buildHighlightedLine(
+                      staticSnap,
+                      index,
+                      lineText: text,
+                      baseStyle: theme.textStyle,
+                      bridgeSpaces: widget.bridgeSpaces,
+                      rainbowBrackets: widget.rainbowBrackets,
+                      allowUnmatchedBrackets: false,
+                    )
+                  : builder.buildHighlighterLine(
+                      liveHighlighter!,
+                      index,
+                      lineText: text,
+                      baseStyle: theme.textStyle,
+                      bridgeSpaces: widget.bridgeSpaces,
+                      rainbowBrackets: widget.rainbowBrackets,
+                      allowUnmatchedBrackets: false,
+                    );
+            }
           } else {
-            _streamGutterRows.add(gutterRow);
+            span = staticSnap != null
+                ? builder.buildHighlightedLine(
+                    staticSnap,
+                    index,
+                    lineText: text,
+                    baseStyle: theme.textStyle,
+                    bridgeSpaces: widget.bridgeSpaces,
+                    rainbowBrackets: widget.rainbowBrackets,
+                  )
+                : builder.buildHighlighterLine(
+                    liveHighlighter!,
+                    index,
+                    lineText: text,
+                    baseStyle: theme.textStyle,
+                    bridgeSpaces: widget.bridgeSpaces,
+                    rainbowBrackets: widget.rainbowBrackets,
+                  );
+          }
+
+          Widget codeWidget = GlazeLine(
+            span: span,
+            lineIndex: index,
+            lineLength: text.length,
+            selectionController: sel,
+            selectionColor: theme.overlays.selectionColor,
+            text: widget.tabSize > 0 ? text : null,
+            tabSize: widget.tabSize,
+          );
+          if (onToken != null) {
+            codeWidget = GlazeTokenTapTarget(
+              line: index,
+              onTap: onToken,
+              columnOf: columnOf,
+              child: codeWidget,
+            );
+          }
+          final shiftedCode = GlazeHorizontalShift(
+            offset: _horizontalOffset,
+            child: SizedBox(height: lineHeight, child: codeWidget),
+          );
+          return MinWidthClip(
+            minWidth: gutterWidth + block.padding.horizontal,
+            child: Row(
+              textDirection: TextDirection.ltr,
+              children: [
+                if (glyphs != null)
+                  GlazeGutter(
+                    glyphs: glyphs,
+                    width: gutterWidth,
+                    height: lineHeight,
+                    lineNumber: index + 1,
+                    lineIndex: index,
+                    backgroundColor: gutter.backgroundColor,
+                    dividerColor: gutter.dividerColor,
+                    horizontalPadding: gutter.horizontalPadding,
+                    onLineIndexTap: onLineTap,
+                  ),
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(left: block.padding.left),
+                    child: shiftedCode,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+
+      if (registrar != null) {
+        verticalList = GlazeBlockEdges(
+          parent: registrar,
+          child: GlazeVirtualSelectable(
+            controller: sel!,
+            verticalController: _vertical,
+            horizontalController: _horizontal,
+            codeLeft: gutterWidth + block.padding.left,
+            child: verticalList,
+          ),
+        );
+      }
+
+      final virtualColumn = Listener(
+        onPointerSignal: (event) {
+          if (event is PointerScrollEvent && event.scrollDelta.dx != 0) {
+            if (_horizontal.hasClients) {
+              final pos = _horizontal.position;
+              _horizontal.jumpTo(
+                (pos.pixels + event.scrollDelta.dx).clamp(
+                  pos.minScrollExtent,
+                  pos.maxScrollExtent,
+                ),
+              );
+            }
+          }
+        },
+        child: Column(
+          children: [
+            Expanded(child: verticalList),
+            Padding(
+              padding: EdgeInsets.only(left: gutterWidth),
+              child: RawScrollbar(
+                controller: _horizontal,
+                thumbVisibility: false,
+                thickness: 6,
+                radius: const Radius.circular(3),
+                thumbColor: gutter.dividerColor,
+                child: NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (_) {
+                    _syncHorizontal();
+                    return false;
+                  },
+                  child: SingleChildScrollView(
+                    controller: _horizontal,
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(width: contentWidth, height: 10),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+
+      body = Directionality(
+        textDirection: TextDirection.ltr,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: displayLines * lineHeight + block.padding.vertical + 10,
+          ),
+          child: virtualColumn,
+        ),
+      );
+    } else {
+      final List<Widget> codeRows;
+      final List<Widget> gutterRows;
+
+      if (liveHighlighter != null) {
+        if (_streamTheme != theme ||
+            !identical(_streamLanguage, language) ||
+            _streamLineHeight != lineHeight ||
+            _streamGutterWidth != gutterWidth ||
+            !identical(_streamGlyphs, glyphs) ||
+            _streamBridgeSpaces != widget.bridgeSpaces ||
+            _streamRainbowBrackets != widget.rainbowBrackets ||
+            _streamTappable != (widget.onLineTap != null) ||
+            _streamTokenTappable != (widget.onTokenTap != null) ||
+            _streamTabSize != widget.tabSize ||
+            _streamSelectable != selectable) {
+          _resetStreamCache();
+          _streamTheme = theme;
+          _streamLanguage = language;
+          _streamLineHeight = lineHeight;
+          _streamGutterWidth = gutterWidth;
+          _streamGlyphs = glyphs;
+          _streamBridgeSpaces = widget.bridgeSpaces;
+          _streamRainbowBrackets = widget.rainbowBrackets;
+          _streamTappable = widget.onLineTap != null;
+          _streamTokenTappable = widget.onTokenTap != null;
+          _streamTabSize = widget.tabSize;
+          _streamSelectable = selectable;
+        }
+        if (_streamCodeRows.length > displayLines) {
+          _streamCodeRows.length = displayLines;
+          _streamStartDepths.length = displayLines;
+          _streamEndDepths.length = displayLines;
+          if (_streamGutterRows.length > displayLines) {
+            _streamGutterRows.length = displayLines;
           }
         }
-        depth = built.endBracketDepth;
-      }
-      _streamDirtyFrom = displayLines;
-      codeRows = _chunk(_streamCodeRows, _codeChunks, firstChanged);
-      gutterRows = glyphs == null
-          ? const []
-          : _chunk(_streamGutterRows, _gutterChunks, firstChanged);
-    } else {
-      codeRows = <Widget>[];
-      gutterRows = <Widget>[];
-      var depth = 0;
-      for (var i = 0; i < displayLines; i++) {
-        final lineText = staticSnap!.lineText(i);
-        final built = builder.buildHighlightedLineWithBrackets(
-          staticSnap,
-          i,
-          lineText: lineText,
-          baseStyle: theme.textStyle,
-          bridgeSpaces: widget.bridgeSpaces,
-          rainbowBrackets: widget.rainbowBrackets,
-          initialBracketDepth: depth,
-        );
-        depth = built.endBracketDepth;
-        codeRows.add(
-          _codeRow(
+        // Rows before the first edited line are not even looked at.
+        final from = _streamDirtyFrom < _streamCodeRows.length
+            ? _streamDirtyFrom
+            : _streamCodeRows.length;
+        var firstChanged = _streamCodeRows.length;
+        var depth = from == 0 ? 0 : _streamEndDepths[from - 1];
+        for (var i = from; i < displayLines; i++) {
+          if (i < _streamDirtyFrom &&
+              i < _streamCodeRows.length &&
+              _streamStartDepths[i] == depth) {
+            depth = _streamEndDepths[i];
+            continue;
+          }
+          if (i < firstChanged) {
+            firstChanged = i;
+          }
+          final lineText = liveHighlighter.line(i);
+          final built = builder.buildHighlighterLineWithBrackets(
+            liveHighlighter,
+            i,
+            lineText: lineText,
+            baseStyle: theme.textStyle,
+            bridgeSpaces: widget.bridgeSpaces,
+            rainbowBrackets: widget.rainbowBrackets,
+            initialBracketDepth: depth,
+          );
+          final codeRow = _codeRow(
             built.span,
             i,
             lineHeight,
             blank: selectable && lineText.isEmpty,
-          ),
-        );
-        if (glyphs != null) {
-          gutterRows.add(
-            GlazeGutter(
+          );
+          if (i < _streamCodeRows.length) {
+            _streamCodeRows[i] = codeRow;
+            _streamStartDepths[i] = depth;
+            _streamEndDepths[i] = built.endBracketDepth;
+          } else {
+            _streamCodeRows.add(codeRow);
+            _streamStartDepths.add(depth);
+            _streamEndDepths.add(built.endBracketDepth);
+          }
+          if (glyphs != null) {
+            final gutterRow = GlazeGutter(
               glyphs: glyphs,
               width: gutterWidth,
               height: lineHeight,
@@ -519,64 +928,117 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
               dividerColor: gutter.dividerColor,
               horizontalPadding: gutter.horizontalPadding,
               onLineIndexTap: widget.onLineTap == null ? null : _handleLineTap,
+            );
+            if (i < _streamGutterRows.length) {
+              _streamGutterRows[i] = gutterRow;
+            } else {
+              _streamGutterRows.add(gutterRow);
+            }
+          }
+          depth = built.endBracketDepth;
+        }
+        _streamDirtyFrom = displayLines;
+        codeRows = _chunk(_streamCodeRows, _codeChunks, firstChanged);
+        gutterRows = glyphs == null
+            ? const []
+            : _chunk(_streamGutterRows, _gutterChunks, firstChanged);
+      } else {
+        codeRows = <Widget>[];
+        gutterRows = <Widget>[];
+        var depth = 0;
+        for (var i = 0; i < displayLines; i++) {
+          final lineText = staticSnap!.lineText(i);
+          final built = builder.buildHighlightedLineWithBrackets(
+            staticSnap,
+            i,
+            lineText: lineText,
+            baseStyle: theme.textStyle,
+            bridgeSpaces: widget.bridgeSpaces,
+            rainbowBrackets: widget.rainbowBrackets,
+            initialBracketDepth: depth,
+          );
+          depth = built.endBracketDepth;
+          codeRows.add(
+            _codeRow(
+              built.span,
+              i,
+              lineHeight,
+              blank: selectable && lineText.isEmpty,
             ),
           );
+          if (glyphs != null) {
+            gutterRows.add(
+              GlazeGutter(
+                glyphs: glyphs,
+                width: gutterWidth,
+                height: lineHeight,
+                lineNumber: i + 1,
+                lineIndex: i,
+                backgroundColor: gutter.backgroundColor,
+                dividerColor: gutter.dividerColor,
+                horizontalPadding: gutter.horizontalPadding,
+                onLineIndexTap: widget.onLineTap == null
+                    ? null
+                    : _handleLineTap,
+              ),
+            );
+          }
         }
       }
-    }
 
-    Widget lines = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: liveHighlighter == null ? _chunk(codeRows, [], 0) : codeRows,
-    );
-    if (selectable) {
-      lines = GlazeBlockLines(
-        highlighted: staticSnap,
-        highlighter: liveHighlighter,
-        lineCount: displayLines,
-        lineHeight: lineHeight,
-        tabSize: widget.tabSize,
+      Widget lines = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: liveHighlighter == null ? _chunk(codeRows, [], 0) : codeRows,
+      );
+      if (selectable) {
+        lines = GlazeBlockLines(
+          highlighted: staticSnap,
+          highlighter: liveHighlighter,
+          lineCount: displayLines,
+          lineHeight: lineHeight,
+          tabSize: widget.tabSize,
+          child: lines,
+        );
+      }
+      Widget code = SingleChildScrollView(
+        controller: _horizontal,
+        scrollDirection: Axis.horizontal,
+        padding: block.padding,
         child: lines,
       );
-    }
-    Widget code = SingleChildScrollView(
-      controller: _horizontal,
-      scrollDirection: Axis.horizontal,
-      padding: block.padding,
-      child: lines,
-    );
-    if (registrar != null) {
-      code = GlazeBlockEdges(parent: registrar, child: code);
-    }
+      if (registrar != null) {
+        code = GlazeBlockEdges(parent: registrar, child: code);
+      }
 
-    final rows = Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (glyphs != null)
-          Padding(
-            padding: EdgeInsets.only(
-              top: block.padding.top,
-              bottom: block.padding.bottom,
+      final rows = Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (glyphs != null)
+            Padding(
+              padding: EdgeInsets.only(
+                top: block.padding.top,
+                bottom: block.padding.bottom,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: liveHighlighter == null
+                    ? _chunk(gutterRows, [], 0)
+                    : gutterRows,
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: liveHighlighter == null
-                  ? _chunk(gutterRows, [], 0)
-                  : gutterRows,
-            ),
-          ),
-        Expanded(child: code),
-      ],
-    );
+          Expanded(child: code),
+        ],
+      );
 
-    // Code is left to right whatever the ambient direction is.
-    final body = Directionality(
-      textDirection: TextDirection.ltr,
-      child: MinWidthClip(
-        minWidth: gutterWidth + block.padding.horizontal,
-        child: rows,
-      ),
-    );
+      // Code is left to right whatever the ambient direction is.
+      body = Directionality(
+        textDirection: TextDirection.ltr,
+        child: MinWidthClip(
+          minWidth: gutterWidth + block.padding.horizontal,
+          child: rows,
+        ),
+      );
+    }
 
     Widget? header;
     if (widget.showHeader) {
@@ -615,6 +1077,13 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         header = SelectionContainer.disabled(child: header);
       }
     }
+    final contentBody = bounded
+        ? Flexible(
+            child: virtualized
+                ? body
+                : SingleChildScrollView(controller: _vertical, child: body),
+          )
+        : body;
     final card = DecoratedBox(
       // Over the child, whose backgrounds reach the edges.
       position: DecorationPosition.foreground,
@@ -627,20 +1096,23 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ?header,
-            body,
-          ],
+          children: [?header, contentBody],
         ),
       ),
     );
-    return DecoratedBox(
+    final decorated = DecoratedBox(
       decoration: BoxDecoration(
         color: block.backgroundColor,
         borderRadius: block.borderRadius,
       ),
       child: card,
     );
+    return bounded
+        ? ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: decorated,
+          )
+        : decorated;
   }
 }
 
