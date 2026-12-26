@@ -86,4 +86,50 @@ void main() {
     expect(colors, contains(customDeleted.withAlpha(0x22)));
     expect(colors, contains(customInserted.withAlpha(0x22)));
   });
+
+  for (final dual in [true, false]) {
+    testWidgets('the gutter of a diff fits its numbers, dual: $dual', (
+      tester,
+    ) async {
+      final diff = UnifiedDiff.parse(
+        '--- a/a.dart\n+++ b/a.dart\n@@ -123456,2 +123456,2 @@\n'
+        '-final a = 1;\n+final a = 2;\n return a;\n',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: GlazeCodeView.diff(
+              diff,
+              theme: GlazeThemes.githubDark,
+              dualLineNumbers: dual,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final rows = tester.widgetList<GlazeGutter>(find.byType(GlazeGutter));
+      expect(
+        [for (final row in rows) (row.secondaryLineNumber, row.lineNumber)],
+        [
+          // The headers and the row after the last line break show nothing.
+          (null, null),
+          (null, null),
+          (null, null),
+          (123456, null),
+          (null, 123456),
+          (123457, 123457),
+          (null, null),
+        ],
+      );
+      final row = rows.first;
+      final numbers = (row.width - row.markWidth) / (dual ? 2 : 1);
+      expect(
+        numbers,
+        greaterThanOrEqualTo(
+          6 * row.glyphs.digitWidth + 2 * row.horizontalPadding,
+        ),
+      );
+    });
+  }
 }

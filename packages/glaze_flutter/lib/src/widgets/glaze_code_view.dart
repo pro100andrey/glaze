@@ -4,7 +4,6 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:glaze/diff.dart';
@@ -15,6 +14,7 @@ import 'package:material_ui/material_ui.dart'
 import '../controller/glaze_search_controller.dart';
 import '../controller/glaze_stream_controller.dart';
 import '../internal/code_extent.dart';
+import '../internal/side_scroll.dart';
 import '../internal/text_metrics_cache.dart';
 import '../rendering/glaze_gutter.dart';
 import '../selection/glaze_selection_controller.dart';
@@ -367,7 +367,6 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
 
   // Document whose edits [_handleEdit] hears of.
   EditableSourceDocument? _followed;
-  Drag? _pan;
 
   GlazeCodeViewController get _viewController =>
       widget.controller ?? (_ownedController ??= GlazeCodeViewController());
@@ -544,8 +543,6 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
 
   @override
   void dispose() {
-    _pan?.cancel();
-    _pan = null;
     _follow(null);
     widget.streamController?.removeListener(_onStreamChanged);
     widget.searchController?.removeListener(_handleSearchChanged);
@@ -608,13 +605,6 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
     );
     if (!kept) {
       _extentSource = null;
-    }
-  }
-
-  void _startPan(DragStartDetails details) {
-    final hc = _viewController.horizontalController;
-    if (hc.positions.isNotEmpty) {
-      _pan = hc.positions.last.drag(details, () => _pan = null);
     }
   }
 
@@ -740,7 +730,7 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
                     gutter,
                     scaler,
                   )).widthForDigits(
-                    lineCount,
+                    widget._diff?.maxLineNumber ?? lineCount,
                     minWidth: gutter.minWidth,
                     horizontalPadding: gutter.horizontalPadding,
                   ) *
@@ -790,67 +780,14 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
             textOf: _lineText,
           ) +
           24;
-      scrollView = Listener(
-        onPointerSignal: (event) {
-          if (event is PointerScrollEvent && event.scrollDelta.dx != 0) {
-            final hc = viewController.horizontalController;
-            if (hc.hasClients) {
-              final pos = hc.position;
-              hc.jumpTo(
-                (pos.pixels + event.scrollDelta.dx).clamp(
-                  pos.minScrollExtent,
-                  pos.maxScrollExtent,
-                ),
-              );
-            }
-          }
-        },
-        child: Column(
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.passthrough,
-                children: [
-                  scrollView,
-                  Positioned.fill(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      supportedDevices: const {PointerDeviceKind.touch},
-                      excludeFromSemantics: true,
-                      onHorizontalDragStart: _startPan,
-                      onHorizontalDragUpdate: (details) =>
-                          _pan?.update(details),
-                      onHorizontalDragEnd: (details) => _pan?.end(details),
-                      onHorizontalDragCancel: () => _pan?.cancel(),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.only(left: gutterWidth),
-              child: RawScrollbar(
-                controller: viewController.horizontalController,
-                thumbVisibility: false,
-                thickness: 6,
-                radius: const Radius.circular(3),
-                thumbColor: gutter.dividerColor,
-                // Shrinking content moves the position without notifying.
-                child: NotificationListener<ScrollMetricsNotification>(
-                  onNotification: (_) {
-                    viewController.syncHorizontalOffset();
-                    return false;
-                  },
-                  child: SingleChildScrollView(
-                    controller: viewController.horizontalController,
-                    scrollDirection: Axis.horizontal,
-                    child: SizedBox(width: contentWidth, height: 10),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
+      scrollView = GlazeSideScroll(
+        controller: viewController.horizontalController,
+        contentWidth: contentWidth,
+        stripLeft: gutterWidth,
+        thumbColor: gutter.dividerColor,
+        // Shrinking content moves the position without notifying.
+        onMetricsChanged: viewController.syncHorizontalOffset,
+        child: scrollView,
       );
     }
 

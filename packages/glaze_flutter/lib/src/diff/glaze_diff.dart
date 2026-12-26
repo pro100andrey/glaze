@@ -64,13 +64,16 @@ final class GlazeDiffAdapter {
         backgroundColor: _removedBg,
         gutterBackgroundColor: _removedGutter,
         secondaryLineNumber: diff.oldLineNumber(line),
+        usesRowNumber: false,
         mark: '−',
       ),
       DiffLineKind.context => GlazeLineDecoration(
         secondaryLineNumber: diff.oldLineNumber(line),
         lineNumber: diff.newLineNumber(line),
       ),
-      DiffLineKind.header || DiffLineKind.hunk || DiffLineKind.meta => null,
+      DiffLineKind.header ||
+      DiffLineKind.hunk ||
+      DiffLineKind.meta => const GlazeLineDecoration(usesRowNumber: false),
     };
   }
 

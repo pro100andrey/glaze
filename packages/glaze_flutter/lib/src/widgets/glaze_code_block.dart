@@ -24,6 +24,7 @@ import '../internal/bracket_checkpoints.dart';
 import '../internal/catch_up.dart';
 import '../internal/code_extent.dart';
 import '../internal/min_width.dart';
+import '../internal/side_scroll.dart';
 import '../internal/text_metrics_cache.dart';
 import '../rendering/glaze_gutter.dart';
 import '../rendering/glaze_horizontal_shift.dart';
@@ -151,7 +152,6 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   final _horizontal = _TrackingScrollController();
   final _vertical = _TrackingScrollController();
   final _horizontalOffset = ValueNotifier<double>(0);
-  Drag? _pan;
   final _metrics = GlazeTextMetricsCache();
   final _brackets = BracketCheckpoints();
   final _extent = CodeExtent();
@@ -231,12 +231,6 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   void _syncHorizontal() {
     if (_horizontal.hasClients) {
       _horizontalOffset.value = _horizontal.currentPixels;
-    }
-  }
-
-  void _startPan(DragStartDetails details) {
-    if (_horizontal.positions.isNotEmpty) {
-      _pan = _horizontal.positions.last.drag(details, () => _pan = null);
     }
   }
 
@@ -482,8 +476,6 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
   @override
   void dispose() {
     _disposed = true;
-    _pan?.cancel();
-    _pan = null;
     _copiedTimer?.cancel();
     _horizontal.removeListener(_syncHorizontal);
     widget.streamController?.removeListener(_onStreamUpdate);
@@ -836,65 +828,13 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         );
       }
 
-      final virtualColumn = Listener(
-        onPointerSignal: (event) {
-          if (event is PointerScrollEvent && event.scrollDelta.dx != 0) {
-            if (_horizontal.positions.isNotEmpty) {
-              final pos = _horizontal.positions.last;
-              pos.jumpTo(
-                (pos.pixels + event.scrollDelta.dx).clamp(
-                  pos.minScrollExtent,
-                  pos.maxScrollExtent,
-                ),
-              );
-            }
-          }
-        },
-        child: Column(
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.passthrough,
-                children: [
-                  verticalList,
-                  Positioned.fill(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      supportedDevices: const {PointerDeviceKind.touch},
-                      excludeFromSemantics: true,
-                      onHorizontalDragStart: _startPan,
-                      onHorizontalDragUpdate: (details) =>
-                          _pan?.update(details),
-                      onHorizontalDragEnd: (details) => _pan?.end(details),
-                      onHorizontalDragCancel: () => _pan?.cancel(),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.only(left: gutterWidth),
-              child: RawScrollbar(
-                controller: _horizontal,
-                thumbVisibility: false,
-                thickness: 6,
-                radius: const Radius.circular(3),
-                thumbColor: gutter.dividerColor,
-                child: NotificationListener<ScrollMetricsNotification>(
-                  onNotification: (_) {
-                    _syncHorizontal();
-                    return false;
-                  },
-                  child: SingleChildScrollView(
-                    controller: _horizontal,
-                    scrollDirection: Axis.horizontal,
-                    child: SizedBox(width: contentWidth, height: 10),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
+      final virtualColumn = GlazeSideScroll(
+        controller: _horizontal,
+        contentWidth: contentWidth,
+        stripLeft: gutterWidth,
+        thumbColor: gutter.dividerColor,
+        onMetricsChanged: _syncHorizontal,
+        child: verticalList,
       );
 
       final intrinsicHeight =

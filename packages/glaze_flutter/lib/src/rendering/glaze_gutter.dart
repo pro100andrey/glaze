@@ -332,6 +332,7 @@ final class RenderGlazeGutter extends RenderBox
         prev._isClickable != clickable ||
         (clickable &&
             (prev.lineNumber != widget.lineNumber ||
+                prev.secondaryLineNumber != widget.secondaryLineNumber ||
                 prev.lineIndex != widget.lineIndex))) {
       markNeedsSemanticsUpdate();
     }
@@ -395,10 +396,11 @@ final class RenderGlazeGutter extends RenderBox
       ..isButton = true
       ..textDirection = TextDirection.ltr
       ..onTap = _handleTap;
-    final labelNumber =
-        w.lineNumber ?? (w.lineIndex == null ? null : w.lineIndex! + 1);
-    if (labelNumber != null) {
-      config.label = 'Line $labelNumber';
+    // A row that shows no number, such as a header of a diff, is not a line.
+    if (w.lineNumber ?? w.secondaryLineNumber case final number?) {
+      config.label = 'Line $number';
+    } else if (w.lineIndex case final index?) {
+      config.label = 'Row ${index + 1}';
     }
   }
 

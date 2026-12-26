@@ -101,16 +101,14 @@ final class CodeExtent {
     }
   }
 
-  /// Width in logical pixels of the widest line, at least [minColumns] columns.
+  /// Width in logical pixels of the widest line.
   double width({
     required double charAdvance,
     required TextStyle style,
     required TextScaler scaler,
     required String Function(int line) textOf,
-    int minColumns = 80,
   }) {
-    final columns = _ascii > minColumns ? _ascii : minColumns;
-    final plain = columns * charAdvance;
+    final plain = _ascii * charAdvance;
     if (_wideLine < 0) {
       return plain;
     }

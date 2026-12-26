@@ -741,7 +741,7 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
     final gutterWidth = glyphs == null
         ? 0.0
         : (glyphs.widthForDigits(
-                    lineCount,
+                    widget._diff?.maxLineNumber ?? lineCount,
                     minWidth: gutter.minWidth,
                     horizontalPadding: gutter.horizontalPadding,
                   ) *
@@ -941,8 +941,10 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
               // A removed line has no number in the new file.
               lineNumber:
                   decoration?.lineNumber ??
-                  (widget.dualLineNumbers &&
-                          decoration?.secondaryLineNumber != null
+                  (decoration != null &&
+                          (!decoration.usesRowNumber ||
+                              widget.dualLineNumbers &&
+                                  decoration.secondaryLineNumber != null)
                       ? null
                       : index + 1),
               secondaryLineNumber: decoration?.secondaryLineNumber,

@@ -14,6 +14,7 @@ final class GlazeLineDecoration {
     this.gutterBackgroundColor,
     this.lineNumber,
     this.secondaryLineNumber,
+    this.usesRowNumber = true,
     this.mark,
   });
 
@@ -27,14 +28,20 @@ final class GlazeLineDecoration {
   /// Optional override for the primary 1-based line number, on the right when
   /// `dualLineNumbers` is enabled.
   ///
-  /// A row without one shows its own number, unless `dualLineNumbers` is
-  /// enabled and [secondaryLineNumber] is given: a line removed by a diff has
-  /// a number in the old file only.
+  /// A row without one shows its own number, unless [usesRowNumber] is `false`,
+  /// or `dualLineNumbers` is enabled and [secondaryLineNumber] is given: a line
+  /// removed by a diff has a number in the old file only.
   final int? lineNumber;
 
   /// Optional secondary 1-based line number, shown on the left when
   /// `dualLineNumbers` is enabled.
   final int? secondaryLineNumber;
+
+  /// Whether a row without a [lineNumber] shows its own number, counted from 1.
+  ///
+  /// `false` leaves the place empty, as in the header rows of a diff, where the
+  /// number would read as one of the file.
+  final bool usesRowNumber;
 
   /// Optional diff marker glyph (`'+'` or `'−'`) shown when `showDiffMarks` is
   /// enabled.
@@ -48,6 +55,7 @@ final class GlazeLineDecoration {
           other.gutterBackgroundColor == gutterBackgroundColor &&
           other.lineNumber == lineNumber &&
           other.secondaryLineNumber == secondaryLineNumber &&
+          other.usesRowNumber == usesRowNumber &&
           other.mark == mark;
 
   @override
@@ -56,6 +64,7 @@ final class GlazeLineDecoration {
     gutterBackgroundColor,
     lineNumber,
     secondaryLineNumber,
+    usesRowNumber,
     mark,
   );
 }

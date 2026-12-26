@@ -8,8 +8,12 @@
 - `GlazeThemeAnsi.toAnsiStyles` exports a `GlazeThemeData` as TrueColor
   ANSI SGR styles for `package:glaze/ansi.dart`.
 - `GlazeCodeBlock` accepts `maxHeight` and `virtualizeThreshold` to bound
-  tall blocks, scroll vertically, and virtualize rows, and both
-  `GlazeCodeBlock` and `GlazeCodeView` pan sideways by touch.
+  tall blocks, scroll vertically, and virtualize rows.
+- `GlazeCodeView` scrolls sideways by touch, by a trackpad, and by Shift with
+  the wheel.
+- `GlazeLineDecoration.usesRowNumber` leaves the number of a row out.
+- Fix for 0.2.0: a `GlazeCodeView` of short lines does not scroll sideways past
+  them.
 
 ## 0.2.0
 

@@ -486,7 +486,6 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
       style: _style,
       scaler: _scaler,
       textOf: document.readLine,
-      minColumns: 0,
     );
     // The caret needs room behind the last character.
     return (width * _widthScale + advance + 4).ceilToDouble();
