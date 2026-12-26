@@ -352,6 +352,29 @@ void main() {
   });
 
   group('LanguageRegistry', () {
+    test('empty and of build immutable minimal registries', () {
+      expect(LanguageRegistry.empty.all, [Language.plain]);
+      expect(
+        () => LanguageRegistry.empty.register(
+          const Language(name: 'x', lexer: _DemoBlockLexer()),
+        ),
+        throwsStateError,
+      );
+      const demo = Language(
+        name: 'demo',
+        aliases: ['dm'],
+        extensions: ['dm'],
+        lexer: _DemoBlockLexer(),
+      );
+      final minimal = LanguageRegistry.of(const [demo]);
+      expect(minimal.all, [Language.plain, demo]);
+      expect(minimal.byName('dm'), same(demo));
+      expect(minimal.byFile('a.dm'), same(demo));
+      expect(minimal.byName('dart'), isNull);
+      expect(() => minimal.register(demo), throwsStateError);
+      expect(minimal.fork().byName('dm'), same(demo));
+    });
+
     test('supports fork, prefix, extension, scanner range, and shebang', () {
       const custom = Language(
         name: 'demo',

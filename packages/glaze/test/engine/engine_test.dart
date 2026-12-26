@@ -160,14 +160,11 @@ void main() {
     });
 
     test('a short source keeps no more than its tokens take', () {
-      // the first token buffer starts at 1 KB and the second is made when the
-      // first is full, so a view of many small snippets stays small
-      final h = Highlighter(
-        dartLanguage,
-        SourceDocument.fromString('final x = 1;'),
-        cachedLines: 64,
-      )..lineTokens(0);
-      expect(h.retainedBytes, lessThan(4096));
+      // the token buffer starts at 1 KB and the slot table at 16 slots, so a
+      // view of many small snippets stays small even with default cachedLines
+      final h = Highlighter.fromString(dartLanguage, 'final x = 1;')
+        ..lineTokens(0);
+      expect(h.retainedBytes, lessThan(2500));
     });
 
     test('tokens stay as they are when their buffer grows and rotates', () {

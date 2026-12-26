@@ -45,13 +45,15 @@ final class Highlighter {
   }) : _lines = lines,
        registry = registry ?? LanguageRegistry.standard {
     final targetSets = cachedLines <= 4 ? 1 : (cachedLines + 3) ~/ 4;
-    var sets = 1;
-    while (sets < targetSets) {
-      sets *= 2;
+    var maxSets = 1;
+    while (maxSets < targetSets) {
+      maxSets *= 2;
     }
+    _maxSets = maxSets;
+    final sets = maxSets < _initialSets ? maxSets : _initialSets;
     final slots = sets * _ways;
     _setMask = sets - 1;
-    _slotLine = Int32List(slots)..fillRange(0, slots, -1);
+    _slotLine = Int32List(slots);
     _slotGen = Int32List(slots);
     _slotOffset = Int32List(slots);
     _slotCount = Int32List(slots);
@@ -105,6 +107,7 @@ final class Highlighter {
   static const _firstSlabWords = 256;
   static const int _maxSlabLine = _slabWords ~/ 4;
   static const _ways = 4;
+  static const _initialSets = 4;
   static const _noLine = 0x3FFFFFFF;
   static const _maxGeneration = 0x3FFFFFFE;
   static const _emptyGen = -1;
@@ -151,16 +154,18 @@ final class Highlighter {
   var _generation = 1;
   var _warmGen = 0;
 
-  // 4-way set-associative flat Clock cache over packed line slices.
-  late final int _setMask;
-  late final Int32List _slotLine;
-  late final Int32List _slotGen;
-  late final Int32List _slotOffset;
-  late final Int32List _slotCount;
-  late final Int32List _slotStartState;
-  late final Int32List _slotEndState;
-  late final Uint8List _slotRef;
-  late final Uint8List _setHand;
+  // 4-way set-associative flat Clock cache over packed line slices, starting
+  // at 16 slots and doubling up to [_maxSets] only when a set fills.
+  late final int _maxSets;
+  late int _setMask;
+  late Int32List _slotLine;
+  late Int32List _slotGen;
+  late Int32List _slotOffset;
+  late Int32List _slotCount;
+  late Int32List _slotStartState;
+  late Int32List _slotEndState;
+  late Uint8List _slotRef;
+  late Uint8List _setHand;
   Map<int, Uint32List>? _oversize;
 
   // Incremental cursor for sequential reads.
@@ -297,7 +302,8 @@ final class Highlighter {
   /// allocating a [LineTokens] wrapper.
   int lineTokenCount(int index) {
     RangeError.checkValidIndex(index, this, 'index', lineCount);
-    return _slotCount[_ensureSlot(index)];
+    final slot = _ensureSlot(index);
+    return _slotCount[slot];
   }
 
   /// Visits each token run on line [index] in ascending order without

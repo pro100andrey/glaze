@@ -18,14 +18,22 @@ import 'line_source.dart';
 /// directly in place with zero string allocations.
 final class SourceDocument implements LineSource {
   /// Indexes [text] with a [ClockLineCache] of [cacheLines] entries.
-  SourceDocument.fromString(
+  factory SourceDocument.fromString(
     String text, {
-    this.cacheLines = defaultCacheLines,
-  }) : _text = text,
-       _bytes = null,
-       _ascii = false,
-       _cache = ClockLineCache(cacheLines),
-       _starts = indexStringLines(text);
+    int cacheLines = defaultCacheLines,
+  }) {
+    final starts = indexStringLines(text);
+    return SourceDocument._string(text, starts, cacheLines);
+  }
+
+  SourceDocument._string(
+    String text,
+    this._starts,
+    this.cacheLines,
+  ) : _text = text,
+      _bytes = null,
+      _ascii = false,
+      _cache = ClockLineCache(_capCache(cacheLines, _starts.length - 1));
 
   /// Indexes UTF-8 [bytes] without copying them (invalid sequences decode to
   /// U+FFFD).
@@ -44,7 +52,12 @@ final class SourceDocument implements LineSource {
     this.cacheLines,
   ) : _text = null,
       _bytes = bytes,
-      _cache = ClockLineCache(cacheLines);
+      _cache = ClockLineCache(_capCache(cacheLines, _starts.length - 1));
+
+  static int _capCache(int requested, int lineCount) {
+    final minLines = lineCount < 1 ? 1 : lineCount;
+    return requested < minLines ? requested : minLines;
+  }
 
   /// Default number of materialized line strings held in the Clock cache.
   static const defaultCacheLines = 1024;

@@ -33,6 +33,20 @@ void main() {
       expect(cache.get(1), isNull);
     });
 
+    test('allocates lazily and grows up to capacity', () {
+      final cache = ClockLineCache(64);
+      expect(cache.capacity, 64);
+      expect(cache.retainedBytes, 0);
+      expect(cache.get(0), isNull);
+      for (var i = 0; i < 40; i++) {
+        cache.put(i, 'line$i');
+      }
+      for (var i = 0; i < 40; i++) {
+        expect(cache.get(i), 'line$i');
+      }
+      expect(cache.retainedBytes, greaterThan(0));
+    });
+
     test('invalidateEdit preserves untouched lines across edits', () {
       final cache = ClockLineCache(16)
         ..put(0, 'l0')

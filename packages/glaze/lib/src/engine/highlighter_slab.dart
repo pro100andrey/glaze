@@ -12,13 +12,15 @@ extension _HighlighterSlab on Highlighter {
     if (line >= _unverifiedFrom) {
       return -1;
     }
+    final slotLine = _slotLine;
+    final slotGen = _slotGen;
     final base = _setOf(line) * Highlighter._ways;
     for (var w = 0; w < Highlighter._ways; w++) {
       final slot = base + w;
-      if (_slotLine[slot] != line) {
+      if (slotLine[slot] != line) {
         continue;
       }
-      final gen = _slotGen[slot];
+      final gen = slotGen[slot];
       if (gen == Highlighter._emptyGen ||
           (gen == Highlighter._oversizeGen && _oversize?[line] != null) ||
           gen == _generation ||
@@ -42,35 +44,38 @@ extension _HighlighterSlab on Highlighter {
   }
 
   int _lookupSlotIndex(int line) {
+    final slotLine = _slotLine;
+    final slotGen = _slotGen;
+    final slotRef = _slotRef;
     final base = _setOf(line) * Highlighter._ways;
     for (var w = 0; w < Highlighter._ways; w++) {
       final slot = base + w;
-      if (_slotLine[slot] != line) {
+      if (slotLine[slot] != line) {
         continue;
       }
-      final gen = _slotGen[slot];
+      final gen = slotGen[slot];
       if (gen == Highlighter._emptyGen) {
-        _slotRef[slot] = 1;
+        slotRef[slot] = 1;
         return slot;
       }
       if (gen == Highlighter._oversizeGen) {
         final arr = _oversize?[line];
         if (arr == null) {
-          _slotLine[slot] = -1;
-          _slotGen[slot] = 0;
+          slotLine[slot] = -1;
+          slotGen[slot] = 0;
           return -1;
         }
-        _slotRef[slot] = 1;
+        slotRef[slot] = 1;
         return slot;
       }
       if (gen == _generation) {
-        _slotRef[slot] = 1;
+        slotRef[slot] = 1;
         return slot;
       }
       if (gen == _warmGen && _warmGen > 0) {
         final oldOffset = _slotOffset[slot];
         final count = _slotCount[slot];
-        _slotRef[slot] = 1;
+        slotRef[slot] = 1;
         if (_activeTop + count <= _activeSlab.length) {
           final newOffset = _activeTop;
           final active = _activeSlab;
@@ -83,15 +88,15 @@ extension _HighlighterSlab on Highlighter {
             active.setRange(newOffset, newOffset + count, warm, oldOffset);
           }
           _activeTop = newOffset + count;
-          _slotGen[slot] = _generation;
+          slotGen[slot] = _generation;
           _slotOffset[slot] = newOffset;
         }
         return slot;
       }
       // Stale generation from a prior slab rotation.
-      _slotLine[slot] = -1;
-      _slotGen[slot] = 0;
-      _slotRef[slot] = 0;
+      slotLine[slot] = -1;
+      slotGen[slot] = 0;
+      slotRef[slot] = 0;
     }
     return -1;
   }
@@ -163,12 +168,14 @@ extension _HighlighterSlab on Highlighter {
   }
 
   int _claimSlot(int line) {
-    final set = _setOf(line);
-    final base = set * Highlighter._ways;
+    var set = _setOf(line);
+    var base = set * Highlighter._ways;
+    var slotLine = _slotLine;
+    var slotGen = _slotGen;
     for (var w = 0; w < Highlighter._ways; w++) {
       final slot = base + w;
-      if (_slotLine[slot] == line) {
-        if (_slotGen[slot] == Highlighter._oversizeGen) {
+      if (slotLine[slot] == line) {
+        if (slotGen[slot] == Highlighter._oversizeGen) {
           _oversize?.remove(line);
         }
         return slot;
@@ -176,25 +183,97 @@ extension _HighlighterSlab on Highlighter {
     }
     for (var w = 0; w < Highlighter._ways; w++) {
       final slot = base + w;
-      final existing = _slotLine[slot];
-      final gen = _slotGen[slot];
+      final existing = slotLine[slot];
+      final gen = slotGen[slot];
       if (existing == -1 || (gen > 0 && !_isLiveSlabGen(gen))) {
         return slot;
       }
     }
+    if (_setMask + 1 < _maxSets) {
+      _growSlots();
+      set = _setOf(line);
+      base = set * Highlighter._ways;
+      slotLine = _slotLine;
+      slotGen = _slotGen;
+      for (var w = 0; w < Highlighter._ways; w++) {
+        final slot = base + w;
+        if (slotLine[slot] == -1) {
+          return slot;
+        }
+      }
+    }
+    final slotRef = _slotRef;
     var hand = _setHand[set];
     while (true) {
       final slot = base + hand;
-      if (_slotRef[slot] == 0) {
-        if (_slotGen[slot] == Highlighter._oversizeGen) {
-          _oversize?.remove(_slotLine[slot]);
+      if (slotRef[slot] == 0) {
+        if (slotGen[slot] == Highlighter._oversizeGen) {
+          _oversize?.remove(slotLine[slot]);
         }
         _setHand[set] = (hand + 1) & (Highlighter._ways - 1);
         return slot;
       }
-      _slotRef[slot] = 0;
+      slotRef[slot] = 0;
       hand = (hand + 1) & (Highlighter._ways - 1);
     }
+  }
+
+  /// Doubles the 4-way slot table up to [_maxSets], preserving live entries.
+  @pragma('vm:never-inline')
+  void _growSlots() {
+    final oldLine = _slotLine;
+    final oldGen = _slotGen;
+    final oldOffset = _slotOffset;
+    final oldCount = _slotCount;
+    final oldStartState = _slotStartState;
+    final oldEndState = _slotEndState;
+    final oldRef = _slotRef;
+    final currentSets = _setMask + 1;
+    final nextSets = currentSets * 2 < _maxSets ? currentSets * 2 : _maxSets;
+    final nextMask = nextSets - 1;
+    final slots = nextSets * Highlighter._ways;
+    final nextLine = Int32List(slots)..fillRange(0, slots, -1);
+    final nextGen = Int32List(slots);
+    final nextOffset = Int32List(slots);
+    final nextCount = Int32List(slots);
+    final nextStartState = Int32List(slots);
+    final nextEndState = Int32List(slots);
+    final nextRef = Uint8List(slots);
+    for (var i = 0; i < oldLine.length; i++) {
+      final line = oldLine[i];
+      if (line < 0) {
+        continue;
+      }
+      final gen = oldGen[i];
+      if (gen > 0 && !_isLiveSlabGen(gen)) {
+        continue;
+      }
+      final base =
+          ((((line & 0xFFFFFF) * 2654435) & 0x3FFFFFFF) & nextMask) *
+          Highlighter._ways;
+      for (var w = 0; w < Highlighter._ways; w++) {
+        final slot = base + w;
+        if (nextLine[slot] == -1) {
+          nextLine[slot] = line;
+          nextGen[slot] = gen;
+          nextOffset[slot] = oldOffset[i];
+          nextCount[slot] = oldCount[i];
+          nextStartState[slot] = oldStartState[i];
+          nextEndState[slot] = oldEndState[i];
+          nextRef[slot] = oldRef[i];
+          break;
+        }
+      }
+    }
+    _setMask = nextMask;
+    _slotLine = nextLine;
+    _slotGen = nextGen;
+    _slotOffset = nextOffset;
+    _slotCount = nextCount;
+    _slotStartState = nextStartState;
+    _slotEndState = nextEndState;
+    _slotRef = nextRef;
+    _setHand = Uint8List(nextSets);
   }
 
   /// Replaces the active slab by one of at least [words] words, its tokens at

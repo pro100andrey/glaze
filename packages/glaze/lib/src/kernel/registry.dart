@@ -14,14 +14,28 @@ import 'word_table.dart';
 final class LanguageRegistry {
   LanguageRegistry._(this._mutable);
 
-  factory LanguageRegistry._buildStandard() {
+  factory LanguageRegistry._buildStandard() => LanguageRegistry._buildOf(
+    _standardLanguages,
+  );
+
+  factory LanguageRegistry._buildOf(Iterable<Language> languages) {
     final registry = LanguageRegistry._(true).._register(Language.plain);
-    for (final language in _standardLanguages) {
+    for (final language in languages) {
       registry._register(language);
     }
     registry._mutable = false;
     return registry;
   }
+
+  /// Creates an immutable registry containing [Language.plain] and [languages].
+  ///
+  /// Passing only the languages an application needs lets Dart tree-shake the
+  /// remaining built-in lexers. Call [fork] to obtain a mutable copy.
+  factory LanguageRegistry.of(Iterable<Language> languages) =
+      LanguageRegistry._buildOf;
+
+  /// Immutable minimal registry containing only [Language.plain].
+  static final empty = LanguageRegistry._buildOf(const []);
 
   /// Immutable standard registry containing [Language.plain] (and built-in
   /// languages registered via [setDefaultLanguages]).
