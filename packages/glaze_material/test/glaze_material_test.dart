@@ -225,6 +225,30 @@ void main() {
       }),
     );
 
+    testWidgets('selects in the scope that the app set, above or below', (
+      tester,
+    ) async {
+      Widget own(Widget child) => GlazeSelectionScope(
+        builder: (context, child) =>
+            KeyedSubtree(key: const ValueKey('own'), child: child),
+        child: child,
+      );
+      Widget nested(Widget child) => Theme(
+        data: _with(GlazeThemes.sepia),
+        child: GlazeMaterial(child: child),
+      );
+      const view = GlazeCodeView(code: _code);
+      for (final home in [own(nested(view)), nested(own(view))]) {
+        await tester.pumpWidget(bridged(home));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('own')), findsOneWidget);
+        expect(find.byType(SelectionArea), findsNothing);
+      }
+      await tester.pumpWidget(bridged(nested(view)));
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectionArea), findsOneWidget);
+    });
+
     testWidgets('shows its code without an Overlay or localizations', (
       tester,
     ) async {

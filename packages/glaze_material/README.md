@@ -44,8 +44,9 @@ void main() => runApp(
 ```
 
 Without a `GlazeThemeExtension` the code is light or dark like the `ThemeData`. A
-`GlazeTheme` that you set wins over both. A part of the app with a `Theme` of its
-own needs its own `GlazeMaterial` to follow it.
+`GlazeTheme` that you set wins over both, and a `GlazeSelectionScope` that you
+set keeps its own menu. A part of the app with a `Theme` of its own needs its own
+`GlazeMaterial` to follow it.
 
 An app of `package:flutter/material.dart` does not need this package: see
 [With Material, and without][without].

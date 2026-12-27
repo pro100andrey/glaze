@@ -17,8 +17,9 @@ import 'glaze_theme_extension.dart';
 /// )
 /// ```
 ///
-/// Under a [Theme] of its own, a part of the app needs a [GlazeMaterial] of its
-/// own to follow it.
+/// A [GlazeTheme] or a [GlazeSelectionScope] that the app sets above it stays
+/// in force. Under a [Theme] of its own, a part of the app needs a
+/// [GlazeMaterial] of its own to follow it.
 class GlazeMaterial extends StatelessWidget {
   /// Creates a bridge for [child].
   const GlazeMaterial({required this.child, super.key});
@@ -72,13 +73,21 @@ class GlazeMaterial extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => GlazeTheme(
-    data: themeOf(context),
-    child: _Bridge(
-      appTheme: _appTheme(context),
-      child: GlazeSelectionScope(builder: _region, child: child),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<GlazeSelectionScope>();
+    return GlazeTheme(
+      data: themeOf(context),
+      child: _Bridge(
+        appTheme: _appTheme(context),
+        child: GlazeSelectionScope(
+          // That of the app, or of an outer GlazeMaterial, which is _region.
+          builder: scope?.builder ?? _region,
+          child: child,
+        ),
+      ),
+    );
+  }
 }
 
 /// Marks the [GlazeTheme] right above it as made by a [GlazeMaterial], so that

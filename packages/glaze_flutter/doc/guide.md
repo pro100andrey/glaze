@@ -91,6 +91,9 @@ Widget editor(GlazeEditingController controller) => Shortcuts(
 );
 ```
 
+`findGlazeBrackets` finds the pair at a position of a `Highlighter`, within
+2,000 lines.
+
 ## A code field of another library
 
 `GlazeCodeFieldShell` is the whole editor but for the text field, which you
@@ -142,9 +145,6 @@ Widget editor(GlazeEditingController controller) => GlazeCodeFieldShell(
 `scrollbarBuilder` replaces the two scrollbars, which are plain ones otherwise.
 `shortcuts` replaces the keys; start from `GlazeCodeFieldShell.defaultShortcuts`
 to change a few. Without Tab among them, Tab moves the focus.
-
-`findGlazeBrackets` finds the pair at a position of a `Highlighter`, within
-2,000 lines.
 
 ## Tapping a token
 
