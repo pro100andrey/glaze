@@ -678,6 +678,10 @@ final class _TypstLexer extends Lexer {
     final ticks = end - s.pos;
     if (ticks < 3) {
       s.emitLength(TokenKind.markupCode, ticks);
+      if (ticks == 2) {
+        // Empty raw text, not an opening fence.
+        return frame;
+      }
       return _rawBody(s, s.states.node(_raw, flags: ticks, parent: frame));
     }
     final nameStart = s.skipBlanks(end);

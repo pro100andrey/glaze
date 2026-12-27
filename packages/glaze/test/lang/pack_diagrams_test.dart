@@ -314,6 +314,28 @@ end
       );
     });
 
+    test('reads a multi-line note about a quoted name', () {
+      const notes = '''
+note over "Some Name", Bob
+class text
+end note
+note "short" as N1
+class A
+note left of "Some Name" : one line
+class B
+''';
+      final snap = plantumlLanguage.highlight(notes);
+      List<TokenKind> kinds(int line) => [
+        for (final run in snap.runsOf(line))
+          if (run.kind != TokenKind.plain) run.kind,
+      ];
+      expect(kinds(1), [TokenKind.string]);
+      expect(kinds(2).toSet(), {TokenKind.keyword});
+      expect(kinds(4).first, TokenKind.keyword);
+      expect(kinds(6).first, TokenKind.keyword);
+      expect(_checkInvariants(plantumlLanguage, notes), isNull);
+    });
+
     test('keeps apostrophes inside notes without starting comments', () {
       const notes = '''
 @startuml
@@ -349,6 +371,20 @@ Inline $a_1 + \alpha$ math.
 final x = 1;
 ```
 ''';
+
+    test('ends an empty raw text of Typst at its second backtick', () {
+      const source = 'a `` b\n= Heading\n#f(``, 1)\n= Next\n';
+      final snap = typstLanguage.highlight(source);
+      for (final (line, start) in [(0, 2), (2, 3)]) {
+        final code = snap
+            .runsOf(line)
+            .singleWhere((run) => run.kind == TokenKind.markupCode);
+        expect((code.start, code.end), (start, start + 2));
+      }
+      expect(snap.runsOf(1).first.kind, TokenKind.markupHeading);
+      expect(snap.runsOf(3).first.kind, TokenKind.markupHeading);
+      expect(_checkInvariants(typstLanguage, source), isNull);
+    });
 
     test('highlights Typst headings, math, code, and raw fences', () {
       expect(_checkInvariants(typstLanguage, sample), isNull);

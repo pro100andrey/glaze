@@ -205,6 +205,27 @@ kernel void add(device const float4* a [[buffer(0)]],
 }
 ''';
 
+    test('closes a multi-line raw KDL string at three quotes only', () {
+      const kdl = 'a #"""\nsay "hi"# or ""# now\n""""# 1\nb ##"x"# y"## 2\n';
+      expect(_marked(kdlLanguage, kdl, 1), ['string:say "hi"# or ""# now']);
+      expect(_marked(kdlLanguage, kdl, 2), ['string:""""#', 'number:1']);
+      expect(_marked(kdlLanguage, kdl, 3), [
+        'tag:b',
+        'string:##"x"# y"##',
+        'number:2',
+      ]);
+      expect(_marked(kdlLanguage, 'a r"x" 1 #""# 2 r#"""# 3'), [
+        'tag:a',
+        'string:r"x"',
+        'number:1',
+        'string:#""#',
+        'number:2',
+        'string:r#"""#',
+        'number:3',
+      ]);
+      expect(_checkInvariants(kdlLanguage, kdl), isNull);
+    });
+
     test('keeps an escaped quote inside a raw Starlark string', () {
       expect(_marked(starlarkLanguage, r'x = r"a\"b" + y'), [
         'key:x',
@@ -269,6 +290,23 @@ kernel void add(device const float4* a [[buffer(0)]],
       expect(
         _kinds(handlebarsLanguage, '  {{@index}}')['@index'],
         TokenKind.variable,
+      );
+    });
+
+    test('closes a Jinja expression behind its nested dicts', () {
+      // Where the marks of an expression begin.
+      List<int> marks(String source, [int line = 0]) => [
+        for (final run in jinjaLanguage.highlight(source).runsOf(line))
+          if (run.kind == TokenKind.interpolation) run.start,
+      ];
+      expect(marks('{{ {"a": {"b": 1}} }}<p>'), [0, 19]);
+      expect(marks('{{ {"a": {"b": 1}}}}<p>{{ x }}'), [0, 18, 23, 28]);
+      expect(marks('{{ f({\n"a": {"b": 1}}) }}', 1), [16]);
+      // A brace left open does not take the rest of the file.
+      expect(marks('{{ { }}<p>{{ x }}'), [0, 5, 10, 15]);
+      expect(
+        _checkInvariants(jinjaLanguage, '{{ {\n"a": {"b": 1}} }}\n<p>}}</p>'),
+        isNull,
       );
     });
 

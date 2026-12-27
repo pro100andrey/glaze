@@ -152,7 +152,7 @@ final class _PlantUmlLexer extends Lexer {
     var expectActor = false;
     var firstToken = true;
     var sawNoteStart = false;
-    var sawColonOrQuote = false;
+    var sawColon = false;
     while (!s.atEnd) {
       if (frame != null) {
         if (frame.mode == _comment) {
@@ -184,7 +184,6 @@ final class _PlantUmlLexer extends Lexer {
       } else if (c == chDoubleQuote) {
         s.emitLength(TokenKind.string, 1);
         frame = _stringBody(s, s.states.node(_string));
-        sawColonOrQuote = true;
         firstToken = false;
       } else if (c == chHash) {
         final end = s.scanIdentifier(s.pos + 1);
@@ -197,7 +196,7 @@ final class _PlantUmlLexer extends Lexer {
         s.emitLength(TokenKind.punctuation, 1);
         frame = _emitProseTail(s, null);
         expectActor = false;
-        sawColonOrQuote = true;
+        sawColon = true;
         firstToken = false;
       } else if (c == chLess && s.peek(1) == chLess) {
         final close = s.indexFrom('>>', s.pos + 2);
@@ -237,7 +236,9 @@ final class _PlantUmlLexer extends Lexer {
         final end = s.scanWord();
         final tag = s.lookupLastWord(_words, start, end);
         if (firstToken && _isNoteKeyword(s, start, end)) {
-          sawNoteStart = true;
+          // `note "text" as N` is whole; a quote further on is a name.
+          final after = s.skipBlanks(end);
+          sawNoteStart = after >= s.length || s.unitAt(after) != chDoubleQuote;
         }
         firstToken = false;
         if (s.unitAt(start) == 0x6F &&
@@ -271,7 +272,7 @@ final class _PlantUmlLexer extends Lexer {
         firstToken = false;
       }
     }
-    if (frame == null && sawNoteStart && !sawColonOrQuote) {
+    if (frame == null && sawNoteStart && !sawColon) {
       frame = s.states.node(_note);
     }
     return s.states.idOf(frame);

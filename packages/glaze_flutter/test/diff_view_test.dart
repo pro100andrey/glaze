@@ -3,6 +3,8 @@ import 'package:glaze/diff.dart';
 import 'package:glaze_flutter/glaze_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support.dart';
+
 void main() {
   testWidgets('GlazeCodeView.diff renders dual numbers, marks, and syntax', (
     tester,
@@ -132,4 +134,35 @@ void main() {
       );
     });
   }
+
+  testWidgets('a changed bracket counts once in the bracket colors', (
+    tester,
+  ) async {
+    const brackets = GlazeBracketPalette.dark;
+    final palette = brackets.colors;
+    final theme = GlazeThemes.githubDark.copyWith(rainbowBrackets: brackets);
+    final diff = UnifiedDiff.parse(
+      '--- a/a.dart\n+++ b/a.dart\n@@ -1,3 +1,3 @@\n'
+      '-void a() {\n+void b() {\n   f[0];\n }\n'
+      '@@ -9,2 +9,2 @@\n   g[0];\n }\n',
+    );
+    await tester.pumpWidget(app(GlazeCodeView.diff(diff, theme: theme)));
+    await tester.pumpAndSettle();
+    expect(colorOf(tester, 'void a() {', '{'), palette[0]);
+    expect(colorOf(tester, 'void b() {', '{'), palette[0]);
+    expect(colorOf(tester, '  f[0];', '['), palette[1]);
+    // The second hunk does not know what is open above it.
+    expect(colorOf(tester, '  g[0];', '['), palette[0]);
+    for (final row in tester.widgetList<GlazeLine>(find.byType(GlazeLine))) {
+      if (row.span.toPlainText() == '}') {
+        row.span.visitChildren((span) {
+          expect(
+            span.style?.color,
+            isNot(brackets.unmatchedColor),
+          );
+          return true;
+        });
+      }
+    }
+  });
 }

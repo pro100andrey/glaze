@@ -41,7 +41,8 @@ const handlebarsLanguage = Language(
 
 const _html = 1; // inner: htmlLanguage guest state
 const _jinjaComment = 2; // inner: saved HTML state
-const _jinjaTag = 3; // flags: 1 for `{%`, 2 for `{{`; inner: saved HTML state
+// flags: 1 for `{%`, 2 for `{{` | open braces << 2; inner: saved HTML state
+const _jinjaTag = 3;
 const _hbsBlockComment = 4; // inner: saved HTML state
 const _hbsComment = 5; // inner: saved HTML state
 const _hbsExpr = 6; // flags: 1 for `{{{`, 0 for `{{`; inner: saved HTML state
@@ -185,7 +186,9 @@ final class _JinjaLexer extends Lexer {
   }
 
   static LexStateNode? _lexJinjaTag(TokenScanner s, LexStateNode frame) {
-    final isExpr = frame.flags == 2;
+    final isExpr = (frame.flags & 3) == 2;
+    // Dict braces open in `{{ ... }}`, where `}}` may close two of them.
+    var braces = frame.flags >> 2;
     final closeChar = isExpr ? chCloseBrace : chPercent;
     var afterPipe = false;
     var rawKind = 0;
@@ -202,6 +205,21 @@ final class _JinjaLexer extends Lexer {
           return s.states.node(_jinjaRaw, flags: rawKind, inner: frame.inner);
         }
         return _htmlState(s, frame.inner);
+      } else if (isExpr && c == chOpenBrace) {
+        s.emitLength(TokenKind.punctuation, 1);
+        if (braces < StateTable.maxDepth) {
+          braces++;
+        }
+        afterPipe = false;
+      } else if (c == chCloseBrace &&
+          braces > 0 &&
+          // A last `}}` ends the expression even with a brace left open.
+          (braces > 1 ||
+              s.peek(1) != chCloseBrace ||
+              s.peek(2) == chCloseBrace)) {
+        s.emitLength(TokenKind.punctuation, 1);
+        braces--;
+        afterPipe = false;
       } else if (c == closeChar && s.peek(1) == chCloseBrace) {
         s.emitLength(TokenKind.interpolation, 2);
         if (!isExpr && !otherTokens && rawKind != 0) {
@@ -259,7 +277,7 @@ final class _JinjaLexer extends Lexer {
         otherTokens = true;
       }
     }
-    return frame;
+    return isExpr ? frame.withFlags(braces << 2 | 2) : frame;
   }
 
   static LexStateNode? _lexJinjaRaw(TokenScanner s, LexStateNode frame) {

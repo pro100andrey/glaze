@@ -27,7 +27,7 @@ const kdlLanguage = Language(
 
 const _comment = 1; // flags: nesting depth
 const _string = 2; // flags: 1 for triple-quoted `"""..."""`
-const _rawString = 3; // flags: hash count (0..65535)
+const _rawString = 3; // flags: hash count (0..65535) << 1 | 1 for `#"""`
 
 final _hashConstants = WordSet.split('true false null inf -inf nan');
 final _bareConstants = WordSet.split('true false null');
@@ -71,16 +71,9 @@ final class _KdlLexer extends Lexer {
       } else if (c == chHash) {
         final hashes = s.scanRunOf(chHash) - s.pos;
         if (s.peek(hashes) == chDoubleQuote) {
-          final openLen =
-              hashes + (s.startsWithAt('"""', s.pos + hashes) ? 3 : 1);
-          s.emitLength(TokenKind.string, openLen);
-          frame = _rawStringBody(
-            s,
-            s.states.node(
-              _rawString,
-              flags: hashes > 0xFFFF ? 0xFFFF : hashes,
-            ),
-          );
+          final triple = s.startsWithAt('"""', s.pos + hashes);
+          s.emitLength(TokenKind.string, hashes + (triple ? 3 : 1));
+          frame = _rawStringBody(s, _rawFrame(s, hashes, triple: triple));
           expectNode = false;
         } else if (hashes == 1) {
           final end = _scanKdlWord(s, s.pos + 1);
@@ -99,13 +92,7 @@ final class _KdlLexer extends Lexer {
         final hashes = s.scanRunOf(chHash, s.pos + 1) - (s.pos + 1);
         if (s.unitAt(s.pos + 1 + hashes) == chDoubleQuote) {
           s.emitLength(TokenKind.string, 2 + hashes);
-          frame = _rawStringBody(
-            s,
-            s.states.node(
-              _rawString,
-              flags: hashes > 0xFFFF ? 0xFFFF : hashes,
-            ),
-          );
+          frame = _rawStringBody(s, _rawFrame(s, hashes, triple: false));
           expectNode = false;
         } else {
           final end = _scanKdlWord(s, s.pos);
@@ -244,22 +231,37 @@ final class _KdlLexer extends Lexer {
     return frame;
   }
 
+  static LexStateNode _rawFrame(
+    TokenScanner s,
+    int hashes, {
+    required bool triple,
+  }) => s.states.node(
+    _rawString,
+    flags: (hashes > 0xFFFF ? 0xFFFF : hashes) << 1 | (triple ? 1 : 0),
+  );
+
   static LexStateNode? _rawStringBody(TokenScanner s, LexStateNode frame) {
-    final hashes = frame.flags;
-    final len = s.length;
-    while (!s.atEnd) {
-      final at = s.indexOfChar(chDoubleQuote);
+    final quotes = (frame.flags & 1) != 0 ? 3 : 1;
+    final hashes = frame.flags >> 1;
+    var from = s.pos;
+    while (from < s.length) {
+      final at = s.indexOfChar(chDoubleQuote, from);
       if (at < 0) {
-        s.emitRest(TokenKind.string);
-        return frame;
+        break;
       }
-      final closeHashes = s.scanRunOf(chHash, at + 1) - (at + 1);
-      if (closeHashes >= hashes) {
-        s.emit(TokenKind.string, at + 1 + hashes);
+      if (hashes == 0) {
+        s.emit(TokenKind.string, at + 1);
         return null;
       }
-      s.emit(TokenKind.string, at + 1 < len ? at + 1 : len);
+      final quotesEnd = s.scanRunOf(chDoubleQuote, at);
+      if (quotesEnd - at >= quotes &&
+          s.scanRunOf(chHash, quotesEnd) - quotesEnd >= hashes) {
+        s.emit(TokenKind.string, quotesEnd + hashes);
+        return null;
+      }
+      from = quotesEnd;
     }
+    s.emitRest(TokenKind.string);
     return frame;
   }
 }

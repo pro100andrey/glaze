@@ -16,6 +16,7 @@ import '../controller/glaze_stream_controller.dart';
 import '../diff/glaze_diff.dart';
 import '../internal/bracket_checkpoints.dart';
 import '../internal/catch_up.dart';
+import '../internal/diff_bracket_depths.dart';
 import '../internal/min_width.dart';
 import '../internal/text_metrics_cache.dart';
 import '../rendering/glaze_gutter.dart';
@@ -371,6 +372,8 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
   UnifiedDiff? _adapterDiff;
   GlazeThemeData? _adapterTheme;
   GlazeDiffAdapter? _adapter;
+  UnifiedDiff? _depthsDiff;
+  Int32List? _diffDepths;
 
   GlazeDiffAdapter? _diffAdapter(GlazeThemeData theme) {
     final diff = widget._diff;
@@ -386,6 +389,14 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
       _adapter = GlazeDiffAdapter.forTheme(diff, theme);
     }
     return _adapter;
+  }
+
+  Int32List _depthsOf(UnifiedDiff diff, GlazeSpanBuilder builder) {
+    if (!identical(_depthsDiff, diff)) {
+      _depthsDiff = diff;
+      _diffDepths = null;
+    }
+    return _diffDepths ??= diffBracketDepths(diff, builder);
   }
 
   @override
@@ -780,7 +791,11 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
     final bracketsEnabled =
         (widget.rainbowBrackets ?? theme.rainbowBrackets != null) &&
         theme.rainbowBrackets != null;
-    if (bracketsEnabled && lineCount > 0) {
+    final diff = widget._diff;
+    final diffDepths = bracketsEnabled && diff != null
+        ? _depthsOf(diff, builder)
+        : null;
+    if (bracketsEnabled && diffDepths == null && lineCount > 0) {
       if (_brackets.isFresh && lineCount > 64) {
         _brackets.advance(
           builder,
@@ -825,7 +840,20 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
 
       final TextSpan span;
       if (bracketsEnabled) {
-        if (_brackets.covers(index)) {
+        if (diffDepths != null) {
+          span = builder.buildHighlightedLine(
+            snap!,
+            index,
+            lineText: text,
+            baseStyle: theme.textStyle,
+            overlays: mergedOverlays,
+            bridgeSpaces: widget.bridgeSpaces,
+            rainbowBrackets: widget.rainbowBrackets,
+            initialBracketDepth: diffDepths[index],
+            // A diff does not show what a closing bracket may belong to.
+            allowUnmatchedBrackets: false,
+          );
+        } else if (_brackets.covers(index)) {
           final startDepth = _brackets.depthBefore(
             builder,
             index,
