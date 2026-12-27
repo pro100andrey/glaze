@@ -23,6 +23,12 @@ Future<void> main(List<String> args) async {
           alreadyServed: AlreadyServed.skip,
         ),
       ),
+      'publish-material': pubPublish(
+        const PubPackage(
+          'packages/glaze_material',
+          alreadyServed: AlreadyServed.skip,
+        ),
+      ),
     },
   );
 }

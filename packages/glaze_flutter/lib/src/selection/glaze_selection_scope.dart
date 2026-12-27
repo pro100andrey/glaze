@@ -23,7 +23,7 @@ typedef GlazeSelectionRegionBuilder = Widget Function(
 ///   child: child,
 /// )
 /// ```
-class GlazeSelectionScope extends InheritedWidget {
+class GlazeSelectionScope extends InheritedTheme {
   /// Creates a scope whose views select in what [builder] returns.
   const GlazeSelectionScope({
     required this.builder,
@@ -34,7 +34,8 @@ class GlazeSelectionScope extends InheritedWidget {
   /// Builds the region of a view, with the context of the view.
   ///
   /// The region has to contain the child it is given. Most of them need an
-  /// [Overlay] above; [plainRegion] does without.
+  /// [Overlay] above; [plainRegion] does without. A region of another type
+  /// than before starts the view anew, at its first line.
   final GlazeSelectionRegionBuilder builder;
 
   /// The builder of the nearest scope, or [plainRegion] without one.
@@ -58,4 +59,8 @@ class GlazeSelectionScope extends InheritedWidget {
   @override
   bool updateShouldNotify(GlazeSelectionScope oldWidget) =>
       builder != oldWidget.builder;
+
+  @override
+  Widget wrap(BuildContext context, Widget child) =>
+      GlazeSelectionScope(builder: builder, child: child);
 }

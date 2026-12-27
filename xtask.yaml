@@ -29,6 +29,9 @@ tasks:
       - packages/glaze_flutter/test
       - packages/glaze_flutter/benchmark
       - packages/glaze_flutter/example
+      - packages/glaze_material/lib
+      - packages/glaze_material/test
+      - packages/glaze_material/example
       - tool
 
   analyze:
@@ -49,6 +52,13 @@ tasks:
     gate: [check]
     needs: [get]
     in: packages/glaze_flutter
+    run: [flutter, test, --reporter=expanded]
+
+  test-material:
+    desc: run glaze_material widget test suite
+    gate: [check]
+    needs: [get]
+    in: packages/glaze_material
     run: [flutter, test, --reporter=expanded]
 
   codegen:
@@ -77,3 +87,9 @@ tasks:
     desc: publish packages/glaze_flutter to pub.dev using xtask_kit
     needs: [validate, format, analyze, test-flutter]
     do: publish-flutter
+
+  # After publish-flutter when both have a new version: it depends on it.
+  publish-material:
+    desc: publish packages/glaze_material to pub.dev using xtask_kit
+    needs: [validate, format, analyze, test-material]
+    do: publish-material

@@ -161,6 +161,31 @@ void main() {
     expect(find.byKey(const ValueKey('outer')), findsNothing);
   });
 
+  testWidgets('a dialog takes the scope of the widget that opened it', (
+    tester,
+  ) async {
+    late BuildContext page;
+    await tester.pumpWidget(
+      app(
+        GlazeSelectionScope(
+          builder: (context, child) => SelectionArea(child: child),
+          child: Builder(
+            builder: (context) {
+              page = context;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      ),
+    );
+    showDialog<void>(
+      context: page,
+      builder: (_) => const Dialog(child: GlazeCodeView(code: _code)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectionArea), findsOneWidget);
+  });
+
   testWidgets('swapping the selection controller moves its listeners', (
     tester,
   ) async {

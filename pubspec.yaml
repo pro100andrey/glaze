@@ -1,6 +1,7 @@
 name: glaze_workspace
 description: >-
-  Development pub workspace for glaze (pure Dart) and glaze_flutter.
+  Development pub workspace for glaze (pure Dart), glaze_flutter, and
+  glaze_material.
 publish_to: none
 
 environment:
@@ -9,6 +10,7 @@ environment:
 workspace:
   - packages/glaze
   - packages/glaze_flutter
+  - packages/glaze_material
 
 dev_dependencies:
   pro_lints: ^6.2.0

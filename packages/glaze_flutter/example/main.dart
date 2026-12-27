@@ -59,7 +59,13 @@ class _GlazeExampleAppState extends State<GlazeExampleApp> {
       theme: ThemeData(
         brightness: _dark ? Brightness.dark : Brightness.light,
       ),
-      builder: (context, child) => GlazeTheme(data: theme, child: child!),
+      builder: (context, child) => GlazeTheme(
+        data: theme,
+        child: GlazeSelectionScope(
+          builder: (context, child) => SelectionArea(child: child),
+          child: child!,
+        ),
+      ),
       home: Scaffold(
         appBar: AppBar(
           title: const Text('glaze_flutter demo'),

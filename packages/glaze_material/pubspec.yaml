@@ -1,0 +1,30 @@
+name: glaze_material
+description: >-
+  Material widgets for glaze_flutter: a code editor, a theme extension, and
+  the selection menu and handles of a code viewer.
+version: 0.4.0
+repository: https://github.com/pro100andrey/glaze/tree/main/packages/glaze_material
+issue_tracker: https://github.com/pro100andrey/glaze/issues
+topics:
+  - syntax-highlighting
+  - code
+  - editor
+  - material
+  - widget
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  glaze_flutter: ^0.3.0
+  material_ui: ^1.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  pro_lints: ^6.2.0

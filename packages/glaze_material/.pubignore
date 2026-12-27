@@ -1,0 +1,6 @@
+.dart_tool/
+benchmark/
+build/
+coverage/
+test/
+*.iml
