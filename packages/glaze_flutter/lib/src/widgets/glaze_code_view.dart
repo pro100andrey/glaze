@@ -1,5 +1,4 @@
-/// Virtualized code viewer widget built for 100,000+ line files using only
-/// `package:flutter/widgets.dart` (`RawScrollbar`, zero `material_ui` import).
+/// Virtualized code viewer widget built for 100,000+ line files.
 library;
 
 import 'dart:typed_data';
