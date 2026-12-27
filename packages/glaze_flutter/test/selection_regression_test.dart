@@ -44,7 +44,37 @@ void main() {
   );
 
   testWidgets(
-    'long press shows the toolbar and both handles',
+    'long press in the region of a scope shows its toolbar and handles',
+    (tester) async {
+      final selection = GlazeSelectionController(
+        lineCount: 0,
+        lineTextOf: (_) => '',
+      );
+      addTearDown(selection.dispose);
+      await tester.pumpWidget(
+        app(
+          GlazeSelectionScope(
+            builder: (context, child) => SelectionArea(child: child),
+            child: GlazeCodeView(code: _code, selectionController: selection),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.longPressAt(
+        tester.getTopLeft(find.byType(RichText).first) + const Offset(10, 8),
+      );
+      await tester.pumpAndSettle();
+
+      expect(selection.selectedText, 'hello');
+      expect(find.byType(AdaptiveTextSelectionToolbar), findsOneWidget);
+      // One leader for the toolbar and one for each handle.
+      expect(tester.layers.whereType<LeaderLayer>(), hasLength(3));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'long press without a scope selects, with no toolbar and no handles',
     (tester) async {
       final selection = GlazeSelectionController(
         lineCount: 0,
@@ -61,12 +91,75 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(selection.selectedText, 'hello');
-      expect(find.byType(AdaptiveTextSelectionToolbar), findsOneWidget);
-      // One leader for the toolbar and one for each handle.
-      expect(tester.layers.whereType<LeaderLayer>(), hasLength(3));
+      expect(find.byType(AdaptiveTextSelectionToolbar), findsNothing);
+      expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
+
+  testWidgets(
+    'a view in a WidgetsApp selects with the mouse and copies',
+    (tester) async {
+      final copied = mockClipboard(tester);
+      await tester.pumpWidget(
+        WidgetsApp(
+          color: const Color(0xFF000000),
+          pageRouteBuilder: <T>(settings, builder) => PageRouteBuilder<T>(
+            settings: settings,
+            pageBuilder: (context, _, _) => builder(context),
+          ),
+          home: const GlazeCodeView(code: _code),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectionArea), findsNothing);
+      await drag(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      expect(copied.single, startsWith('hello world\nse'));
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets('a view without an Overlay shows its code', (tester) async {
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: GlazeCodeView(code: _code),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectableRegion), findsNothing);
+    expect(paragraph(tester, 'hello world'), isNotNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a view follows the nearest scope and its builder', (
+    tester,
+  ) async {
+    const view = GlazeCodeView(code: _code);
+    Widget region(String name, Widget child) =>
+        KeyedSubtree(key: ValueKey(name), child: child);
+    Widget scoped(String name) => app(
+      GlazeSelectionScope(
+        builder: (context, child) => region('outer', child),
+        child: GlazeSelectionScope(
+          builder: (context, child) => region(name, child),
+          child: view,
+        ),
+      ),
+    );
+    await tester.pumpWidget(scoped('first'));
+    expect(find.byKey(const ValueKey('first')), findsOneWidget);
+    await tester.pumpWidget(scoped('second'));
+    expect(find.byKey(const ValueKey('first')), findsNothing);
+    expect(find.byKey(const ValueKey('second')), findsOneWidget);
+    expect(find.byKey(const ValueKey('outer')), findsNothing);
+  });
 
   testWidgets('swapping the selection controller moves its listeners', (
     tester,

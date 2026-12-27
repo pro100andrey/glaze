@@ -7,8 +7,6 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:glaze/diff.dart';
 import 'package:glaze/glaze.dart';
-import 'package:material_ui/material_ui.dart'
-    show MaterialLocalizations, SelectionArea;
 
 import '../controller/glaze_search_controller.dart';
 import '../controller/glaze_stream_controller.dart';
@@ -17,6 +15,7 @@ import '../internal/side_scroll.dart';
 import '../internal/text_metrics_cache.dart';
 import '../rendering/glaze_gutter.dart';
 import '../selection/glaze_selection_controller.dart';
+import '../selection/glaze_selection_scope.dart';
 import '../selection/glaze_virtual_selectable.dart';
 import '../span/language_spec.dart';
 import '../span/line_overlay.dart';
@@ -299,8 +298,9 @@ final class GlazeCodeView extends StatefulWidget {
   /// Whether long lines wrap instead of panning horizontally.
   final bool softWrap;
 
-  /// Whether to wrap the viewport in `SelectionArea` +
-  /// [GlazeVirtualSelectable].
+  /// Whether the code can be selected and copied.
+  ///
+  /// Handles and a menu come from the [GlazeSelectionScope] above the view.
   final bool selectable;
 
   /// Whether ASCII spaces between identical foreground-only tokens merge.
@@ -751,22 +751,7 @@ class _GlazeCodeViewState extends State<GlazeCodeView> {
         codeLeft: gutterWidth,
         child: scrollView,
       );
-      final hasMaterialLocalizations =
-          Localizations.maybeLocaleOf(context) != null &&
-          Localizations.of<MaterialLocalizations>(
-                context,
-                MaterialLocalizations,
-              ) !=
-              null;
-      final hasOverlay = Overlay.maybeOf(context) != null;
-      if (hasMaterialLocalizations) {
-        scrollView = SelectionArea(child: selectable);
-      } else if (hasOverlay) {
-        scrollView = SelectableRegion(
-          selectionControls: emptyTextSelectionControls,
-          child: selectable,
-        );
-      }
+      scrollView = GlazeSelectionScope.of(context)(context, selectable);
     }
 
     if (!widget.softWrap) {

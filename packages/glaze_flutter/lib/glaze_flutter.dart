@@ -21,6 +21,7 @@ export 'src/rendering/glaze_horizontal_shift.dart'
 export 'src/selection/glaze_selectable_line.dart'
     hide RenderGlazeSelectableLine;
 export 'src/selection/glaze_selection_controller.dart';
+export 'src/selection/glaze_selection_scope.dart';
 export 'src/selection/glaze_virtual_selectable.dart'
     hide RenderGlazeVirtualSelectable;
 export 'src/span/language_spec.dart';
