@@ -519,9 +519,16 @@ final class _TypstLexer extends Lexer {
         }
       } else if (c == chDollar) {
         s.emitLength(TokenKind.interpolation, 1);
-        final open = _mathBody(s, s.states.node(_math));
-        if (open != null) {
-          return s.states.node(_math, parent: frame);
+        LexStateNode? open = s.states.node(_math, parent: frame);
+        while (open != null && !identical(open, frame) && !s.atEnd) {
+          open = switch (open.mode) {
+            _comment => _commentBody(s, open),
+            _string => _stringBody(s, open),
+            _ => _mathBody(s, open),
+          };
+        }
+        if (!identical(open, frame)) {
+          return open;
         }
       } else if (c == chBacktick) {
         return _openRaw(s, frame);

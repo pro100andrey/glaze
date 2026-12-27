@@ -178,6 +178,46 @@ sequenceDiagram
       );
     });
 
+    test('closes a trapezoid node at either leaning side', () {
+      for (final (open, close) in [
+        ('[/', r'\]'),
+        (r'[\', '/]'),
+        ('[/', '/]'),
+        (r'[\', r'\]'),
+      ]) {
+        final source = 'A${open}Text$close --> B';
+        expect(_marked(mermaidLanguage, source), [
+          'punctuation:$open',
+          'string:Text',
+          'punctuation:$close',
+          'operator:-->',
+          'type:B',
+        ]);
+        expect(_checkInvariants(mermaidLanguage, source), isNull);
+      }
+    });
+
+    test('finds the cross arrow of a message without spaces', () {
+      expect(_marked(mermaidLanguage, 'Alice-xJohn: Hi'), [
+        'type:Alice',
+        'operator:-x',
+        'type:John',
+        'punctuation::',
+        'string:Hi',
+      ]);
+      // Hyphenated words stay whole.
+      for (final (source, word) in [
+        ('pre-xmas: 5', 'key:pre-xmas'),
+        ('x-axis "a"', 'keyword:x-axis'),
+      ]) {
+        expect(_marked(mermaidLanguage, source).first, word);
+      }
+      for (final source in ['a-xB --> c', 'a-xB:::c']) {
+        final marks = _marked(mermaidLanguage, source);
+        expect(marks, isNot(contains('operator:-x')));
+      }
+    });
+
     test('highlights flowchart, class, state, er, and gantt diagrams', () {
       const others = '''
 flowchart LR
@@ -314,6 +354,26 @@ end
       );
     });
 
+    test('reads floating and side by side notes of many lines', () {
+      for (final head in [
+        'floating note left',
+        '/ note over A',
+        ' / rnote left',
+      ]) {
+        final source = '$head\nit is "x\nend note\nclass B\n';
+        expect(_marked(plantumlLanguage, source, 1), ['string:it is "x']);
+        expect(_marked(plantumlLanguage, source, 2), [
+          'keyword:end',
+          'keyword:note',
+        ]);
+        expect(_marked(plantumlLanguage, source, 3).first, 'keyword:class');
+        expect(_checkInvariants(plantumlLanguage, source), isNull);
+      }
+      expect(_marked(plantumlLanguage, 'floating note "x" as N\nclass B', 1), [
+        'keyword:class',
+      ]);
+    });
+
     test('reads a multi-line note about a quoted name', () {
       const notes = '''
 note over "Some Name", Bob
@@ -371,6 +431,43 @@ Inline $a_1 + \alpha$ math.
 final x = 1;
 ```
 ''';
+
+    test('ends strings and comments inside the math of a statement', () {
+      const source = r'''
+#let f = $ "a" $
+= One
+#let x = $ /* c */ y $; #let y = $a$ + 1
+#let z = $ "a
+b" /* c
+*/ y $
+= Two
+''';
+      expect(_marked(typstLanguage, source), [
+        'punctuation:#',
+        'keyword:let',
+        'variable:f',
+        'operator:=',
+        r'interpolation:$',
+        'string:"a"',
+        r'interpolation:$',
+      ]);
+      expect(_marked(typstLanguage, source, 1), ['markupHeading:= One']);
+      expect(
+        _marked(typstLanguage, source, 2),
+        containsAllInOrder([
+          'comment:/* c */',
+          'variable:y',
+          r'interpolation:$',
+          'keyword:let',
+          r'interpolation:$',
+          'variable:a',
+          r'interpolation:$',
+          'number:1',
+        ]),
+      );
+      expect(_marked(typstLanguage, source, 6), ['markupHeading:= Two']);
+      expect(_checkInvariants(typstLanguage, source), isNull);
+    });
 
     test('ends an empty raw text of Typst at its second backtick', () {
       const source = 'a `` b\n= Heading\n#f(``, 1)\n= Next\n';

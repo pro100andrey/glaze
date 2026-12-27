@@ -144,4 +144,18 @@ void main() {
     final raw = renderAnsi(snap, escapeControls: false);
     expect(raw, hostile);
   });
+
+  test('a lone CR inside a token does not leave its style open', () {
+    final out = renderAnsi(cLanguage.highlight('/*a\rb\r*/ x\r\ny'));
+    final lines = out.split('\n');
+    expect(lines, hasLength(4));
+    for (final line in lines) {
+      expect('\x1B['.allMatches(line).length.isEven, isTrue, reason: line);
+      expect(line.contains('\x1B['), line.endsWith('m') || line.contains('m '));
+    }
+    expect(
+      renderAnsi(cLanguage.highlight('// a\rb')),
+      matches('^\x1B\\[[0-9;]+m// a\x1B\\[0m\n\x1B\\[[0-9;]+mb\x1B\\[0m\$'),
+    );
+  });
 }

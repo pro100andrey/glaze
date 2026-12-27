@@ -372,8 +372,7 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
   UnifiedDiff? _adapterDiff;
   GlazeThemeData? _adapterTheme;
   GlazeDiffAdapter? _adapter;
-  UnifiedDiff? _depthsDiff;
-  Int32List? _diffDepths;
+  DiffBracketDepths? _diffDepths;
 
   GlazeDiffAdapter? _diffAdapter(GlazeThemeData theme) {
     final diff = widget._diff;
@@ -391,12 +390,11 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
     return _adapter;
   }
 
-  Int32List _depthsOf(UnifiedDiff diff, GlazeSpanBuilder builder) {
-    if (!identical(_depthsDiff, diff)) {
-      _depthsDiff = diff;
-      _diffDepths = null;
-    }
-    return _diffDepths ??= diffBracketDepths(diff, builder);
+  DiffBracketDepths _depthsOf(UnifiedDiff diff) {
+    final depths = _diffDepths;
+    return depths != null && identical(depths.diff, diff)
+        ? depths
+        : _diffDepths = DiffBracketDepths(diff);
   }
 
   @override
@@ -792,9 +790,7 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
         (widget.rainbowBrackets ?? theme.rainbowBrackets != null) &&
         theme.rainbowBrackets != null;
     final diff = widget._diff;
-    final diffDepths = bracketsEnabled && diff != null
-        ? _depthsOf(diff, builder)
-        : null;
+    final diffDepths = bracketsEnabled && diff != null ? _depthsOf(diff) : null;
     if (bracketsEnabled && diffDepths == null && lineCount > 0) {
       if (_brackets.isFresh && lineCount > 64) {
         _brackets.advance(
@@ -849,7 +845,7 @@ class _SliverGlazeCodeState extends State<SliverGlazeCode> {
             overlays: mergedOverlays,
             bridgeSpaces: widget.bridgeSpaces,
             rainbowBrackets: widget.rainbowBrackets,
-            initialBracketDepth: diffDepths[index],
+            initialBracketDepth: diffDepths.before(builder, index),
             // A diff does not show what a closing bracket may belong to.
             allowUnmatchedBrackets: false,
           );

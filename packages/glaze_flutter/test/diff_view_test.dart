@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:glaze/diff.dart';
 import 'package:glaze_flutter/glaze_flutter.dart';
+import 'package:glaze_flutter/src/internal/diff_bracket_depths.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support.dart';
@@ -164,5 +165,35 @@ void main() {
         });
       }
     }
+  });
+
+  test('bracket depths are counted for the asked lines only', () {
+    final patch = StringBuffer('--- a/a.dart\n+++ b/a.dart\n');
+    for (var hunk = 0; hunk < 50; hunk++) {
+      patch
+        ..write('@@ -${hunk * 10 + 1},4 +${hunk * 10 + 1},4 @@\n')
+        ..write(' a(() {\n-if (x) {\n+if (y) {{\n   f();\n }\n');
+    }
+    final diff = UnifiedDiff.parse(patch.toString());
+    final builder = GlazeSpanBuilder(GlazeThemes.githubDark);
+
+    final some = DiffBracketDepths(diff);
+    expect(some.before(builder, 2 + 40 * 6 + 5), 4);
+    expect(some.counted, lessThanOrEqualTo(6));
+
+    // Any order of asking gives the same depths.
+    final up = DiffBracketDepths(diff);
+    final down = DiffBracketDepths(diff);
+    final last = diff.lineCount - 1;
+    final fromEnd = [for (var i = last; i >= 0; i--) down.before(builder, i)];
+    expect(
+      [for (var i = 0; i <= last; i++) up.before(builder, i)],
+      fromEnd.reversed,
+    );
+    expect(
+      [for (var i = 2; i < 8; i++) up.before(builder, i)],
+      [0, 0, 2, 2, 4, 4],
+    );
+    expect(up.counted, lessThanOrEqualTo(diff.lineCount));
   });
 }

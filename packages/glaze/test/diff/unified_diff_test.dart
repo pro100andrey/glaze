@@ -51,6 +51,34 @@ index 1111111..2222222 100644
     expect(diff.maxLineNumber, 1);
   });
 
+  test('paths stay null for a first file without --- and +++ lines', () {
+    const text =
+        'diff --git a/a.dart b/a.dart\nindex 1..2 100644\n'
+        '--- a/a.dart\n+++ b/a.dart\n@@ -1 +1 @@\n-a\n+b\n';
+    const binary =
+        'diff --git a/i.png b/i.png\nindex 1..2 100644\n'
+        'Binary files a/i.png and b/i.png differ\n';
+    const renamed =
+        'diff --git a/x b/y\nsimilarity index 100%\n'
+        'rename from x\nrename to y\n';
+    (String?, String?) paths(String patch) {
+      final diff = UnifiedDiff.parse(patch);
+      return (diff.oldPath, diff.newPath);
+    }
+
+    expect(paths('$binary$text'), (null, null));
+    expect(paths('$renamed$text'), (null, null));
+    expect(paths('$text$binary'), ('a.dart', 'a.dart'));
+    // A mail before the patch is no file, and Subversion names a file twice.
+    expect(paths('Subject: x\n\nBinary files matter\n---\n$text'), (
+      'a.dart',
+      'a.dart',
+    ));
+    expect(paths('Index: a.dart\n=====\n$text'), ('a.dart', 'a.dart'));
+    // The color of the text file does not depend on them.
+    expect(UnifiedDiff.parse('$binary$text').language, same(dartLanguage));
+  });
+
   test('maxLineNumber is the largest number of either file', () {
     const far = '@@ -98,2 +7,2 @@\n-a\n+b\n c\n';
     const near = '@@ -5 +5 @@\n-a\n+b\n';

@@ -89,6 +89,10 @@ final class _StarlarkLexer extends Lexer {
         final raw = (c | 0x20) == 0x72;
         s.emitLength(TokenKind.string, 1);
         frame = _openString(s, s.current, raw: raw);
+      } else if (_isRawBytesPrefix(c, s.peek(1)) &&
+          (s.peek(2) == chDoubleQuote || s.peek(2) == chQuote)) {
+        s.emitLength(TokenKind.string, 2);
+        frame = _openString(s, s.current, raw: true);
       } else if (isDigitUnit(c)) {
         s.emit(TokenKind.number, s.numberEnd());
       } else if (isIdentStartUnit(c)) {
@@ -121,6 +125,13 @@ final class _StarlarkLexer extends Lexer {
       }
     }
     return s.states.idOf(frame);
+  }
+
+  /// Whether the two units are `rb` or `br` in any case.
+  static bool _isRawBytesPrefix(int first, int second) {
+    final a = first | 0x20;
+    final b = second | 0x20;
+    return a == 0x72 && b == 0x62 || a == 0x62 && b == 0x72;
   }
 
   static LexStateNode? _openString(

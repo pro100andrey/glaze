@@ -28,6 +28,7 @@ const kdlLanguage = Language(
 const _comment = 1; // flags: nesting depth
 const _string = 2; // flags: 1 for triple-quoted `"""..."""`
 const _rawString = 3; // flags: hash count (0..65535) << 1 | 1 for `#"""`
+const _continued = 4; // after a `\` at the end of a line with a node name
 
 final _hashConstants = WordSet.split('true false null inf -inf nan');
 final _bareConstants = WordSet.split('true false null');
@@ -39,7 +40,7 @@ final class _KdlLexer extends Lexer {
   StateId skipLine(TokenScanner s, StateId state) {
     if (state.isRoot &&
         !s.isBalancedGuest &&
-        s.scanUntil3(chSlash, chDoubleQuote, chHash) >= s.length) {
+        s.scanUntil4(chSlash, chDoubleQuote, chHash, chBackslash) >= s.length) {
       return StateId.root;
     }
     return lexLine(s, state);
@@ -48,7 +49,12 @@ final class _KdlLexer extends Lexer {
   @override
   StateId lexLine(TokenScanner s, StateId state) {
     var frame = s.states[state];
-    var expectNode = true;
+    // What follows a string or a `\` of the line before is no node name.
+    var expectNode = frame == null || frame.mode == _comment;
+    var continued = false;
+    if (frame?.mode == _continued) {
+      frame = null;
+    }
     while (!s.atEnd) {
       if (frame != null) {
         frame = switch (frame.mode) {
@@ -122,6 +128,10 @@ final class _KdlLexer extends Lexer {
         expectNode = false;
       } else if (c == chBackslash) {
         s.emitLength(TokenKind.escape, 1);
+        final after = s.skipBlanks();
+        continued =
+            after >= s.length ||
+            s.unitAt(after) == chSlash && s.unitAt(after + 1) == chSlash;
       } else if (isDigitUnit(c) ||
           ((c == chMinus || c == chPlus) && isDigitUnit(s.peek(1)))) {
         if (c == chMinus || c == chPlus) {
@@ -146,6 +156,9 @@ final class _KdlLexer extends Lexer {
       } else {
         s.emit(TokenKind.plain, s.characterEnd(s.pos));
       }
+    }
+    if (frame == null && continued && !expectNode) {
+      return s.states.state(_continued);
     }
     return s.states.idOf(frame);
   }

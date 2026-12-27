@@ -87,6 +87,8 @@ final class UnifiedDiff {
     String? firstOldPath;
     String? firstNewPath;
     var pathsKnown = false;
+    var inFile = false;
+    var indexLine = -1;
     String? curOldPath;
     String? curNewPath;
     var curLang = explicitLang ?? Language.plain;
@@ -184,12 +186,24 @@ final class UnifiedDiff {
         }
         lineLangs[i] = curLang;
       } else if (kind == DiffLineKind.header) {
+        final isGit = _startsWith(patch, rawStart, rawEnd, 'diff --git ');
+        final isIndex = _startsWith(patch, rawStart, rawEnd, 'Index: ');
         final startsNewFile =
             !inHeaderBlock ||
-            _startsWith(patch, rawStart, rawEnd, 'diff --git ') ||
-            _startsWith(patch, rawStart, rawEnd, 'Index: ') ||
+            isGit ||
+            isIndex ||
             (_startsWith(patch, rawStart, rawEnd, '--- ') &&
                 (curOldPath != null || curNewPath != null));
+        if (isGit || isIndex) {
+          // Subversion writes both lines for one file, with a rule between.
+          if (inFile && !(isGit && indexLine >= 0 && i - indexLine <= 2)) {
+            pathsKnown = true;
+          }
+          inFile = true;
+          indexLine = isIndex ? i : -1;
+        } else if (_isBinaryNote(patch, rawStart, rawEnd)) {
+          pathsKnown = true;
+        }
         if (startsNewFile) {
           if (inHeaderBlock) {
             applyFileLang(i);
@@ -363,6 +377,11 @@ DiffLineKind _classifyOutsideHunk(String s, int start, int end) {
   }
   return DiffLineKind.header;
 }
+
+/// Whether the line is `Binary files a and b differ`.
+bool _isBinaryNote(String s, int start, int end) =>
+    _startsWith(s, start, end, 'Binary files ') &&
+    _startsWith(s, end - 7, end, ' differ');
 
 bool _startsWith(String s, int start, int end, String prefix) {
   final n = prefix.length;

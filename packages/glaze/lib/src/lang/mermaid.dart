@@ -586,12 +586,28 @@ final class _MermaidLexer extends Lexer {
         isIdentStartUnit(s.unitAt(i + 1))) {
       // Stop before sequence arrow `-x` / `->>` / `->` / `-)`.
       final next = s.unitAt(i + 1);
-      if (next == 0x78 && (i + 2 >= len || !isIdentPartUnit(s.unitAt(i + 2)))) {
+      if (next == 0x78 &&
+          (i + 2 >= len ||
+              !isIdentPartUnit(s.unitAt(i + 2)) ||
+              _isCrossArrow(s, start, i))) {
         break;
       }
       i = s.scanIdentifier(i + 1);
     }
     return i;
+  }
+
+  /// Whether the `-x` at [at] is the arrow of a message without spaces, as in
+  /// `Alice-xBob: text`, whose first name begins at [start].
+  ///
+  /// A small letter after it makes a hyphenated word, such as `pre-xmas: 5`.
+  static bool _isCrossArrow(TokenScanner s, int start, int at) {
+    final next = s.unitAt(at + 2);
+    if (next >= 0x61 && next <= 0x7A || s.skipBlanks(0) != start) {
+      return false;
+    }
+    final colon = s.skipBlanks(_scanMermaidWord(s, at + 2));
+    return s.unitAt(colon) == chColon && !s.startsWithAt(':::', colon);
   }
 
   static int _scanMermaidWord(TokenScanner s, int start) {
@@ -718,13 +734,13 @@ final class _MermaidLexer extends Lexer {
         return;
       }
       if (openLen == 2) {
-        final want = switch (p1) {
-          chOpenBracket => chCloseBracket,
-          chOpenParen => chCloseParen,
-          chSlash => chSlash,
-          _ => chBackslash,
+        final closes = switch (p1) {
+          chOpenBracket => c == chCloseBracket,
+          chOpenParen => c == chCloseParen,
+          // Leaning sides that differ make a trapezoid: `[/text\]`.
+          _ => c == chSlash || c == chBackslash,
         };
-        if (c == want && s.unitAt(i + 1) == chCloseBracket) {
+        if (closes && s.unitAt(i + 1) == chCloseBracket) {
           close = i;
           closeLen = 2;
           break;

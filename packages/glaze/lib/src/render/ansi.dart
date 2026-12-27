@@ -339,10 +339,7 @@ final class _AnsiWriter {
     if (bare) {
       w.writeNormalized(w.written, to);
     } else {
-      w
-        ..openStyled(sgr)
-        ..writeNormalized(w.written, to)
-        ..sink.write('\x1B[0m');
+      w.writeStyled(sgr, w.written, to);
     }
     w.written = to;
   }
@@ -363,18 +360,39 @@ final class _AnsiWriter {
     if (sgr.isEmpty) {
       writeNormalized(written, to);
     } else {
-      openStyled(sgr);
-      writeNormalized(written, to);
-      sink.write('\x1B[0m');
+      writeStyled(sgr, written, to);
     }
     written = to;
   }
 
-  void openStyled(String sgr) {
+  late final bool _hasCr = text.contains('\r');
+
+  /// Writes the units in the style [sgr], which a line break does not leave
+  /// open.
+  void writeStyled(String sgr, int from, int to) {
+    var piece = from;
+    if (_hasCr) {
+      for (var i = from; i < to; i++) {
+        if (text.codeUnitAt(i) == 0x0D) {
+          _writePiece(sgr, piece, i);
+          sink.write('\n');
+          piece = i + 1;
+        }
+      }
+    }
+    _writePiece(sgr, piece, to);
+  }
+
+  void _writePiece(String sgr, int from, int to) {
+    if (from >= to) {
+      return;
+    }
     sink
       ..write('\x1B[')
       ..write(sgr)
       ..write('m');
+    writeNormalized(from, to);
+    sink.write('\x1B[0m');
   }
 
   void writeNormalized(int from, int to) {

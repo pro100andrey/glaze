@@ -136,7 +136,9 @@ final class _PlantUmlLexer extends Lexer {
     if (state.isRoot && !s.isBalancedGuest) {
       final first = s.skipBlanks(0);
       final ch = first < s.length ? s.unitAt(first) | 0x20 : 0;
+      // `note`, `rnote`, `hnote`, `floating note`.
       if (ch != 0x6E &&
+          ch != 0x66 &&
           ch != 0x72 &&
           ch != 0x68 &&
           s.scanUntil2(chSlash, chDoubleQuote) >= s.length) {
@@ -240,6 +242,10 @@ final class _PlantUmlLexer extends Lexer {
           final after = s.skipBlanks(end);
           sawNoteStart = after >= s.length || s.unitAt(after) != chDoubleQuote;
         }
+        if (firstToken && _isFloating(s, start, end)) {
+          s.emit(TokenKind.keyword, end);
+          continue;
+        }
         firstToken = false;
         if (s.unitAt(start) == 0x6F &&
             end == start + 1 &&
@@ -268,8 +274,9 @@ final class _PlantUmlLexer extends Lexer {
           expectActor = false;
         }
       } else {
+        // `/ note` stands beside the note before it.
+        firstToken = firstToken && c == chSlash;
         s.emit(TokenKind.plain, s.characterEnd(s.pos));
-        firstToken = false;
       }
     }
     if (frame == null && sawNoteStart && !sawColon) {
@@ -287,6 +294,15 @@ final class _PlantUmlLexer extends Lexer {
       return s.startsWithAt('rnote', start) || s.startsWithAt('hnote', start);
     }
     return false;
+  }
+
+  /// Whether the word is the `floating` of `floating note left`.
+  static bool _isFloating(TokenScanner s, int start, int end) {
+    if (!s.isWord(start, end, 'floating')) {
+      return false;
+    }
+    final next = s.skipBlanks(end);
+    return _isNoteKeyword(s, next, s.scanIdentifier(next));
   }
 
   static bool _isNoteCloseKeyword(TokenScanner s, int start, int end) {

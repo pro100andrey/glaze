@@ -205,6 +205,36 @@ kernel void add(device const float4* a [[buffer(0)]],
 }
 ''';
 
+    test('takes a continued KDL line for the rest of its node', () {
+      const kdl =
+          'node 1 \\\n  extra\nnext\nb \\ // why\n  c \\\n  d; e\n'
+          'f \\\n\ng\nh """\nx\n""" i\n\\\nj\n';
+      List<String> tags(int line) => [
+        for (final run in _marked(kdlLanguage, kdl, line))
+          if (run.startsWith('tag:')) run,
+      ];
+      expect(
+        [for (var i = 0; i < 14; i++) tags(i)],
+        [
+          ['tag:node'],
+          isEmpty,
+          ['tag:next'],
+          ['tag:b'],
+          isEmpty,
+          ['tag:e'],
+          ['tag:f'],
+          isEmpty,
+          ['tag:g'],
+          ['tag:h'],
+          isEmpty,
+          isEmpty,
+          isEmpty,
+          ['tag:j'],
+        ],
+      );
+      expect(_checkInvariants(kdlLanguage, kdl), isNull);
+    });
+
     test('closes a multi-line raw KDL string at three quotes only', () {
       const kdl = 'a #"""\nsay "hi"# or ""# now\n""""# 1\nb ##"x"# y"## 2\n';
       expect(_marked(kdlLanguage, kdl, 1), ['string:say "hi"# or ""# now']);
@@ -224,6 +254,18 @@ kernel void add(device const float4* a [[buffer(0)]],
         'number:3',
       ]);
       expect(_checkInvariants(kdlLanguage, kdl), isNull);
+    });
+
+    test('reads both orders of the raw bytes prefix of Starlark', () {
+      for (final prefix in ['rb', 'br', 'Rb', 'BR']) {
+        expect(_marked(starlarkLanguage, '$prefix"\\d+" + 1'), [
+          'string:$prefix"\\d+"',
+          'operator:+',
+          'number:1',
+        ]);
+      }
+      expect(_marked(starlarkLanguage, 'rb = 1').first, 'key:rb');
+      expect(_marked(starlarkLanguage, r'b"\n"'), contains(r'escape:\n'));
     });
 
     test('keeps an escaped quote inside a raw Starlark string', () {
