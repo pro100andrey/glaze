@@ -6,8 +6,8 @@ void main() {
 }
 
 /// Interactive demo showcasing `GlazeText`, `GlazeCodeBlock`, `GlazeCodeView`,
-/// `GlazeSearchController`, `GlazeStreamController`, `GlazeCodeField`, and
-/// `GlazeEditingController`.
+/// `GlazeSearchController`, `GlazeStreamController`, and the
+/// `GlazeEditingController` of a `TextField`.
 final class GlazeExampleApp extends StatefulWidget {
   /// Creates the example app.
   const GlazeExampleApp({super.key});
@@ -96,7 +96,7 @@ class _GlazeExampleAppState extends State<GlazeExampleApp> {
                 showLineNumbers: true,
                 tabSize: 4,
               ),
-              GlazeCodeField(controller: _editing, maxLines: 6),
+              TextField(controller: _editing, maxLines: 6),
               Text(_tapped),
               Expanded(
                 child: GlazeCodeView.highlighted(

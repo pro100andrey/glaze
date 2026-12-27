@@ -225,4 +225,34 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  testWidgets('a GlazeCodeField follows the ThemeData without GlazeMaterial', (
+    tester,
+  ) async {
+    Widget field(ThemeData theme) => MaterialApp(
+      theme: theme,
+      home: const Material(
+        child: GlazeCodeField(initialText: 'final a = 1;', path: 'a.dart'),
+      ),
+    );
+    void expectTheme(GlazeThemeData data) {
+      final editable = tester.state<EditableTextState>(
+        find.byType(EditableText),
+      );
+      expect(editable.widget.style.color, data.textStyle.color);
+      final colors = <Color?>{};
+      editable.renderEditable.text!.visitChildren((span) {
+        colors.add(span.style?.color);
+        return true;
+      });
+      expect(colors, contains(data.tokens.keyword!.color));
+    }
+
+    await tester.pumpWidget(field(_with(GlazeThemes.vsCodeDark)));
+    await tester.pumpAndSettle();
+    expectTheme(GlazeThemes.vsCodeDark);
+    await tester.pumpWidget(field(_with(GlazeThemes.sepia)));
+    await tester.pumpAndSettle();
+    expectTheme(GlazeThemes.sepia);
+  });
 }

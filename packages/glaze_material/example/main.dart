@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 void main() => runApp(const ExampleApp());
 
-/// An app whose light and dark themes color its code.
+/// An editor over a viewer, colored by the light and dark themes of the app.
 class ExampleApp extends StatelessWidget {
   /// Creates the example.
   const ExampleApp({super.key});
@@ -29,7 +29,17 @@ void main() {
     builder: (context, child) => GlazeMaterial(child: child!),
     home: Scaffold(
       appBar: AppBar(title: const Text('glaze_material')),
-      body: const GlazeCodeView(code: _code, language: dartLanguage),
+      body: const Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: GlazeCodeField(initialText: _code, language: dartLanguage),
+          ),
+          Expanded(
+            child: GlazeCodeView(code: _code, language: dartLanguage),
+          ),
+        ],
+      ),
     ),
   );
 }

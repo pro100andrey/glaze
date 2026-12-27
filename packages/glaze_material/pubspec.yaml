@@ -21,7 +21,7 @@ resolution: workspace
 dependencies:
   flutter:
     sdk: flutter
-  glaze_flutter: ^0.3.0
+  glaze_flutter: ^0.4.0
   material_ui: ^1.0.0
 
 dev_dependencies:

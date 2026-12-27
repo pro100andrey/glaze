@@ -65,15 +65,15 @@ Future<int> _bench(VerbContext c) async {
         return ExitCode.taskFailed;
       }
     }
-    final flutterBench = File(
-      '${c.root}/packages/glaze_flutter/benchmark/flutter_benchmark.dart',
-    );
-    if (flutterBench.existsSync()) {
-      final flutterCode = await c.run(
-        ['flutter', 'test', 'benchmark/flutter_benchmark.dart'],
-        workingDirectory: '${c.root}/packages/glaze_flutter',
+    for (final (package, file) in const [
+      ('glaze_flutter', 'benchmark/flutter_benchmark.dart'),
+      ('glaze_material', 'benchmark/field_benchmark.dart'),
+    ]) {
+      final code = await c.run(
+        ['flutter', 'test', file],
+        workingDirectory: '${c.root}/packages/$package',
       );
-      if (flutterCode != 0) {
+      if (code != 0) {
         return ExitCode.taskFailed;
       }
     }

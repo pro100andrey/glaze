@@ -31,6 +31,7 @@ tasks:
       - packages/glaze_flutter/example
       - packages/glaze_material/lib
       - packages/glaze_material/test
+      - packages/glaze_material/benchmark
       - packages/glaze_material/example
       - tool
 

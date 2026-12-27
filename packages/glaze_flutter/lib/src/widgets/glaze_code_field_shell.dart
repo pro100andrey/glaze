@@ -1,4 +1,4 @@
-/// A code editor over `TextField`: [GlazeCodeField].
+/// A code editor around the text field of any library: [GlazeCodeFieldShell].
 library;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
@@ -7,8 +7,6 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
-import 'package:material_ui/material_ui.dart'
-    show Scrollbar, TextField, TextSelectionTheme, TextSelectionThemeData;
 
 import '../controller/glaze_editing_controller.dart';
 import '../editing/line_commands.dart';
@@ -19,15 +17,53 @@ import '../internal/text_metrics_cache.dart';
 import '../rendering/glaze_code_field_frame.dart';
 import '../theme/glaze_theme.dart';
 import '../theme/glaze_theme_data.dart';
+import 'glaze_text_field_settings.dart';
 
-/// A field to edit code in: a `TextField` with a [GlazeEditingController], the
+/// A field to edit code in, but for the text field itself, which
+/// [fieldBuilder] makes: a [GlazeEditingController], the
 /// [GlazeTypingFormatter], the line commands, the mark of matching brackets,
 /// line numbers and the current line.
 ///
-/// Like a `TextField`, it needs a `Material`, `MaterialLocalizations` and an
-/// `Overlay` above it, and a bounded width. It is as high as its text, up to
-/// the height it is given, and scrolls above that. In a vertical scroll view it
-/// grows with its text.
+/// `GlazeCodeField` of `glaze_material` is one with the `TextField` of
+/// `material_ui`. With that of `package:flutter/material.dart` it is:
+///
+/// ```dart
+/// GlazeCodeFieldShell(
+///   initialText: code,
+///   language: dartLanguage,
+///   fieldBuilder: (context, settings) => TextField(
+///     controller: settings.controller,
+///     focusNode: settings.focusNode,
+///     scrollController: settings.scrollController,
+///     undoController: settings.undoController,
+///     decoration: null,
+///     style: settings.style,
+///     strutStyle: settings.strutStyle,
+///     cursorColor: settings.cursorColor,
+///     textDirection: TextDirection.ltr,
+///     keyboardType: TextInputType.multiline,
+///     textInputAction: TextInputAction.newline,
+///     autocorrect: false,
+///     enableSuggestions: false,
+///     smartDashesType: SmartDashesType.disabled,
+///     smartQuotesType: SmartQuotesType.disabled,
+///     spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
+///     autofillHints: null,
+///     readOnly: settings.readOnly,
+///     enabled: settings.enabled,
+///     autofocus: settings.autofocus,
+///     minLines: settings.minLines,
+///     maxLines: settings.maxLines,
+///     expands: settings.expands,
+///     onChanged: settings.onChanged,
+///     inputFormatters: settings.inputFormatters,
+///   ),
+/// )
+/// ```
+///
+/// It needs a bounded width, and what the text field needs above it. It is as
+/// high as its text, up to the height it is given, and scrolls above that. In
+/// a vertical scroll view it grows with its text.
 ///
 /// ## Keys
 ///
@@ -45,9 +81,12 @@ import '../theme/glaze_theme_data.dart';
 /// [GlazeEditingController.matchBrackets] of its controller. Fields that share
 /// a controller color the lines from the first that one of them shows to the
 /// last.
-final class GlazeCodeField extends StatefulWidget {
-  /// Creates a code field.
-  const GlazeCodeField({
+class GlazeCodeFieldShell extends StatefulWidget {
+  /// Creates a code field around the text field of [fieldBuilder].
+  const GlazeCodeFieldShell({
+    required this.fieldBuilder,
+    this.scrollbarBuilder,
+    this.themeOf = GlazeTheme.of,
     this.controller,
     this.initialText,
     this.focusNode,
@@ -88,7 +127,7 @@ final class GlazeCodeField extends StatefulWidget {
        assert(indent != '', 'indent must not be empty.'),
        assert(
          maxLines == null || maxLines > 1,
-         'For one line, use a TextField with a GlazeEditingController.',
+         'For one line, use a text field with a GlazeEditingController.',
        ),
        assert(minLines == null || minLines > 0, 'minLines must be positive.'),
        assert(
@@ -104,6 +143,15 @@ final class GlazeCodeField extends StatefulWidget {
          'coloredLinesLimit must not be negative.',
        ),
        assert(coloredLinesMargin > 0, 'coloredLinesMargin must be positive.');
+
+  /// Builds the text field.
+  final GlazeTextFieldBuilder fieldBuilder;
+
+  /// Builds the two scrollbars. Without one they are plain [RawScrollbar]s.
+  final GlazeScrollbarBuilder? scrollbarBuilder;
+
+  /// Finds the theme of a field that has none, nor has its controller.
+  final GlazeThemeData Function(BuildContext context) themeOf;
 
   /// Holds the text. Without one the field makes its own, with [initialText].
   final GlazeEditingController? controller;
@@ -133,7 +181,7 @@ final class GlazeCodeField extends StatefulWidget {
   /// Custom language registry. With a [controller], the controller has it.
   final LanguageRegistry? registry;
 
-  /// Theme of the field, over that of the controller and `GlazeTheme.of`.
+  /// Theme of the field, over that of the controller and [themeOf].
   final GlazeThemeData? theme;
 
   /// Whether the text can be selected and copied only.
@@ -227,10 +275,10 @@ final class GlazeCodeField extends StatefulWidget {
   }
 
   @override
-  State<GlazeCodeField> createState() => _GlazeCodeFieldState();
+  State<GlazeCodeFieldShell> createState() => _GlazeCodeFieldShellState();
 }
 
-class _GlazeCodeFieldState extends State<GlazeCodeField> {
+class _GlazeCodeFieldShellState extends State<GlazeCodeFieldShell> {
   GlazeEditingController? _ownedController;
   FocusNode? _ownedFocus;
   ScrollController? _ownedScroll;
@@ -248,7 +296,7 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
 
   // Keeps the state of the text field, its undo history with it, where a
   // switched parameter puts it somewhere else in the tree.
-  final GlobalKey<State<TextField>> _field = GlobalKey();
+  final GlobalKey _field = GlobalKey();
 
   // The sideways scroll that a finger drags.
   Drag? _pan;
@@ -325,7 +373,7 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
   }
 
   @override
-  void didUpdateWidget(GlazeCodeField oldWidget) {
+  void didUpdateWidget(GlazeCodeFieldShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.focusNode, widget.focusNode)) {
       _focus.removeListener(_handleFocus);
@@ -571,14 +619,17 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
   }
 
   /// [field] as wide as its widest line, in a horizontal scroll view.
-  Widget _sideways(Widget field) => LayoutBuilder(
+  Widget _sideways(Widget field, GlazeThemeData theme) => LayoutBuilder(
     builder: (context, constraints) {
       final wider = _contentWidth > constraints.maxWidth;
       return Stack(
         fit: StackFit.passthrough,
         children: [
-          Scrollbar(
+          _scrollbar(
+            context,
+            theme,
             controller: _horizontal,
+            predicate: defaultScrollNotificationPredicate,
             child: SingleChildScrollView(
               controller: _horizontal,
               scrollDirection: Axis.horizontal,
@@ -608,6 +659,29 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
     },
   );
 
+  Widget _scrollbar(
+    BuildContext context,
+    GlazeThemeData theme, {
+    required ScrollController controller,
+    required ScrollNotificationPredicate predicate,
+    required Widget child,
+  }) {
+    final builder = widget.scrollbarBuilder;
+    return builder != null
+        ? builder(context, child, controller: controller, predicate: predicate)
+        : RawScrollbar(
+            controller: controller,
+            notificationPredicate: predicate,
+            thickness: 6,
+            radius: const Radius.circular(3),
+            thumbColor: theme.gutter.dividerColor,
+            child: child,
+          );
+  }
+
+  static bool _isVertical(ScrollNotification notification) =>
+      notification.metrics.axis == Axis.vertical;
+
   void _startPan(DragStartDetails details) {
     if (_horizontal.hasClients) {
       _pan = _horizontal.position.drag(details, () => _pan = null);
@@ -616,49 +690,46 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = widget.theme ?? _controller.theme ?? GlazeTheme.of(context);
+    final theme = widget.theme ?? _controller.theme ?? widget.themeOf(context);
     final style = theme.textStyle;
     _style = renderedCodeStyle(context, style);
     _scaler = MediaQuery.textScalerOf(context);
     final cursor = style.color ?? const Color(0xFF808080);
+    final selection = theme.overlays.selectionColor;
 
     Widget text(Widget field) => widget.semanticLabel == null
         ? field
         : Semantics(label: widget.semanticLabel, child: field);
 
-    Widget field = TextField(
+    Widget field = KeyedSubtree(
       key: _field,
-      controller: _controller,
-      focusNode: _focus,
-      scrollController: _scroll,
-      undoController: widget.undoController,
-      decoration: null,
-      style: style,
-      strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
-      cursorColor: cursor,
-      textDirection: TextDirection.ltr,
-      keyboardType: TextInputType.multiline,
-      textInputAction: TextInputAction.newline,
-      autocorrect: false,
-      enableSuggestions: false,
-      smartDashesType: SmartDashesType.disabled,
-      smartQuotesType: SmartQuotesType.disabled,
-      spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
-      autofillHints: null,
-      readOnly: widget.readOnly,
-      enabled: widget.enabled,
-      autofocus: widget.autofocus,
-      minLines: widget.minLines,
-      maxLines: widget.maxLines,
-      expands: widget.expands,
-      onChanged: widget.onChanged,
-      inputFormatters: [
-        ...?widget.inputFormatters,
-        _TypingGate(
-          GlazeTypingFormatter(_controller, indent: widget.indent),
-          () => _inCommand,
+      child: widget.fieldBuilder(
+        context,
+        GlazeTextFieldSettings(
+          controller: _controller,
+          focusNode: _focus,
+          scrollController: _scroll,
+          undoController: widget.undoController,
+          style: style,
+          strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
+          cursorColor: cursor,
+          selectionColor: selection,
+          readOnly: widget.readOnly,
+          enabled: widget.enabled,
+          autofocus: widget.autofocus,
+          minLines: widget.minLines,
+          maxLines: widget.maxLines,
+          expands: widget.expands,
+          onChanged: widget.onChanged,
+          inputFormatters: [
+            ...?widget.inputFormatters,
+            _TypingGate(
+              GlazeTypingFormatter(_controller, indent: widget.indent),
+              () => _inCommand,
+            ),
+          ],
         ),
-      ],
+      ),
     );
     // The scrollbar of the field would be at the end of the widest line.
     field = ScrollConfiguration(
@@ -670,7 +741,7 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
       field = text(field);
     } else {
       _contentWidth = _measure();
-      field = _sideways(text(field));
+      field = _sideways(text(field), theme);
     }
 
     final scrolls = <Listenable>[_scroll, if (!widget.softWrap) _horizontal];
@@ -681,10 +752,11 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
       outer = outer.context.findAncestorStateOfType<ScrollableState>();
     }
 
-    field = Scrollbar(
+    field = _scrollbar(
+      context,
+      theme,
       controller: _scroll,
-      notificationPredicate: (notification) =>
-          notification.metrics.axis == Axis.vertical,
+      predicate: _isVertical,
       child: GlazeCodeFieldFrame(
         controller: _controller,
         theme: theme,
@@ -737,7 +809,7 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
         ),
       },
       child: Shortcuts(
-        shortcuts: widget.shortcuts ?? GlazeCodeField.defaultShortcuts,
+        shortcuts: widget.shortcuts ?? GlazeCodeFieldShell.defaultShortcuts,
         child: Focus(
           canRequestFocus: false,
           skipTraversal: true,
@@ -748,16 +820,12 @@ class _GlazeCodeFieldState extends State<GlazeCodeField> {
       ),
     );
 
-    final selection = theme.overlays.selectionColor;
-    // Code is left to right whatever the ambient direction is.
+    // Code is left to right whatever the ambient direction is. The controller
+    // takes its colors from the GlazeTheme above the text field.
     return Directionality(
       textDirection: TextDirection.ltr,
-      child: TextSelectionTheme(
-        data: TextSelectionThemeData(
-          cursorColor: cursor,
-          selectionColor: selection,
-          selectionHandleColor: cursor,
-        ),
+      child: GlazeTheme(
+        data: theme,
         child: DefaultSelectionStyle(
           cursorColor: cursor,
           selectionColor: selection,

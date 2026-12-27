@@ -229,7 +229,7 @@ final class RenderGlazeCodeFieldFrame extends RenderShiftedBox
     final constraints = this.constraints;
     if (!constraints.hasBoundedWidth) {
       throw FlutterError.fromParts([
-        ErrorSummary('GlazeCodeField was given an unbounded width.'),
+        ErrorSummary('A code field was given an unbounded width.'),
         ErrorHint(
           'A text field cannot choose its own width. In a Row or in a '
           'horizontal scroll view, give it one with Expanded or SizedBox.',
