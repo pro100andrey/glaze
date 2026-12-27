@@ -159,6 +159,21 @@ void main() {
         themed,
       );
       expect(seen, GlazeThemes.sepia);
+      // The theme of the app has the data of the bridge, and a scope of the
+      // app is between them.
+      await open(
+        GlazeMaterial(
+          child: GlazeTheme(
+            data: GlazeThemes.vsCodeDark,
+            child: GlazeSelectionScope(
+              builder: GlazeSelectionScope.plainRegion,
+              child: opener,
+            ),
+          ),
+        ),
+        themed,
+      );
+      expect(seen, GlazeThemes.vsCodeDark);
     });
 
     testWidgets('is that of the platform without a Theme', (tester) async {
@@ -254,5 +269,39 @@ void main() {
     await tester.pumpWidget(field(_with(GlazeThemes.sepia)));
     await tester.pumpAndSettle();
     expectTheme(GlazeThemes.sepia);
+  });
+
+  testWidgets('a GlazeCodeField has the colors of the views beside it', (
+    tester,
+  ) async {
+    Widget page({required bool own}) {
+      const field = GlazeCodeField(initialText: 'final a = 1;');
+      final beside = Column(
+        children: [
+          probe,
+          const Expanded(child: field),
+        ],
+      );
+      return bridged(
+        Theme(
+          data: _with(GlazeThemes.githubLight),
+          child: own ? GlazeMaterial(child: beside) : beside,
+        ),
+        theme: _with(GlazeThemes.vsCodeDark),
+      );
+    }
+
+    for (final (own, expected) in [
+      (false, GlazeThemes.vsCodeDark),
+      (true, GlazeThemes.githubLight),
+    ]) {
+      await tester.pumpWidget(page(own: own));
+      await tester.pumpAndSettle();
+      expect(seen, expected);
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).style.color,
+        expected.textStyle.color,
+      );
+    }
   });
 }

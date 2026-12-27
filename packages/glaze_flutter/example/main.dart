@@ -96,7 +96,11 @@ class _GlazeExampleAppState extends State<GlazeExampleApp> {
                 showLineNumbers: true,
                 tabSize: 4,
               ),
-              TextField(controller: _editing, maxLines: 6),
+              TextField(
+                controller: _editing,
+                style: theme.textStyle,
+                maxLines: 6,
+              ),
               Text(_tapped),
               Expanded(
                 child: GlazeCodeView.highlighted(

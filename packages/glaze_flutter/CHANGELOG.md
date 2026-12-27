@@ -48,6 +48,7 @@ takes the step above.
 - `GlazeCodeFieldShell`: the code editor around the text field of any library.
 - `GlazeSelectionScope`: the selection region of any library for `GlazeCodeView`.
 - `GlazeThemeData.merge` and `GlazeTheme.maybeOf`.
+- `rendering.dart` exports `GlazeCodeFieldFrame` and its render object.
 
 ## 0.3.0
 

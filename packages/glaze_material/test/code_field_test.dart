@@ -1,7 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:glaze_flutter/src/rendering/glaze_code_field_frame.dart';
+import 'package:glaze_flutter/rendering.dart';
 import 'package:glaze_material/glaze_material.dart';
 import 'package:material_ui/material_ui.dart';
 

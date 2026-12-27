@@ -170,6 +170,7 @@ import 'package:flutter/material.dart';
 import 'package:glaze_flutter/glaze_flutter.dart';
 
 Widget app(Widget home) => MaterialApp(
+  darkTheme: ThemeData.dark(),
   builder: (context, child) => GlazeTheme(
     data: Theme.of(context).brightness == Brightness.dark
         ? GlazeThemes.githubDark

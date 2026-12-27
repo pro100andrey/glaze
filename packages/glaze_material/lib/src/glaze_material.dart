@@ -39,9 +39,15 @@ class GlazeMaterial extends StatelessWidget {
   static GlazeThemeData? _appTheme(BuildContext context) {
     final nearest = context.dependOnInheritedWidgetOfExactType<GlazeTheme>();
     final bridge = context.dependOnInheritedWidgetOfExactType<_Bridge>();
-    return bridge != null && identical(bridge.child, nearest)
-        ? bridge.appTheme
-        : nearest?.data;
+    if (nearest == null || bridge == null) {
+      return nearest?.data;
+    }
+    // A bridge is right below the theme it made: a deeper theme is the app's.
+    final themeAt = context
+        .getElementForInheritedWidgetOfExactType<GlazeTheme>()!;
+    final bridgeAt = context
+        .getElementForInheritedWidgetOfExactType<_Bridge>()!;
+    return themeAt.depth > bridgeAt.depth ? nearest.data : bridge.appTheme;
   }
 
   static GlazeThemeData? _materialTheme(BuildContext context) {
@@ -66,17 +72,19 @@ class GlazeMaterial extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => _Bridge(
-    appTheme: _appTheme(context),
-    child: GlazeTheme(
-      data: themeOf(context),
+  Widget build(BuildContext context) => GlazeTheme(
+    data: themeOf(context),
+    child: _Bridge(
+      appTheme: _appTheme(context),
       child: GlazeSelectionScope(builder: _region, child: child),
     ),
   );
 }
 
-/// Marks the [GlazeTheme] right below it as made by a [GlazeMaterial], so that
+/// Marks the [GlazeTheme] right above it as made by a [GlazeMaterial], so that
 /// one further down can tell it from a theme that the app set.
+///
+/// A dialog gets copies of both, in the order they had.
 class _Bridge extends InheritedTheme {
   const _Bridge({required this.appTheme, required super.child});
 
@@ -86,16 +94,7 @@ class _Bridge extends InheritedTheme {
   @override
   bool updateShouldNotify(_Bridge oldWidget) => appTheme != oldWidget.appTheme;
 
-  // A dialog gets copies of the themes around the widget that opened it. The
-  // nearest GlazeTheme there may be one of the app, which is told apart by its
-  // data.
   @override
-  Widget wrap(BuildContext context, Widget child) {
-    final own = this.child;
-    return own is GlazeTheme &&
-            child is GlazeTheme &&
-            identical(child.data, own.data)
-        ? _Bridge(appTheme: appTheme, child: child)
-        : child;
-  }
+  Widget wrap(BuildContext context, Widget child) =>
+      _Bridge(appTheme: appTheme, child: child);
 }

@@ -15,8 +15,9 @@ import 'glaze_material.dart';
 /// the height it is given, and scrolls above that. In a vertical scroll view it
 /// grows with its text.
 ///
-/// Without a [theme] and one of its [controller] it takes its colors as
-/// [GlazeMaterial] does, and needs none above it.
+/// Without a [theme] and one of its [controller] it has the colors of the
+/// nearest [GlazeMaterial] or [GlazeTheme], as the other code widgets. Without
+/// any of them it takes those of the ambient [ThemeData] by itself.
 ///
 /// ## Keys
 ///
@@ -69,13 +70,16 @@ final class GlazeCodeField extends GlazeCodeFieldShell {
   }) : super(
          fieldBuilder: _buildField,
          scrollbarBuilder: _buildScrollbar,
-         themeOf: GlazeMaterial.themeOf,
+         themeOf: _themeOf,
        );
 
   /// The keys of the commands on the current platform:
   /// [GlazeCodeFieldShell.defaultShortcuts].
   static Map<ShortcutActivator, Intent> get defaultShortcuts =>
       GlazeCodeFieldShell.defaultShortcuts;
+
+  static GlazeThemeData _themeOf(BuildContext context) =>
+      GlazeTheme.maybeOf(context) ?? GlazeMaterial.themeOf(context);
 
   static Widget _buildField(
     BuildContext context,
