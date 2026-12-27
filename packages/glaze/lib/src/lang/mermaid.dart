@@ -1,6 +1,8 @@
 /// Mermaid diagram language definition and lexer.
 library;
 
+import 'dart:math' as math;
+
 import 'dart:typed_data';
 
 import '../kernel/ascii.dart';
@@ -33,13 +35,21 @@ const mermaidLanguage = Language(
 const _frontMatter = 1;
 const _directive = 2;
 const _string = 3; // flags: 1 for "`...`" markdown string
+const _note = 4; // lines up to `end note`
+const _descr = 5; // `accDescr { ... }`
 
 const _diagramBit = 1;
+
+/// How far the end of a label is looked for, so that a long line of open ones
+/// stays linear.
+const _maxLook = 1000;
+
 const _kwBit = 2;
 const _proseKwBit = 4;
 const _actorKwBit = 8;
 const _constBit = 16;
 const _fnBit = 32;
+const _leadKwBit = 64; // a keyword only where a statement begins with it
 
 const RawEmbedExit _frontMatterEnd = _FrontMatterEnd();
 
@@ -196,6 +206,22 @@ final _words = WordTable.combine([
     _constBit,
   ),
   (const ['rgb', 'rgba', 'hsl', 'hsla'], _fnBit),
+  (
+    const [
+      'namespace',
+      'requirement',
+      'functionalRequirement',
+      'interfaceRequirement',
+      'performanceRequirement',
+      'physicalRequirement',
+      'designConstraint',
+      'element',
+      'service',
+      'group',
+      'junction',
+    ],
+    _leadKwBit,
+  ),
 ]);
 
 final Uint8List _mermaidIdent = _buildIdentTable();
@@ -243,7 +269,11 @@ final class _MermaidLexer extends Lexer {
         !s.isBalancedGuest &&
         !(s.isFirstLine && s.startsWithAt('---', 0)) &&
         s.scanUntil2(chDoubleQuote, chPercent) >= s.length) {
-      return StateId.root;
+      // `note left of A` and `accDescr {` may go on below.
+      final first = s.unitAt(s.skipBlanks(0));
+      if (first != 0x6E && first != 0x61) {
+        return StateId.root;
+      }
     }
     return lexLine(s, state);
   }
@@ -260,6 +290,12 @@ final class _MermaidLexer extends Lexer {
     }
     var expectActor = false;
     var braceDepth = 0;
+    var parenDepth = 0;
+    final lineStart = s.skipBlanks(0);
+    var statement = lineStart;
+    // Where a word that can be the name of a node has just ended.
+    var nameEnd = -1;
+    var opensNote = false;
     while (!s.atEnd) {
       if (frame != null) {
         switch (frame.mode) {
@@ -272,9 +308,18 @@ final class _MermaidLexer extends Lexer {
           case _string:
             frame = _stringBody(s, frame);
             continue;
+          case _note:
+            frame = _noteBody(s, frame);
+            continue;
+          case _descr:
+            frame = _descrBody(s, frame);
+            continue;
         }
       }
       final c = s.current;
+      if (s.pos == nameEnd && _nodeLabel(s)) {
+        continue;
+      }
       if (isBlankUnit(c)) {
         s.emit(TokenKind.plain, s.skipBlanks());
       } else if (c == chPercent && s.peek(1) == chPercent) {
@@ -327,16 +372,25 @@ final class _MermaidLexer extends Lexer {
           if (end > s.pos) {
             s.emit(TokenKind.annotation, end);
           }
-        } else if (braceDepth > 0) {
+        } else if (braceDepth > 0 ||
+            parenDepth > 0 ||
+            _isGitCommand(s, statement) ||
+            _isPortBeforeArrow(s, s.pos + 1)) {
           s.emitLength(TokenKind.punctuation, 1);
         } else {
           final after = s.skipBlanks(s.pos + 1);
           s.emitLength(TokenKind.punctuation, 1);
-          // Leave `links Alice: { ... }` to normal token scanning.
-          if (after < s.length && s.unitAt(after) != chOpenBrace) {
+          if (s.unitAt(after) == chOpenBrace) {
+            // `links Alice: { ... }`
+            s
+              ..emit(TokenKind.plain, after)
+              ..emitLength(TokenKind.punctuation, 1);
+            braceDepth++;
+          } else if (after < s.length) {
             _emitProseTail(s, s.pos);
           }
         }
+        opensNote = false;
         expectActor = false;
       } else if (c == chHash) {
         final hexEnd = s.scanFlags(charHex, s.pos + 1);
@@ -348,13 +402,15 @@ final class _MermaidLexer extends Lexer {
         } else {
           s.emitLength(TokenKind.punctuation, 1);
         }
-      } else if (c == chLess && s.peek(1) == chLess) {
-        final arrow = _sequenceOrClassArrow(s);
+      } else if (c == chLess || c == chSlash || c == chBackslash) {
+        final arrow = _arrowLength(s, s.pos);
         if (arrow > 0) {
           s.emitLength(TokenKind.operator, arrow);
           expectActor = true;
+        } else if (c != chLess || s.peek(1) != chLess) {
+          s.emitLength(TokenKind.plain, 1);
         } else {
-          final close = s.indexFrom('>>', s.pos + 2);
+          final close = _indexWithin(s, '>>', s.pos + 2);
           s.emit(
             close >= 0 ? TokenKind.annotation : TokenKind.operator,
             close >= 0 ? close + 2 : s.pos + 2,
@@ -384,8 +440,10 @@ final class _MermaidLexer extends Lexer {
           c == chStar ||
           c == chTilde ||
           c == chPlus) {
-        final arrow = _sequenceOrClassArrow(s);
-        if (arrow > 0) {
+        final arrow = _arrowLength(s, s.pos);
+        if (_edgeText(s)) {
+          expectActor = true;
+        } else if (arrow > 0) {
           s.emitLength(TokenKind.operator, arrow);
           expectActor = true;
         } else if (c == chMinus && isDigitUnit(s.peek(1))) {
@@ -395,7 +453,10 @@ final class _MermaidLexer extends Lexer {
         } else if (c == chDot && isDigitUnit(s.peek(1))) {
           s.emit(TokenKind.number, s.numberEnd());
         } else {
-          s.emitLength(TokenKind.operator, 1);
+          s.emit(
+            TokenKind.operator,
+            c == chDot ? s.scanRunOf(chDot) : s.pos + 1,
+          );
         }
       } else if (isDigitUnit(c)) {
         s.emit(TokenKind.number, s.numberEnd());
@@ -404,9 +465,11 @@ final class _MermaidLexer extends Lexer {
         final end = _scanKeywordOrIdent(s, start);
         final tag = s.lookupRange(_words, start, end);
         final erLen = _erArrowAt(s, start);
-        if (erLen > 0) {
-          s.emitLength(TokenKind.operator, erLen);
-          expectActor = false;
+        // `o--` and `x--x`: the letter is an end of the link.
+        final linkLen = end == start + 1 ? _arrowLength(s, start) : 0;
+        if (erLen > 0 || linkLen > 0) {
+          s.emitLength(TokenKind.operator, erLen > 0 ? erLen : linkLen);
+          expectActor = true;
         } else if (braceDepth > 0) {
           final after = s.skipBlanks(end);
           if (after < s.length && s.unitAt(after) == chColon) {
@@ -419,11 +482,20 @@ final class _MermaidLexer extends Lexer {
         } else if ((tag & _diagramBit) != 0) {
           s.emit(TokenKind.keyword, end);
           expectActor = false;
-        } else if ((tag & _proseKwBit) != 0) {
+        } else if ((tag & _proseKwBit) != 0 &&
+            (start == statement || _isPieTitle(s, statement, start, end)) &&
+            !_followedByArrow(s, end)) {
           s.emit(TokenKind.keyword, end);
           expectActor = false;
           final after = s.skipBlanks(end);
-          if (after < s.length &&
+          if (start == lineStart &&
+              s.unitAt(after) == chOpenBrace &&
+              s.isWord(start, end, 'accDescr')) {
+            s
+              ..emit(TokenKind.plain, after)
+              ..emitLength(TokenKind.punctuation, 1);
+            frame = s.states.node(_descr);
+          } else if (after < s.length &&
               !(s.unitAt(after) == chPercent &&
                   s.unitAt(after + 1) == chPercent)) {
             if (s.unitAt(after) == chColon) {
@@ -436,7 +508,13 @@ final class _MermaidLexer extends Lexer {
         } else if ((tag & _actorKwBit) != 0) {
           s.emit(TokenKind.keyword, end);
           expectActor = true;
-        } else if ((tag & _kwBit) != 0) {
+        } else if ((tag & _kwBit) != 0 ||
+            (tag & _leadKwBit) != 0 &&
+                start == statement &&
+                _beginsName(s, s.skipBlanks(end))) {
+          if (start == lineStart && _opensNote(s, start, end)) {
+            opensNote = true;
+          }
           s.emit(TokenKind.keyword, end);
           expectActor = false;
         } else if ((tag & _constBit) != 0) {
@@ -446,16 +524,15 @@ final class _MermaidLexer extends Lexer {
             s.unitAt(s.skipBlanks(end)) == chOpenParen) {
           s.emit(TokenKind.function, end);
           expectActor = false;
-        } else if ((s.unitAt(start) == 0x6F || s.unitAt(start) == 0x78) &&
-            end == start + 1 &&
-            _startsFlowConnector(s, start)) {
-          final len = _sequenceOrClassArrow(s);
-          s.emitLength(TokenKind.operator, len > 0 ? len : 1);
-          expectActor = true;
         } else if (expectActor || _followedByArrow(s, end)) {
           s.emit(TokenKind.type, end);
+          nameEnd = end;
           expectActor = false;
         } else {
+          // `+deposit(amount)` is a method, not a node with a label.
+          if (start != statement + 1 || isBlankUnit(s.unitAt(start - 1))) {
+            nameEnd = end;
+          }
           final after = s.skipBlanks(end);
           if (after < s.length && s.unitAt(after) == chColon) {
             s.emit(TokenKind.key, end);
@@ -464,15 +541,32 @@ final class _MermaidLexer extends Lexer {
           }
           expectActor = false;
         }
-      } else if (c == chOpenParen ||
-          c == chCloseParen ||
-          c == chCloseBracket ||
-          c == chComma ||
-          c == chSemicolon) {
+      } else if (c == chOpenParen) {
+        // `Alice()->>John`, `foo ()-- bar`
+        final arrow = _arrowLength(s, s.pos);
+        if (arrow > 0) {
+          s.emitLength(TokenKind.operator, arrow);
+          expectActor = true;
+        } else {
+          s.emitLength(TokenKind.punctuation, 1);
+          parenDepth++;
+        }
+      } else if (c == chCloseParen) {
+        s.emitLength(TokenKind.punctuation, 1);
+        if (parenDepth > 0) {
+          parenDepth--;
+        }
+      } else if (c == chSemicolon) {
+        s.emitLength(TokenKind.punctuation, 1);
+        statement = s.skipBlanks();
+      } else if (c == chCloseBracket || c == chComma) {
         s.emitLength(TokenKind.punctuation, 1);
       } else {
         s.emit(TokenKind.plain, s.characterEnd(s.pos));
       }
+    }
+    if (frame == null && opensNote) {
+      frame = s.states.node(_note);
     }
     return s.states.idOf(frame);
   }
@@ -625,67 +719,276 @@ final class _MermaidLexer extends Lexer {
 
   static bool _followedByArrow(TokenScanner s, int end) {
     final next = s.skipBlanks(end);
-    if (next >= s.length) {
-      return false;
-    }
-    return _sequenceOrClassArrowAt(s, next) > 0;
+    return next < s.length &&
+        (_arrowLength(s, next) > 0 ||
+            _erArrowAt(s, next) > 0 ||
+            s.startsWithAt('-.', next));
   }
 
-  static bool _startsFlowConnector(TokenScanner s, int start) =>
-      s.startsWithAt('o--o', start) || s.startsWithAt('x--x', start);
-
-  static int _sequenceOrClassArrow(TokenScanner s) =>
-      _sequenceOrClassArrowAt(s, s.pos);
-
-  static int _sequenceOrClassArrowAt(TokenScanner s, int at) {
-    const arrows = [
-      '<<-->>',
-      '<<->>',
-      '<-.->',
-      '<-->',
-      '<==>',
-      '-->>',
-      '-.->',
-      '..|>',
-      '--|>',
-      '<|--',
-      'o--o',
-      'x--x',
-      '-->',
-      '---',
-      '--x',
-      '--)',
-      '--o',
-      '->>',
-      '==>',
-      '===',
-      '-.-',
-      '~~~',
-      '..*',
-      '..o',
-      '--*',
-      '<--',
-      '<..',
-      '->',
-      '-x',
-      '-)',
-      '*--',
-      'o--',
-    ];
-    for (final arrow in arrows) {
-      if (s.startsWithAt(arrow, at)) {
-        var len = arrow.length;
-        final after = s.unitAt(at + len);
-        if ((after == chPlus || after == chMinus) &&
-            (arrow.endsWith('>') ||
-                arrow.endsWith(')') ||
-                arrow.endsWith('x'))) {
-          len++;
-        }
-        return len;
+  /// Length of the link or message arrow at [at], or 0.
+  ///
+  /// It is a line of `-`, `=`, `.`, `~`, or `-.-` with an optional head at
+  /// either end, as in `-->`, `<|--`, `o--o`, `-.->`, `()->>`, and `/|-`.
+  static int _arrowLength(TokenScanner s, int at) {
+    final bodyAt = at + _leftHeadLength(s, at);
+    final hasLeft = bodyAt > at;
+    final c = s.unitAt(bodyAt);
+    if (c != chMinus && c != chEquals && c != chDot && c != chTilde) {
+      return 0;
+    }
+    var bodyEnd = s.scanRunOf(c, bodyAt);
+    var line = bodyEnd - bodyAt;
+    if (c == chMinus && line == 1 && s.unitAt(bodyEnd) == chDot) {
+      bodyEnd = s.scanRunOf(chDot, bodyEnd);
+      if (s.unitAt(bodyEnd) != chMinus) {
+        return 0;
       }
+      bodyEnd++;
+      line = 3;
+    }
+    final leftUnit = s.unitAt(at);
+    final leftLetter = hasLeft && (leftUnit == 0x6F || leftUnit == 0x78);
+    if (leftLetter && line < 2) {
+      return 0;
+    }
+    final right = _rightHeadLength(s, bodyEnd);
+    if (leftLetter && s.unitAt(bodyEnd) == chGreater) {
+      // A node called `o` or `x`: `x-->y`.
+      return 0;
+    }
+    if (right == 0) {
+      final least = switch (c) {
+        chTilde => 3,
+        chMinus => hasLeft && leftUnit != chLess ? 1 : 2,
+        _ => 2,
+      };
+      // Dots alone are an ellipsis.
+      if (line < least || c == chDot && line > 2 && !hasLeft) {
+        return 0;
+      }
+    } else if (c == chTilde || c != chMinus && line < 2) {
+      return 0;
+    }
+    var end = bodyEnd + right;
+    // `->>+` activates and `-->>-` deactivates.
+    final after = s.unitAt(end);
+    final head = right > 0 ? s.unitAt(end - 1) : -1;
+    if ((after == chPlus || after == chMinus) &&
+        (head == chGreater || head == 0x78 || head == chCloseParen)) {
+      end++;
+    }
+    return end - at;
+  }
+
+  static int _leftHeadLength(TokenScanner s, int at) {
+    final next = s.unitAt(at + 1);
+    switch (s.unitAt(at)) {
+      case chLess:
+        return next == chLess || next == chBar ? 2 : 1;
+      case chStar || 0x6F || 0x78:
+        return 1;
+      case chOpenParen:
+        // `()->>` and `()<<->>`
+        return next == chCloseParen
+            ? s.unitAt(at + 2) == chLess
+                  ? 2 + _leftHeadLength(s, at + 2)
+                  : 2
+            : 0;
+      case final c && (chSlash || chBackslash):
+        return next == chBar || next == c ? 2 : 0;
     }
     return 0;
+  }
+
+  static int _rightHeadLength(TokenScanner s, int at) {
+    final next = s.unitAt(at + 1);
+    final length = switch (s.unitAt(at)) {
+      chGreater => next == chGreater ? 2 : 1,
+      chBar when next == chGreater || next == chSlash || next == chBackslash =>
+        2,
+      final c && (chSlash || chBackslash) when next == c => 2,
+      chCloseParen || chStar || 0x6F || 0x78 => 1,
+      _ => 0,
+    };
+    // `->>()John`
+    return s.unitAt(at + length) == chOpenParen &&
+            s.unitAt(at + length + 1) == chCloseParen
+        ? length + 2
+        : length;
+  }
+
+  /// Emits a link with its text, `-- text -->`, and says whether there is one.
+  static bool _edgeText(TokenScanner s) {
+    final start = s.pos;
+    final c = s.current;
+    final dotted = c == chMinus && s.peek(1) == chDot;
+    if (!dotted && (c != chMinus && c != chEquals || s.peek(1) != c)) {
+      return false;
+    }
+    final textAt = s.skipBlanks(start + 2);
+    if (s.unitAt(start + 2) == c ||
+        s.unitAt(textAt) == chDoubleQuote ||
+        _rightHeadLength(s, start + 2) > 0 && textAt == start + 2 ||
+        dotted && s.unitAt(start + 2) == chMinus) {
+      return false;
+    }
+    final last = math.min(s.length - 1, textAt + _maxLook);
+    for (var i = textAt + 1; i < last; i++) {
+      final unit = s.unitAt(i);
+      if (unit == chPercent && s.unitAt(i + 1) == chPercent ||
+          unit == chColon) {
+        return false;
+      }
+      final int length;
+      if (dotted) {
+        final dots = unit == chDot ? s.scanRunOf(chDot, i) : i;
+        length = dots > i && s.unitAt(dots) == chMinus
+            ? dots + 1 + _rightHeadLength(s, dots + 1) - i
+            : 0;
+      } else {
+        length = unit == c ? _arrowLength(s, i) : 0;
+        if (length == 2) {
+          return false;
+        }
+      }
+      if (length > 0) {
+        s
+          ..emit(TokenKind.operator, start + 2)
+          ..emit(TokenKind.plain, textAt);
+        _emitLabelRange(s, i);
+        s.emitLength(TokenKind.operator, length);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Emits the shape and the text of a node behind its name, `(text)`,
+  /// `{text}`, or `>text]`, and says whether there is one.
+  ///
+  /// A text in quotes is left to the string scanner.
+  static bool _nodeLabel(TokenScanner s) {
+    final start = s.pos;
+    final int openLength;
+    final String close;
+    switch (s.current) {
+      case chOpenParen:
+        (openLength, close) = switch (s.peek(1)) {
+          chOpenParen => s.peek(2) == chOpenParen ? (3, ')))') : (2, '))'),
+          chOpenBracket => (2, '])'),
+          chMinus => (2, '-)'),
+          _ => (1, ')'),
+        };
+      case chOpenBrace:
+        (openLength, close) = s.peek(1) == chOpenBrace ? (2, '}}') : (1, '}');
+      case chGreater:
+        (openLength, close) = (1, ']');
+      default:
+        return false;
+    }
+    final textAt = start + openLength;
+    final end = _indexWithin(s, close, textAt);
+    if (end <= textAt) {
+      return false;
+    }
+    for (var i = textAt; i < end; i++) {
+      if (s.unitAt(i) == chDoubleQuote) {
+        return false;
+      }
+    }
+    final behind = end + close.length;
+    final after = s.skipBlanks(behind);
+    final unit = s.unitAt(after);
+    if (after < s.length &&
+        unit != chSemicolon &&
+        unit != chAmp &&
+        unit != chAt &&
+        !(unit == chPercent && s.unitAt(after + 1) == chPercent) &&
+        !s.startsWithAt(':::', after) &&
+        !s.startsWithAt('-.', after) &&
+        _arrowLength(s, after) == 0) {
+      return false;
+    }
+    s.emitLength(TokenKind.punctuation, openLength);
+    _emitLabelRange(s, end);
+    s.emit(TokenKind.punctuation, behind);
+    return true;
+  }
+
+  /// Like `s.indexFrom`, but looks no further than [_maxLook].
+  static int _indexWithin(TokenScanner s, String text, int from) {
+    final last = math.min(s.length, from + _maxLook);
+    for (var i = from; i < last; i++) {
+      if (s.startsWithAt(text, i)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  static bool _isPieTitle(TokenScanner s, int statement, int start, int end) =>
+      s.startsWithAt('pie', statement) && s.isWord(start, end, 'title');
+
+  /// Whether the statement is one of a `gitGraph`, where `id: "a" tag: "b"`
+  /// are attributes.
+  static bool _isGitCommand(TokenScanner s, int statement) =>
+      s.startsWithAt('commit ', statement) ||
+      s.startsWithAt('merge ', statement) ||
+      s.startsWithAt('cherry-pick ', statement);
+
+  /// Whether a side of an `architecture` edge stands at [at]: `db:L -- R:api`.
+  static bool _isPortBeforeArrow(TokenScanner s, int at) {
+    final side = s.unitAt(at);
+    return (side == 0x4C || side == 0x52 || side == 0x54 || side == 0x42) &&
+        isBlankUnit(s.unitAt(at + 1)) &&
+        _arrowLength(s, s.skipBlanks(at + 1)) > 0;
+  }
+
+  static bool _beginsName(TokenScanner s, int at) =>
+      isIdentStartUnit(s.unitAt(at)) || s.unitAt(at) == chDoubleQuote;
+
+  /// Whether the word begins `note left of A` or `note right of A`, whose text
+  /// is on the lines below unless a colon follows.
+  static bool _opensNote(TokenScanner s, int start, int end) {
+    if (!s.isWord(start, end, 'note')) {
+      return false;
+    }
+    final side = s.skipBlanks(end);
+    return s.startsWithAt('left of ', side) ||
+        s.startsWithAt('right of ', side);
+  }
+
+  static LexStateNode? _noteBody(TokenScanner s, LexStateNode frame) {
+    final first = s.skipBlanks(0);
+    if (s.pos == 0 && s.startsWithAt('end', first)) {
+      final word = s.skipBlanks(first + 3);
+      if (word > first + 3 &&
+          s.startsWithAt('note', word) &&
+          s.skipBlanks(word + 4) == s.length) {
+        s
+          ..emit(TokenKind.plain, first)
+          ..emit(TokenKind.keyword, first + 3)
+          ..emit(TokenKind.plain, word)
+          ..emit(TokenKind.keyword, word + 4);
+        return null;
+      }
+    }
+    s.emit(TokenKind.plain, s.skipBlanks());
+    _emitLabelRange(s, s.length);
+    return frame;
+  }
+
+  static LexStateNode? _descrBody(TokenScanner s, LexStateNode frame) {
+    s.emit(TokenKind.plain, s.skipBlanks());
+    final close = s.indexOfChar(chCloseBrace);
+    if (close < 0) {
+      s.emitRest(TokenKind.string);
+      return frame;
+    }
+    s
+      ..emit(TokenKind.string, close)
+      ..emitLength(TokenKind.punctuation, 1);
+    return null;
   }
 
   static int _erArrow(TokenScanner s) => _erArrowAt(s, s.pos);

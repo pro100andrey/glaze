@@ -1,6 +1,8 @@
 /// Sideways scrolling of a view whose lines are drawn shifted.
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -19,8 +21,12 @@ final class GlazeSideScroll extends StatefulWidget {
     required this.thumbColor,
     required this.onMetricsChanged,
     required this.child,
+    this.reserveStrip = true,
     super.key,
   });
+
+  /// Height of the strip.
+  static const double stripHeight = 10;
 
   /// Controller of the strip.
   final ScrollController controller;
@@ -37,6 +43,9 @@ final class GlazeSideScroll extends StatefulWidget {
   /// Called when the extent changes, which can move the offset without telling
   /// the listeners of [controller].
   final VoidCallback onMetricsChanged;
+
+  /// Whether the strip takes its room also while the lines fit.
+  final bool reserveStrip;
 
   /// The vertically scrolling view.
   final Widget child;
@@ -113,69 +122,96 @@ class _GlazeSideScrollState extends State<GlazeSideScroll> {
     // A mouse selects text.
     final devices = {...behavior.dragDevices}..remove(PointerDeviceKind.mouse);
     final settings = MediaQuery.maybeGestureSettingsOf(context);
-    return Column(
-      children: [
-        Expanded(
-          child: Listener(
-            onPointerSignal: _handleSignal,
-            child: Stack(
-              fit: StackFit.passthrough,
-              children: [
-                widget.child,
-                // Over the view, to be asked before the gestures of selection.
-                Positioned.fill(
-                  child: RawGestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    excludeFromSemantics: true,
-                    gestures: {
-                      _SidewaysDragRecognizer:
-                          GestureRecognizerFactoryWithHandlers<
-                            _SidewaysDragRecognizer
-                          >(
-                            () => _SidewaysDragRecognizer(
-                              () => _scrollable != null,
-                            ),
-                            (recognizer) => recognizer
-                              ..onStart = _startPan
-                              ..onUpdate = ((details) => _pan?.update(details))
-                              ..onEnd = ((details) => _pan?.end(details))
-                              ..onCancel = (() => _pan?.cancel())
-                              ..velocityTrackerBuilder = behavior
-                                  .velocityTrackerBuilder(context)
-                              ..gestureSettings = settings
-                              ..supportedDevices = devices,
+    return LayoutBuilder(
+      builder: (context, constraints) => _layout(
+        behavior,
+        devices,
+        settings,
+        _stripHeight(constraints),
+      ),
+    );
+  }
+
+  double _stripHeight(BoxConstraints constraints) {
+    const height = GlazeSideScroll.stripHeight;
+    final view = math.max(0, constraints.maxWidth - widget.stripLeft);
+    // A view this low is left to the code.
+    return constraints.maxHeight < 2 * height ||
+            !widget.reserveStrip && widget.contentWidth <= view
+        ? 0
+        : height;
+  }
+
+  Widget _layout(
+    ScrollBehavior behavior,
+    Set<PointerDeviceKind> devices,
+    DeviceGestureSettings? settings,
+    double stripHeight,
+  ) => Column(
+    children: [
+      Expanded(
+        child: Listener(
+          onPointerSignal: _handleSignal,
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              widget.child,
+              // Over the view, to be asked before the gestures of selection.
+              Positioned.fill(
+                child: RawGestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  excludeFromSemantics: true,
+                  gestures: {
+                    _SidewaysDragRecognizer:
+                        GestureRecognizerFactoryWithHandlers<
+                          _SidewaysDragRecognizer
+                        >(
+                          () => _SidewaysDragRecognizer(
+                            () => _scrollable != null,
                           ),
-                    },
-                  ),
+                          (recognizer) => recognizer
+                            ..onStart = _startPan
+                            ..onUpdate = ((details) => _pan?.update(details))
+                            ..onEnd = ((details) => _pan?.end(details))
+                            ..onCancel = (() => _pan?.cancel())
+                            ..velocityTrackerBuilder = behavior
+                                .velocityTrackerBuilder(context)
+                            ..gestureSettings = settings
+                            ..supportedDevices = devices,
+                        ),
+                  },
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-        Padding(
-          padding: EdgeInsets.only(left: widget.stripLeft),
-          child: RawScrollbar(
-            controller: widget.controller,
-            thumbVisibility: false,
-            thickness: 6,
-            radius: const Radius.circular(3),
-            thumbColor: widget.thumbColor,
-            child: NotificationListener<ScrollMetricsNotification>(
-              onNotification: (_) {
-                widget.onMetricsChanged();
-                return false;
-              },
-              child: SingleChildScrollView(
-                controller: widget.controller,
-                scrollDirection: Axis.horizontal,
-                child: SizedBox(width: widget.contentWidth, height: 10),
+      ),
+      Padding(
+        padding: EdgeInsets.only(left: widget.stripLeft),
+        child: RawScrollbar(
+          controller: widget.controller,
+          thumbVisibility: false,
+          thickness: 6,
+          radius: const Radius.circular(3),
+          thumbColor: widget.thumbColor,
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: (_) {
+              widget.onMetricsChanged();
+              return false;
+            },
+            child: SingleChildScrollView(
+              controller: widget.controller,
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: widget.contentWidth,
+                height: stripHeight,
               ),
             ),
           ),
         ),
-      ],
-    );
-  }
+      ),
+    ],
+  );
 }
 
 /// A horizontal drag that is not claimed while there is nothing to scroll, so

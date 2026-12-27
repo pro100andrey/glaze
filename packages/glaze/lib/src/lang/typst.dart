@@ -559,7 +559,9 @@ final class _TypstLexer extends Lexer {
           s.emit(TokenKind.keyword, end);
         } else if ((tag & _constBit) != 0) {
           s.emit(TokenKind.constant, end);
-        } else if (next == chOpenParen || next == chOpenBracket) {
+        } else if (s.unitAt(end) == chOpenParen ||
+            s.unitAt(end) == chOpenBracket) {
+          // Behind a blank it is an argument or a body: `#for x in items [..]`
           s.emit(TokenKind.function, end);
         } else if (next == chColon) {
           s.emit(TokenKind.key, end);
@@ -648,7 +650,9 @@ final class _TypstLexer extends Lexer {
           s.emit(TokenKind.keyword, end);
         } else if ((tag & _constBit) != 0) {
           s.emit(TokenKind.constant, end);
-        } else if (next == chOpenParen || next == chOpenBracket) {
+        } else if (s.unitAt(end) == chOpenParen ||
+            s.unitAt(end) == chOpenBracket) {
+          // Behind a blank it is an argument or a body: `#for x in items [..]`
           s.emit(TokenKind.function, end);
         } else if (next == chColon) {
           s.emit(TokenKind.key, end);

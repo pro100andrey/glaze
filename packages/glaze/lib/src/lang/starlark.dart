@@ -72,6 +72,10 @@ final class _StarlarkLexer extends Lexer {
   @override
   StateId lexLine(TokenScanner s, StateId state) {
     var frame = s.states[state];
+    if (frame != null && s.atEnd && (frame.flags & _triple) == 0) {
+      // An empty line ends a string continued by a backslash.
+      frame = null;
+    }
     while (!s.atEnd) {
       if (frame != null) {
         frame = _stringBody(s, frame);
@@ -167,6 +171,10 @@ final class _StarlarkLexer extends Lexer {
           raw ? TokenKind.string : TokenKind.escape,
           next < len ? s.characterEnd(next) : len,
         );
+        if (next >= len) {
+          // The string goes on below.
+          return frame;
+        }
       } else if (triple) {
         if (s.peek(1) == quote && s.peek(2) == quote) {
           s.emitLength(TokenKind.string, 3);

@@ -834,20 +834,18 @@ class _GlazeCodeBlockState extends State<GlazeCodeBlock> {
         stripLeft: gutterWidth,
         thumbColor: gutter.dividerColor,
         onMetricsChanged: _syncHorizontal,
+        reserveStrip: false,
         child: verticalList,
       );
 
       final intrinsicHeight =
-          displayLines * lineHeight + block.padding.vertical + 10;
+          displayLines * lineHeight + block.padding.vertical;
       body = Directionality(
         textDirection: TextDirection.ltr,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: intrinsicHeight),
-          child: _VirtualBodyBox(
-            intrinsicWidth: gutterWidth + contentWidth,
-            intrinsicHeight: intrinsicHeight,
-            child: virtualColumn,
-          ),
+        child: _VirtualBodyBox(
+          intrinsicWidth: gutterWidth + contentWidth,
+          intrinsicHeight: intrinsicHeight,
+          child: virtualColumn,
         ),
       );
     } else {
@@ -1565,12 +1563,30 @@ final class _RenderVirtualBodyBox extends RenderProxyBox {
   double computeMaxIntrinsicWidth(double height) => _intrinsicWidth;
 
   @override
-  double computeMinIntrinsicHeight(double width) => _intrinsicHeight;
+  double computeMinIntrinsicHeight(double width) => _heightAt(width);
 
   @override
-  double computeMaxIntrinsicHeight(double width) => _intrinsicHeight;
+  double computeMaxIntrinsicHeight(double width) => _heightAt(width);
+
+  /// The lines, and the scroll strip under them if they are wider than [width].
+  double _heightAt(double width) => width < _intrinsicWidth
+      ? _intrinsicHeight + GlazeSideScroll.stripHeight
+      : _intrinsicHeight;
 
   @override
-  Size computeDryLayout(BoxConstraints constraints) =>
-      constraints.constrain(Size(_intrinsicWidth, _intrinsicHeight));
+  void performLayout() {
+    final child = this.child!
+      ..layout(
+        BoxConstraints(
+          maxHeight: _heightAt(constraints.maxWidth),
+        ).enforce(constraints),
+        parentUsesSize: true,
+      );
+    size = child.size;
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.constrain(
+    Size(_intrinsicWidth, _heightAt(constraints.maxWidth)),
+  );
 }

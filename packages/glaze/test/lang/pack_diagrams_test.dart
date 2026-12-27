@@ -317,6 +317,126 @@ strict digraph G {
     });
   });
 
+  group('mermaid as in its documentation', () {
+    List<String> marks(String line) {
+      expect(_checkInvariants(mermaidLanguage, line), isNull, reason: line);
+      return _marked(mermaidLanguage, line);
+    }
+
+    test('reads the text of a node and goes on behind it', () {
+      expect(marks('A(Read the title) --> B{Pass and fail} --> C'), [
+        'punctuation:(',
+        'string:Read the title',
+        'punctuation:)',
+        'operator:-->',
+        'type:B',
+        'punctuation:{',
+        'string:Pass and fail',
+        'punctuation:}',
+        'operator:-->',
+        'type:C',
+      ]);
+      expect(marks('C-->D(fa:fa-spinner)'), [
+        'type:C',
+        'operator:-->',
+        'type:D',
+        'punctuation:(',
+        'string:fa:fa-spinner',
+        'punctuation:)',
+      ]);
+      for (final (open, close) in [
+        ('((', '))'),
+        ('(((', ')))'),
+        ('([', '])'),
+        ('{{', '}}'),
+        ('>', ']'),
+      ]) {
+        expect(marks('id${open}a and b$close --> c'), [
+          'punctuation:$open',
+          'string:a and b',
+          'punctuation:$close',
+          'operator:-->',
+          'type:c',
+        ]);
+      }
+    });
+
+    test('keeps a method apart from a node', () {
+      expect(marks('+deposit(amount) bool'), isNot(contains('string:amount')));
+      expect(marks('+deposit(amount)'), isNot(contains('string:amount')));
+    });
+
+    test('reads an arrow with a head at either end', () {
+      for (final arrow in [
+        '<|--', '<|..', '<-->', '<--', '<..', 'o--', '*--', '--o', '--*', //
+        '--x', 'o--o', 'x--x', '--|>', '..|>', '..>', '<|--|>', '-->', //
+        '--->', '---->', '==>', '====>', '-.->', '-..->', '~~~', '---', //
+        '->>', '-->>', '<<->>', '<<-->>', '-x', '--)', '-)', r'-|\', //
+        '-|/', r'--\\', '-//', '/|-', r'\|--', '()--', '--()', //
+      ]) {
+        expect(marks('A $arrow B'), ['type:A', 'operator:$arrow', 'type:B']);
+      }
+      expect(marks('Alice->>()John: hi').take(3), [
+        'type:Alice',
+        'operator:->>()',
+        'type:John',
+      ]);
+    });
+
+    test('reads the text inside of a link', () {
+      for (final (open, close) in [
+        ('--', '-->'),
+        ('--', '---'),
+        ('==', '==>'),
+        ('-.', '.->'),
+      ]) {
+        expect(marks('A$open this and that $close B'), [
+          'type:A',
+          'operator:$open',
+          'string:this and that ',
+          'operator:$close',
+          'type:B',
+        ]);
+      }
+    });
+
+    test('takes a word for a keyword only where a statement begins', () {
+      expect(marks('Rock and roll'), isEmpty);
+      expect(marks('title Rock and roll'), [
+        'keyword:title',
+        'string:Rock and roll',
+      ]);
+      expect(marks('pie title Pets'), [
+        'keyword:pie',
+        'keyword:title',
+        'string:Pets',
+      ]);
+      expect(marks('namespace Shapes {').first, 'keyword:namespace');
+      expect(marks('requirement test_req {').first, 'keyword:requirement');
+      expect(marks('element test_entity {').first, 'keyword:element');
+    });
+
+    test('reads notes and descriptions of many lines', () {
+      const note = 'note right of A\n  loop --> B\nend note\nA --> B\n';
+      expect(_checkInvariants(mermaidLanguage, note), isNull);
+      expect(_marked(mermaidLanguage, note, 1), ['string:loop --> B']);
+      expect(_marked(mermaidLanguage, note, 2), [
+        'keyword:end',
+        'keyword:note',
+      ]);
+      expect(_marked(mermaidLanguage, note, 3).first, 'type:A');
+      for (final behind in ['A; note right of B', 'A; accDescr {']) {
+        expect(_checkInvariants(mermaidLanguage, '$behind\nA --> B'), isNull);
+      }
+      const single = 'note right of A : text\nA --> B\n';
+      expect(_marked(mermaidLanguage, single, 1).first, 'type:A');
+      const descr = 'accDescr {\n  loop and\n}\nA --> B\n';
+      expect(_checkInvariants(mermaidLanguage, descr), isNull);
+      expect(_marked(mermaidLanguage, descr, 1), ['string:loop and']);
+      expect(_marked(mermaidLanguage, descr, 3).first, 'type:A');
+    });
+  });
+
   group('plantumlLanguage', () {
     const sample = '''
 @startuml
@@ -394,6 +514,125 @@ class B
       expect(kinds(4).first, TokenKind.keyword);
       expect(kinds(6).first, TokenKind.keyword);
       expect(_checkInvariants(plantumlLanguage, notes), isNull);
+    });
+
+    List<String> marks(String line) {
+      expect(_checkInvariants(plantumlLanguage, line), isNull, reason: line);
+      return _marked(plantumlLanguage, line);
+    }
+
+    test('reads notes in any case and about a member', () {
+      for (final (head, end) in [
+        ('Note left of Alice', 'End Note'),
+        ('note right of A::counter', 'end note'),
+        ('note right of A::"start(int ms)"', 'endnote'),
+      ]) {
+        final source = '$head\nclass --> B\n$end\nclass B\n';
+        expect(_checkInvariants(plantumlLanguage, source), isNull);
+        expect(_marked(plantumlLanguage, source, 1), ['string:class --> B']);
+        expect(_marked(plantumlLanguage, source, 3).first, 'keyword:class');
+      }
+      // One line, or a field of a class.
+      for (final head in ['note right of A::b : text', 'Note note']) {
+        final source = '$head\nclass B\n';
+        expect(_marked(plantumlLanguage, source, 1).first, 'keyword:class');
+      }
+    });
+
+    test('reads a legend, a title, and other text of many lines', () {
+      for (final (head, end) in [
+        ('legend', 'endlegend'),
+        ('legend top left', 'end legend'),
+        ('title', 'end title'),
+        ('header', 'endheader'),
+        ('ref over A, B', 'end ref'),
+      ]) {
+        final source = '$head\nclass --> B\n$end\nclass B\n';
+        expect(_checkInvariants(plantumlLanguage, source), isNull);
+        expect(
+          _marked(plantumlLanguage, source, 1),
+          ['string:class --> B'],
+          reason: head,
+        );
+        expect(_marked(plantumlLanguage, source, 3).first, 'keyword:class');
+      }
+      const member = 'class A {\n  title\n}\nclass B\n';
+      expect(_marked(plantumlLanguage, member, 3).first, 'keyword:class');
+      const open = 'legend\ntext\n@enduml\n';
+      expect(_marked(plantumlLanguage, open, 2), ['macro:@enduml']);
+    });
+
+    test('reads an activity up to its semicolon', () {
+      const source = ':one\nif two;\nstop\n';
+      expect(_checkInvariants(plantumlLanguage, source), isNull);
+      expect(_marked(plantumlLanguage, source, 1), [
+        'string:if two',
+        'punctuation:;',
+      ]);
+      expect(_marked(plantumlLanguage, source, 2), ['keyword:stop']);
+      for (final head in [
+        'repeat :one',
+        'backward:one',
+        'else:one',
+        '#red:a',
+      ]) {
+        expect(
+          _checkInvariants(plantumlLanguage, '$head\nif two;\nstop'),
+          isNull,
+        );
+      }
+      expect(marks('if (is it?) then (yes)'), [
+        'keyword:if',
+        'punctuation:(',
+        'string:is it?',
+        'punctuation:)',
+        'keyword:then',
+        'punctuation:(',
+        'string:yes',
+        'punctuation:)',
+      ]);
+    });
+
+    test('reads names in brackets and between colons', () {
+      expect(marks(':Main Admin: --> (Use it)'), [
+        'punctuation::',
+        'type:Main Admin',
+        'punctuation::',
+        'operator:-->',
+        'punctuation:(',
+        'type:Use it',
+        'punctuation:)',
+      ]);
+      expect(marks('[First Part] ..> [Other]'), [
+        'punctuation:[',
+        'type:First Part',
+        'punctuation:]',
+        'operator:..>',
+        'punctuation:[',
+        'type:Other',
+        'punctuation:]',
+      ]);
+    });
+
+    test('reads an arrow with a direction, a style, and a head', () {
+      for (final arrow in [
+        '-left->', '-[hidden]->', '-[#red]>', '-up[#red,dashed]->', '->x', //
+        r'-\', r'\\-', 'o->o', '<->', '<|-', '+--', '#--', '^--', '}--', //
+        '*-->', '||--o{', '}|..|{', '-(0)-', '--(0', '==', '~~', '.>', //
+      ]) {
+        expect(marks('A $arrow B'), ['type:A', 'operator:$arrow', 'type:B']);
+      }
+      expect(marks('- secret'), ['operator:-']);
+      expect(marks('import java.util.*'), isNot(contains('type:util')));
+    });
+
+    test('ends a quoted name at the end of the line', () {
+      const open = 'class "A\nclass B\n';
+      expect(_marked(plantumlLanguage, open, 1).first, 'keyword:class');
+      const long = 'usecase U as "one\nclass two"\nclass B\n';
+      expect(_checkInvariants(plantumlLanguage, long), isNull);
+      expect(_marked(plantumlLanguage, long, 1), ['string:class two"']);
+      expect(_marked(plantumlLanguage, long, 2).first, 'keyword:class');
     });
 
     test('keeps apostrophes inside notes without starting comments', () {
@@ -572,6 +811,25 @@ Visit https://typst.app for docs.
       );
     });
 
+    test('takes a name for a call only right before its bracket', () {
+      for (final line in ['#for x in items [a]', '#if ready [a]']) {
+        final kinds = _kinds(typstLanguage, line);
+        expect(kinds['items'] ?? kinds['ready'], TokenKind.variable);
+      }
+      expect(
+        _kinds(typstLanguage, '#{ if ready [a] }')['ready'],
+        TokenKind.variable,
+      );
+      expect(
+        _kinds(typstLanguage, '#{ strong[a] }')['strong'],
+        TokenKind.function,
+      );
+      expect(
+        _kinds(typstLanguage, '#let f(x) = x')['f'],
+        TokenKind.function,
+      );
+    });
+
     test('highlights else keyword after content blocks', () {
       const cond = '''
 #if ok [yes] else [no]
@@ -637,5 +895,27 @@ Visit https://typst.app for docs.
         }
       });
     }
+
+    test('diagram languages keep their invariants on words and arrows', () {
+      const words = [
+        'A', 'b1', 'o', 'x', 'title', 'and', 'note', 'Note', 'right of', //
+        'end note', 'legend', 'end legend', 'as', 'if', 'then', 'component', //
+        'usecase', 'accDescr', 'commit', '(', ')', '((', '))', '[', ']', '{', //
+        '}', '>', '-->', '--', '-', '..', '.', '<|--', 'o--', '==', '-.', //
+        '.->', '-left->', '-[#red]->', '-(0)-', '++', '::', ':', ';', '"', //
+        r'\', '/', "/'", "'/", '#red', '#line:red;', '<<', '>>', '|', '@', //
+        '@enduml', ' ', ' ', ' ', '\n', '\n', '%%', ',', '+', '~', '`', //
+      ];
+      final rng = Random(7);
+      for (var n = 0; n < 1500; n++) {
+        final text = [
+          for (var i = rng.nextInt(40); i > 0; i--)
+            words[rng.nextInt(words.length)],
+        ].join(rng.nextBool() ? ' ' : '');
+        for (final lang in [mermaidLanguage, plantumlLanguage]) {
+          expect(_checkInvariants(lang, text), isNull, reason: text);
+        }
+      }
+    });
   });
 }

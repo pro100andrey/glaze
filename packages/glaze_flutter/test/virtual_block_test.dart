@@ -382,4 +382,55 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(tester.getSize(find.byType(GlazeCodeBlock)).height, 12.0);
   });
+
+  testWidgets('does not overflow in a body of any height', (tester) async {
+    for (final showHeader in [true, false]) {
+      for (var height = 1.0; height <= 60; height += 3) {
+        await tester.pumpWidget(
+          _host(
+            GlazeCodeBlock(
+              code: _generateLines(100),
+              language: dartLanguage,
+              maxHeight: height,
+              showHeader: showHeader,
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull, reason: '$showHeader $height');
+        expect(tester.getSize(find.byType(GlazeCodeBlock)).height, height);
+      }
+    }
+  });
+
+  testWidgets('has room for the scroll strip only under wide lines', (
+    tester,
+  ) async {
+    Future<double> heightOf(int lines, {String end = ''}) async {
+      await tester.pumpWidget(
+        _host(
+          GlazeCodeBlock(
+            key: UniqueKey(),
+            code: List.filled(lines, 'final a = 1;$end').join('\n'),
+            language: dartLanguage,
+            maxHeight: 2000,
+            virtualizeThreshold: 10,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byType(ListView),
+        lines < 10 ? findsNothing : findsOneWidget,
+      );
+      return tester.getSize(find.byType(GlazeCodeBlock)).height;
+    }
+
+    final row = await heightOf(9) - await heightOf(8);
+    expect(await heightOf(10) - await heightOf(9), moreOrLessEquals(row));
+    expect(
+      await heightOf(10, end: ' // ${'wide ' * 100}') - await heightOf(10),
+      10,
+    );
+  });
 }

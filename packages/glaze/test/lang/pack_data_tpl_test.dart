@@ -175,6 +175,19 @@ server host="localhost" port=8080 {
   });
 
   group('starlarkLanguage', () {
+    test('goes on with a string whose line ends in a backslash', () {
+      const source = 'a = "one \\\ndef two" + b\ndef f():\n  pass\n';
+      expect(_checkInvariants(starlarkLanguage, source), isNull);
+      expect(_marked(starlarkLanguage, source, 1), [
+        'string:def two"',
+        'operator:+',
+      ]);
+      expect(_marked(starlarkLanguage, source, 2).first, 'keyword:def');
+      const cut = 'a = "one \\\n\ndef f():\n  pass\n';
+      expect(_checkInvariants(starlarkLanguage, cut), isNull);
+      expect(_marked(starlarkLanguage, cut, 2).first, 'keyword:def');
+    });
+
     const sample = '''
 # BUILD.bazel
 load("@rules_cc//cc:defs.bzl", "cc_library")
