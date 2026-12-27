@@ -6,12 +6,42 @@
 part of 'glaze_theme_data.dart';
 
 // **************************************************************************
-// ThemeExtensionsGenerator
+// ThemeGenGenerator
 // **************************************************************************
 
-mixin _$GlazeThemeData on ThemeExtension<GlazeThemeData> {
-  @override
-  ThemeExtension<GlazeThemeData> copyWith({
+mixin _$GlazeThemeData {
+  bool get canMerge => true;
+
+  static GlazeThemeData? lerp(GlazeThemeData? a, GlazeThemeData? b, double t) {
+    if (identical(a, b)) {
+      return a;
+    }
+
+    if (a == null) {
+      return t == 1.0 ? b : null;
+    }
+
+    if (b == null) {
+      return t == 0.0 ? a : null;
+    }
+
+    return GlazeThemeData(
+      brightness: t < 0.5 ? a.brightness : b.brightness,
+      textStyle: TextStyle.lerp(a.textStyle, b.textStyle, t)!,
+      backgroundColor: Color.lerp(a.backgroundColor, b.backgroundColor, t)!,
+      tokens: GlazeTokenStyles.lerp(a.tokens, b.tokens, t)!,
+      gutter: GlazeGutterTheme.lerp(a.gutter, b.gutter, t)!,
+      overlays: GlazeOverlayTheme.lerp(a.overlays, b.overlays, t)!,
+      block: GlazeBlockTheme.lerp(a.block, b.block, t)!,
+      rainbowBrackets: GlazeBracketPalette.lerp(
+        a.rainbowBrackets,
+        b.rainbowBrackets,
+        t,
+      ),
+    );
+  }
+
+  GlazeThemeData copyWith({
     Brightness? brightness,
     TextStyle? textStyle,
     Color? backgroundColor,
@@ -35,34 +65,26 @@ mixin _$GlazeThemeData on ThemeExtension<GlazeThemeData> {
     );
   }
 
-  @override
-  ThemeExtension<GlazeThemeData> lerp(
-    ThemeExtension<GlazeThemeData>? other,
-    double t,
-  ) {
-    if (other is! GlazeThemeData) {
-      return this;
-    }
-
+  GlazeThemeData merge(GlazeThemeData? other) {
     final _this = (this as GlazeThemeData);
 
-    return GlazeThemeData(
-      brightness: t < 0.5 ? _this.brightness : other.brightness,
-      textStyle: TextStyle.lerp(_this.textStyle, other.textStyle, t)!,
-      backgroundColor: Color.lerp(
-        _this.backgroundColor,
-        other.backgroundColor,
-        t,
-      )!,
-      tokens: GlazeTokenStyles.lerp(_this.tokens, other.tokens, t)!,
-      gutter: GlazeGutterTheme.lerp(_this.gutter, other.gutter, t)!,
-      overlays: GlazeOverlayTheme.lerp(_this.overlays, other.overlays, t)!,
-      block: GlazeBlockTheme.lerp(_this.block, other.block, t)!,
-      rainbowBrackets: GlazeBracketPalette.lerp(
-        _this.rainbowBrackets,
-        other.rainbowBrackets,
-        t,
-      ),
+    if (other == null || identical(_this, other)) {
+      return _this;
+    }
+
+    if (!other.canMerge) {
+      return other;
+    }
+
+    return copyWith(
+      brightness: other.brightness,
+      textStyle: _this.textStyle.merge(other.textStyle),
+      backgroundColor: other.backgroundColor,
+      tokens: _this.tokens.merge(other.tokens),
+      gutter: _this.gutter.merge(other.gutter),
+      overlays: _this.overlays.merge(other.overlays),
+      block: _this.block.merge(other.block),
+      rainbowBrackets: other.rainbowBrackets,
     );
   }
 

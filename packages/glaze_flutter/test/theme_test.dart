@@ -237,7 +237,11 @@ void main() {
   });
 
   test('GlazeThemeData.lerp interpolates tokens, colors, and brackets', () {
-    final mid = GlazeThemes.dark.lerp(GlazeThemes.light, 0.5) as GlazeThemeData;
+    final mid = GlazeThemeData.lerp(
+      GlazeThemes.dark,
+      GlazeThemes.light,
+      0.5,
+    )!;
     expect(
       mid.backgroundColor,
       Color.lerp(
@@ -348,11 +352,8 @@ void main() {
   testWidgets('a copy of a theme goes where a theme goes', (tester) async {
     const black = Color(0xFF000000);
     late GlazeThemeData resolved;
-    final ThemeExtension<GlazeThemeData> extension = GlazeThemes.oneDark
-        .copyWith(backgroundColor: black);
     await tester.pumpWidget(
       MaterialApp(
-        theme: ThemeData.dark().copyWith(extensions: [extension]),
         home: GlazeTheme(
           data: GlazeThemes.oneDark.copyWith(backgroundColor: black),
           child: Column(
@@ -390,85 +391,59 @@ void main() {
     expect(swapped.backgroundColor, GlazeThemes.oneDark.backgroundColor);
   });
 
-  testWidgets('context.glazeTheme resolves ancestor, extension, and fallback', (
+  test('GlazeThemeData.merge takes what the other theme has', () {
+    expect(GlazeThemes.dark.merge(null), GlazeThemes.dark);
+    expect(
+      GlazeThemes.dark.merge(GlazeThemes.light).backgroundColor,
+      GlazeThemes.light.backgroundColor,
+    );
+    expect(
+      GlazeThemes.dark.merge(GlazeThemes.light).tokens.keyword?.color,
+      GlazeThemes.light.tokens.keyword?.color,
+    );
+  });
+
+  testWidgets('GlazeTheme.of takes the nearest theme, then the platform', (
     tester,
   ) async {
     late GlazeThemeData resolved;
-
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: Builder(
-          builder: (context) {
-            resolved = context.glazeTheme;
-            return const SizedBox.shrink();
-          },
-        ),
-      ),
+    GlazeThemeData? own;
+    final probe = Builder(
+      builder: (context) {
+        resolved = context.glazeTheme;
+        own = GlazeTheme.maybeOf(context);
+        return const SizedBox.shrink();
+      },
     );
-    expect(resolved, GlazeThemes.light);
 
+    // Nothing is known of the platform.
     await tester.pumpWidget(
-      MaterialApp(
-        key: const ValueKey('light'),
-        theme: ThemeData.light(),
-        home: Builder(
-          builder: (context) {
-            resolved = context.glazeTheme;
-            return const SizedBox.shrink();
-          },
-        ),
-      ),
-    );
-    expect(resolved, GlazeThemes.light);
-
-    await tester.pumpWidget(
-      MaterialApp(
-        key: const ValueKey('dark'),
-        theme: ThemeData.dark(),
-        home: Builder(
-          builder: (context) {
-            resolved = context.glazeTheme;
-            return const SizedBox.shrink();
-          },
-        ),
-      ),
+      wrapWithView: false,
+      RawView(view: tester.view, child: probe),
     );
     expect(resolved, GlazeThemes.dark);
 
+    for (final (brightness, expected) in [
+      (Brightness.light, GlazeThemes.light),
+      (Brightness.dark, GlazeThemes.dark),
+    ]) {
+      await tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(platformBrightness: brightness),
+          child: probe,
+        ),
+      );
+      expect(resolved, expected);
+      expect(own, isNull);
+    }
+
     await tester.pumpWidget(
-      MaterialApp(
-        key: const ValueKey('ext'),
-        theme: ThemeData.dark().copyWith(
-          extensions: const [GlazeThemes.vsCodeDark],
-        ),
-        home: Builder(
-          builder: (context) {
-            resolved = context.glazeTheme;
-            return const SizedBox.shrink();
-          },
-        ),
+      GlazeTheme(
+        data: GlazeThemes.sepia,
+        child: GlazeTheme(data: GlazeThemes.vsCodeDark, child: probe),
       ),
     );
     expect(resolved, GlazeThemes.vsCodeDark);
-
-    await tester.pumpWidget(
-      MaterialApp(
-        key: const ValueKey('inherited'),
-        theme: ThemeData.dark().copyWith(
-          extensions: const [GlazeThemes.vsCodeDark],
-        ),
-        home: GlazeTheme(
-          data: GlazeThemes.githubLight,
-          child: Builder(
-            builder: (context) {
-              resolved = context.glazeTheme;
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
-      ),
-    );
-    expect(resolved, GlazeThemes.githubLight);
+    expect(own, GlazeThemes.vsCodeDark);
   });
 }

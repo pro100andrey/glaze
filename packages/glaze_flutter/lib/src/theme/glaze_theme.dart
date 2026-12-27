@@ -1,7 +1,7 @@
 /// Inherited theme widget and brightness-aware `BuildContext` lookup.
 library;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import 'glaze_theme_data.dart';
 import 'presets.dart';
@@ -16,25 +16,24 @@ final class GlazeTheme extends InheritedTheme {
 
   /// Resolves the effective [GlazeThemeData] for [context].
   ///
-  /// Lookup order:
-  /// 1. Nearest [GlazeTheme] ancestor.
-  /// 2. `Theme.of(context).extension<GlazeThemeData>()`.
-  /// 3. [GlazeThemes.light] or [GlazeThemes.dark] matching the ambient theme
-  ///    brightness (defaulting to [GlazeThemes.dark]).
+  /// It is the data of the nearest [GlazeTheme], or without one
+  /// [GlazeThemes.light] or [GlazeThemes.dark] for the brightness of the
+  /// platform, dark where that is not known.
+  ///
+  /// The theme of a design library is not looked at. `GlazeMaterial` of
+  /// `glaze_material` sets a [GlazeTheme] from the one of `material_ui`; any
+  /// other app sets it by itself:
+  ///
+  /// ```dart
+  /// GlazeTheme(
+  ///   data: isDark ? GlazeThemes.githubDark : GlazeThemes.githubLight,
+  ///   child: child,
+  /// )
+  /// ```
   static GlazeThemeData of(BuildContext context) {
-    final inherited = context.dependOnInheritedWidgetOfExactType<GlazeTheme>();
+    final inherited = maybeOf(context);
     if (inherited != null) {
-      return inherited.data;
-    }
-    if (context.findAncestorWidgetOfExactType<Theme>() != null) {
-      final theme = Theme.of(context);
-      final extension = theme.extension<GlazeThemeData>();
-      if (extension != null) {
-        return extension;
-      }
-      return theme.brightness == Brightness.light
-          ? GlazeThemes.light
-          : GlazeThemes.dark;
+      return inherited;
     }
     final brightness =
         MediaQuery.maybePlatformBrightnessOf(context) ?? Brightness.dark;
@@ -42,6 +41,10 @@ final class GlazeTheme extends InheritedTheme {
         ? GlazeThemes.light
         : GlazeThemes.dark;
   }
+
+  /// The data of the nearest [GlazeTheme], or `null` without one.
+  static GlazeThemeData? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<GlazeTheme>()?.data;
 
   @override
   bool updateShouldNotify(GlazeTheme oldWidget) => data != oldWidget.data;

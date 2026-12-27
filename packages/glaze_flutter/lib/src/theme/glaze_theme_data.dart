@@ -1,9 +1,9 @@
-/// Root `ThemeExtension` describing all colors, typography, and token styles
-/// used by `glaze_flutter`.
+/// Root theme describing all colors, typography, and token styles used by
+/// `glaze_flutter`.
 library;
 
+import 'package:flutter/widgets.dart';
 import 'package:glaze/glaze.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:theme_extensions_builder_annotation/theme_extensions_builder_annotation.dart';
 
 import 'bracket_palette.dart';
@@ -13,9 +13,11 @@ import 'token_styles.dart';
 part 'glaze_theme_data.g.theme.dart';
 
 /// Complete theme configuration for `glaze_flutter` widgets and span builders.
-@ThemeExtensions(buildContextExtension: false)
-class GlazeThemeData extends ThemeExtension<GlazeThemeData>
-    with _$GlazeThemeData {
+///
+/// `GlazeTheme` hands it to the widgets below. An app of `material_ui` puts it
+/// into its `ThemeData` with `GlazeThemeExtension` of `glaze_material`.
+@ThemeGen()
+class GlazeThemeData with _$GlazeThemeData {
   /// Creates a complete [GlazeThemeData].
   const GlazeThemeData({
     required this.brightness,
@@ -210,18 +212,23 @@ class GlazeThemeData extends ThemeExtension<GlazeThemeData>
     GlazeOverlayTheme? overlays,
     GlazeBlockTheme? block,
     GlazeBracketPalette? rainbowBrackets,
-  }) =>
-      // The generated method is declared to return the supertype.
-      super.copyWith(
-        brightness: brightness,
-        textStyle: textStyle,
-        backgroundColor: backgroundColor,
-        tokens: tokens,
-        gutter: gutter,
-        overlays: overlays,
-        block: block,
-        rainbowBrackets: rainbowBrackets,
-      ) as GlazeThemeData;
+  }) => super.copyWith(
+    brightness: brightness,
+    textStyle: textStyle,
+    backgroundColor: backgroundColor,
+    tokens: tokens,
+    gutter: gutter,
+    overlays: overlays,
+    block: block,
+    rainbowBrackets: rainbowBrackets,
+  );
+
+  /// Linearly interpolates between two themes.
+  static GlazeThemeData? lerp(
+    GlazeThemeData? a,
+    GlazeThemeData? b,
+    double t,
+  ) => _$GlazeThemeData.lerp(a, b, t);
 
   /// Returns a copy of this theme with [rainbowBrackets] replaced by
   /// [palette], allowing `null` to disable rainbow bracket coloring.
