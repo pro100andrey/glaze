@@ -175,6 +175,36 @@ void main() {
     }
   });
 
+  testWidgets('every builder sees the theme and the direction of the code', (
+    tester,
+  ) async {
+    final seen = <String, (GlazeThemeData, TextDirection)>{};
+    void see(String what, BuildContext context) =>
+        seen[what] = (GlazeTheme.of(context), Directionality.of(context));
+    await tester.pumpWidget(
+      _app(
+        Directionality(
+          textDirection: TextDirection.rtl,
+          child: GlazeCodeFieldShell(
+            theme: GlazeThemes.sepia,
+            softWrap: false,
+            fieldBuilder: (context, settings) {
+              see('field', context);
+              return _field(context, settings);
+            },
+            scrollbarBuilder:
+                (context, child, {required controller, required predicate}) {
+                  see('${controller.hashCode}', context);
+                  return child;
+                },
+          ),
+        ),
+      ),
+    );
+    expect(seen, hasLength(3));
+    expect(seen.values.toSet(), {(GlazeThemes.sepia, TextDirection.ltr)});
+  });
+
   testWidgets('themeOf gives the theme where nothing nearer does', (
     tester,
   ) async {
@@ -182,12 +212,10 @@ void main() {
     Widget shell({GlazeThemeData? own, GlazeEditingController? controller}) =>
         _app(
           GlazeCodeFieldShell(
-            fieldBuilder: (context, settings) => Builder(
-              builder: (context) {
-                inside = GlazeTheme.of(context);
-                return _field(context, settings);
-              },
-            ),
+            fieldBuilder: (context, settings) {
+              inside = GlazeTheme.of(context);
+              return _field(context, settings);
+            },
             themeOf: (_) => GlazeThemes.sepia,
             theme: own,
             controller: controller,

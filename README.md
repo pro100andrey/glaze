@@ -8,7 +8,8 @@ without regular expressions.
 | Package | What it is |
 | --- | --- |
 | [`glaze`](packages/glaze/README.md) | The engine in pure Dart, with no dependencies: tokens for a string, for a large file, or for text that is being edited |
-| [`glaze_flutter`](packages/glaze_flutter/README.md) | Flutter widgets on top of it: code blocks, a viewer for large files, a code editor, search, diffs, and themes |
+| [`glaze_flutter`](packages/glaze_flutter/README.md) | Flutter widgets on top of it: code blocks, a viewer for large files, search, diffs, and themes, without a design library |
+| [`glaze_material`](packages/glaze_material/README.md) | A code editor and Material theming, built on `material_ui` |
 
 Pure Dart:
 
@@ -32,7 +33,7 @@ This is a pub workspace. Run from the repository root:
 
 | Command | What it does |
 | --- | --- |
-| `flutter pub get` | resolves both packages |
+| `flutter pub get` | resolves all packages |
 | `dart run tool/xtask.dart check` | checks formatting, analyzes, and runs all tests |
 | `dart run tool/xtask.dart bench` | measures throughput and allocations |
 | `dart run tool/xtask.dart codegen` | regenerates the theme extensions |
@@ -40,6 +41,7 @@ This is a pub workspace. Run from the repository root:
 Rules of the code base:
 
 - `packages/glaze` has no runtime dependencies and does not import Flutter.
+- `packages/glaze_flutter/lib` imports no design library.
 - No `RegExp` in `packages/*/lib/`.
 - No shifts by 32 or more bits: the code also runs as JavaScript.
 - Every public member has a doc comment.

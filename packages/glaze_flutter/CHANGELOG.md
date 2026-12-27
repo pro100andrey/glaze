@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.4.0
+
+`glaze_flutter` no longer depends on `material_ui`: an app without Material does
+not take it along any more. What needs it is in the new package
+[`glaze_material`](https://pub.dev/packages/glaze_material).
+
+### Breaking
+
+- `GlazeCodeField` is in `glaze_material`.
+- `GlazeThemeData` is a plain class, not a `ThemeExtension`. Its `lerp` is
+  static: `GlazeThemeData.lerp(a, b, t)`.
+- `GlazeTheme.of` looks for a `GlazeTheme` and then at the brightness of the
+  platform, not at a `ThemeData`.
+- `GlazeCodeView` has selection handles and a menu only below a
+  `GlazeSelectionScope` or a `GlazeMaterial`.
+
+### Migration from 0.3.0
+
+An app of `material_ui`:
+
+1. Add `glaze_material`, and import `package:glaze_material/glaze_material.dart`
+   in place of `package:glaze_flutter/glaze_flutter.dart`, which it exports.
+2. Put the bridge into the app:
+   `MaterialApp(builder: (context, child) => GlazeMaterial(child: child!))`.
+   A part of the app with a `Theme` of its own needs its own `GlazeMaterial`.
+3. In `ThemeData.extensions`, write `GlazeThemeExtension(GlazeThemes.githubDark)`
+   for `GlazeThemes.githubDark`.
+4. For `Theme.of(context).extension<GlazeThemeData>()`, write
+   `GlazeMaterial.themeOf(context)`.
+
+An app of `package:flutter/material.dart`:
+
+1. Keep your `GlazeTheme`. New is that a `GlazeSelectionScope` whose builder
+   returns the `SelectionArea` of that library gives `GlazeCodeView` its handles
+   and its menu.
+2. For `GlazeCodeField`, give a `TextField` of that library to
+   `GlazeCodeFieldShell`, as the guide shows. Or add `glaze_material`, whose
+   field needs a `Material` and the localizations of `material_ui` above it, as
+   before.
+
+An app without Material changes nothing, unless it had `GlazeCodeField`: then it
+takes the step above.
+
+### Changes
+
+- `GlazeCodeFieldShell`: the code editor around the text field of any library.
+- `GlazeSelectionScope`: the selection region of any library for `GlazeCodeView`.
+- `GlazeThemeData.merge` and `GlazeTheme.maybeOf`.
+
 ## 0.3.0
 
 - `GlazeCodeView.diff`, `SliverGlazeCode.diff`, and `GlazeDiffAdapter`

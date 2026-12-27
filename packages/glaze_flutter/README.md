@@ -8,13 +8,14 @@ expressions.
 
 - **Large files.** `GlazeCodeView` builds and highlights visible lines only, so
   100,000 lines scroll like 100.
-- **Editor.** `GlazeCodeField` has line numbers, bracket completion and
-  matching, and keys for indent and comments.
+- **Editor.** Line numbers, bracket completion and matching, and keys for indent
+  and comments, around the text field of your design library.
 - **Live text.** Typing and streamed answers re-highlight only what changed.
 - **Search.** Matches in the text, next and previous, scroll to match.
 - **Diffs.** Line colors, two columns of line numbers, and `+` / `−` marks.
-- **Themes.** Eight presets, VS Code color themes, or yours as a
-  `ThemeExtension`.
+- **Themes.** Eight presets, VS Code color themes, or your own.
+- **No design library.** Only `package:flutter/widgets.dart`;
+  [`glaze_material`][glaze_material] adds Material.
 - **All platforms.** Android, iOS, web, Windows, macOS, and Linux.
 
 ## Getting started
@@ -27,7 +28,7 @@ Or in `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  glaze_flutter: ^0.3.0
+  glaze_flutter: ^0.4.0
 ```
 
 ```dart
@@ -46,7 +47,7 @@ const block = GlazeCodeBlock(
 | a short snippet in text | `GlazeText` |
 | a framed block with a copy button | `GlazeCodeBlock` |
 | a whole file | `GlazeCodeView`, or `SliverGlazeCode` in your scroll view |
-| code to edit | `GlazeCodeField` |
+| code to edit | `GlazeCodeField` of [`glaze_material`][glaze_material], or `GlazeCodeFieldShell` |
 | highlighting in your own `TextField` | `GlazeEditingController` |
 | text that arrives in chunks | `GlazeStreamController` |
 
@@ -96,32 +97,11 @@ void find() => search
 
 ![A code editor with line numbers, a marked bracket pair, and a wrapped line](https://raw.githubusercontent.com/pro100andrey/glaze/main/packages/glaze_flutter/doc/images/code_field.png)
 
-```dart
-import 'package:flutter/widgets.dart';
-import 'package:glaze_flutter/glaze_flutter.dart';
-
-final controller = GlazeEditingController(
-  text: 'void main() {\n  print("hi");\n}\n',
-  language: dartLanguage,
-);
-
-Widget editor() => GlazeCodeField(controller: controller, expands: true);
-```
-
-`controller.text` is the code; dispose the controller when you are done. It
-completes brackets and quotes, indents new lines, marks the matching bracket,
-and, in a long text, colors the lines around the visible ones. To know before
-you choose it:
-
-- Tab indents and Ctrl+/ (Cmd+/ on Apple) comments. To leave the field with the
-  keyboard, press Escape and then Tab.
-- Like a `TextField`, it needs a `Material` above it.
-- There is no `tabSize`, and no one-line field (`maxLines: 1`).
-- Your `inputFormatters` see a change before the typing formatter does.
-- Fields that share one controller color everything between what they show.
-
-In your own `TextField`, use the controller alone, or add the same
-[typing and line commands](doc/guide.md#your-own-textfield):
+With [`material_ui`][material_ui], take `GlazeCodeField` of
+[`glaze_material`][glaze_material]. With another library, give its text field to
+[`GlazeCodeFieldShell`](doc/guide.md#a-code-field-of-another-library), which is
+the same editor. Or use your own `TextField` with the controller alone, or with
+the [typing and line commands](doc/guide.md#your-own-textfield) as well:
 
 ```dart
 import 'package:glaze_flutter/glaze_flutter.dart';
@@ -170,40 +150,49 @@ marks, and apply intraline change overlays through `GlazeDiffAdapter`. You can
 still pass `dualLineNumbers`, `showDiffMarks`, and `lineDecorationOf` directly
 on `GlazeCodeView.highlighted` for custom diff models.
 
-## Themes
+## With Material, and without
 
-Without any setup the colors are light or dark like the `ThemeData` of
-[`material_ui`][material_ui], or like the platform if there is none. To choose a
-theme, add `material_ui` to your app and the theme to your `ThemeData`:
+The widgets need no design library, and look at none: not at the `ThemeData` of
+Material either.
 
-```dart
-import 'package:glaze_flutter/glaze_flutter.dart';
-import 'package:material_ui/material_ui.dart';
+| Your app has | Do this |
+| --- | --- |
+| [`material_ui`][material_ui] | add [`glaze_material`][glaze_material] and put `GlazeMaterial` into the `builder` of the app |
+| another library, such as `package:flutter/material.dart` | set a `GlazeTheme` and a `GlazeSelectionScope`, as below |
+| none | set a `GlazeTheme` if the presets do not suit |
 
-final theme = ThemeData(extensions: const [GlazeThemes.githubLight]);
-```
-
-The `ThemeData` of `package:flutter/material.dart` is another class, which the
-widgets do not see. In such an app, and in one without Material, set the theme
-with `GlazeTheme`. It also works for a part of the tree:
+`GlazeTheme` gives the colors. `GlazeSelectionScope` gives a `GlazeCodeView` the
+selection handles and the menu of your library; without one, text is selected
+with a pointer and copied with the keyboard, so a phone has no "Copy":
 
 ```dart
 import 'package:flutter/material.dart';
 import 'package:glaze_flutter/glaze_flutter.dart';
 
-Widget themed(BuildContext context, Widget child) => GlazeTheme(
-  data: Theme.of(context).brightness == Brightness.dark
-      ? GlazeThemes.githubDark
-      : GlazeThemes.githubLight,
-  child: child,
+Widget app(Widget home) => MaterialApp(
+  builder: (context, child) => GlazeTheme(
+    data: Theme.of(context).brightness == Brightness.dark
+        ? GlazeThemes.githubDark
+        : GlazeThemes.githubLight,
+    child: GlazeSelectionScope(
+      builder: (context, child) => SelectionArea(child: child),
+      child: child!,
+    ),
+  ),
+  home: home,
 );
 ```
+
+## Themes
+
+Without a `GlazeTheme` the colors are light or dark like the platform.
+`GlazeTheme` also works for a part of the tree, and `GlazeText`,
+`GlazeCodeBlock`, `GlazeCodeView`, `SliverGlazeCode`, and the code field have a
+`theme` parameter, too.
 
 Eight presets: `oneDark`, `githubDark`, `githubLight`, `vsCodeDark`,
 `vsCodeLight`, `sepia`, `highContrastDark`, and `highContrastLight`. `dark` and
 `light` stand for two of them, and `GlazeThemes.byName` lists all.
-`GlazeText`, `GlazeCodeBlock`, `GlazeCodeView`, `SliverGlazeCode`, and
-`GlazeCodeField` have a `theme` parameter, too.
 
 ![Sepia, two high-contrast presets, and an imported VS Code theme](https://raw.githubusercontent.com/pro100andrey/glaze/main/packages/glaze_flutter/doc/images/themes.png)
 
@@ -222,8 +211,9 @@ The [guide](doc/guide.md#your-own-theme) shows how to build your own.
 
 - [Guide](doc/guide.md): editing, token taps, tabs, themes, HTML, and behavior
   to know.
-- [Example](example/main.dart): an app with all of the above.
+- [Example](example/main.dart): an app with a viewer, a stream, and an editor.
 - [Issues](https://github.com/pro100andrey/glaze/issues): bugs and requests.
 
 [glaze]: https://pub.dev/packages/glaze
+[glaze_material]: https://pub.dev/packages/glaze_material
 [material_ui]: https://pub.dev/packages/material_ui

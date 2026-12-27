@@ -144,10 +144,12 @@ class GlazeCodeFieldShell extends StatefulWidget {
        ),
        assert(coloredLinesMargin > 0, 'coloredLinesMargin must be positive.');
 
-  /// Builds the text field.
+  /// Builds the text field, with a context in which [GlazeTheme.of] is the
+  /// theme of the code field.
   final GlazeTextFieldBuilder fieldBuilder;
 
-  /// Builds the two scrollbars. Without one they are plain [RawScrollbar]s.
+  /// Builds the two scrollbars, with such a context, too. Without one they are
+  /// plain [RawScrollbar]s.
   final GlazeScrollbarBuilder? scrollbarBuilder;
 
   /// Finds the theme of a field that has none, nor has its controller.
@@ -626,7 +628,6 @@ class _GlazeCodeFieldShellState extends State<GlazeCodeFieldShell> {
         fit: StackFit.passthrough,
         children: [
           _scrollbar(
-            context,
             theme,
             controller: _horizontal,
             predicate: defaultScrollNotificationPredicate,
@@ -660,7 +661,6 @@ class _GlazeCodeFieldShellState extends State<GlazeCodeFieldShell> {
   );
 
   Widget _scrollbar(
-    BuildContext context,
     GlazeThemeData theme, {
     required ScrollController controller,
     required ScrollNotificationPredicate predicate,
@@ -668,7 +668,14 @@ class _GlazeCodeFieldShellState extends State<GlazeCodeFieldShell> {
   }) {
     final builder = widget.scrollbarBuilder;
     return builder != null
-        ? builder(context, child, controller: controller, predicate: predicate)
+        ? Builder(
+            builder: (context) => builder(
+              context,
+              child,
+              controller: controller,
+              predicate: predicate,
+            ),
+          )
         : RawScrollbar(
             controller: controller,
             notificationPredicate: predicate,
@@ -701,35 +708,34 @@ class _GlazeCodeFieldShellState extends State<GlazeCodeFieldShell> {
         ? field
         : Semantics(label: widget.semanticLabel, child: field);
 
-    Widget field = KeyedSubtree(
-      key: _field,
-      child: widget.fieldBuilder(
-        context,
-        GlazeTextFieldSettings(
-          controller: _controller,
-          focusNode: _focus,
-          scrollController: _scroll,
-          undoController: widget.undoController,
-          style: style,
-          strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
-          cursorColor: cursor,
-          selectionColor: selection,
-          readOnly: widget.readOnly,
-          enabled: widget.enabled,
-          autofocus: widget.autofocus,
-          minLines: widget.minLines,
-          maxLines: widget.maxLines,
-          expands: widget.expands,
-          onChanged: widget.onChanged,
-          inputFormatters: [
-            ...?widget.inputFormatters,
-            _TypingGate(
-              GlazeTypingFormatter(_controller, indent: widget.indent),
-              () => _inCommand,
-            ),
-          ],
+    final settings = GlazeTextFieldSettings(
+      controller: _controller,
+      focusNode: _focus,
+      scrollController: _scroll,
+      undoController: widget.undoController,
+      style: style,
+      strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
+      cursorColor: cursor,
+      selectionColor: selection,
+      readOnly: widget.readOnly,
+      enabled: widget.enabled,
+      autofocus: widget.autofocus,
+      minLines: widget.minLines,
+      maxLines: widget.maxLines,
+      expands: widget.expands,
+      onChanged: widget.onChanged,
+      inputFormatters: [
+        ...?widget.inputFormatters,
+        _TypingGate(
+          GlazeTypingFormatter(_controller, indent: widget.indent),
+          () => _inCommand,
         ),
-      ),
+      ],
+    );
+    // In a Builder, the field finds the theme and the direction set below.
+    Widget field = Builder(
+      key: _field,
+      builder: (context) => widget.fieldBuilder(context, settings),
     );
     // The scrollbar of the field would be at the end of the widest line.
     field = ScrollConfiguration(
@@ -753,7 +759,6 @@ class _GlazeCodeFieldShellState extends State<GlazeCodeFieldShell> {
     }
 
     field = _scrollbar(
-      context,
       theme,
       controller: _scroll,
       predicate: _isVertical,

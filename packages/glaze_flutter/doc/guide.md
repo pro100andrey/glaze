@@ -36,13 +36,12 @@ style for each of the 31 token kinds, and `GlazeGutterTheme`,
 selection colors, and the frame of a code block.
 
 A widget takes its theme from the first of these that is set: its `theme`
-parameter, the nearest `GlazeTheme`, `ThemeData.extensions`, and then the
-`light` or `dark` preset, whichever matches the brightness of the `ThemeData` or
-of the platform. No `MaterialApp` is needed.
+parameter, the nearest `GlazeTheme`, and then the `light` or `dark` preset,
+whichever matches the brightness of the platform. The `ThemeData` of a design
+library is not among them: see the
+[README](../README.md#with-material-and-without).
 
-`ThemeData` is the one of `material_ui`. The widgets do not see that of
-`package:flutter/material.dart`, so such an app sets a `GlazeTheme`, as the
-[README](../README.md#themes) shows.
+`GlazeThemeData.lerp` blends two themes, for an animated change.
 
 `parseVsCodeTheme` follows `include` through `resolveInclude`, which gets a path
 and returns the text of that file. It throws a `FormatException` for a theme it
@@ -59,7 +58,7 @@ GlazeThemeData imported(Map<String, String> files) => parseVsCodeTheme(
 
 ## Your own TextField
 
-`GlazeCodeField` is made of parts that work with any `TextField`:
+The code field is made of parts that work with any `TextField`:
 `GlazeTypingFormatter` completes pairs and indents new lines,
 `indentSelection`, `outdentSelection`, and `toggleComment` change a
 `TextEditingValue`, and `GlazeEditingController.matchBrackets` marks the bracket
@@ -92,21 +91,51 @@ Widget editor(GlazeEditingController controller) => Shortcuts(
 );
 ```
 
-In `GlazeCodeField`, `shortcuts` replaces the keys. Without Tab among them, Tab
-moves the focus:
+## A code field of another library
+
+`GlazeCodeFieldShell` is the whole editor but for the text field, which you
+build from the settings it hands you. Give all of them on; the shell counts on
+each. This is one with `package:flutter/material.dart`:
 
 ```dart
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:glaze_flutter/glaze_flutter.dart';
 
-Widget editor() => GlazeCodeField(
-  language: dartLanguage,
-  shortcuts: {
-    for (final entry in GlazeCodeField.defaultShortcuts.entries)
-      if (entry.value is! GlazeIndentIntent) entry.key: entry.value,
-  },
+Widget editor(GlazeEditingController controller) => GlazeCodeFieldShell(
+  controller: controller,
+  fieldBuilder: (context, settings) => TextField(
+    controller: settings.controller,
+    focusNode: settings.focusNode,
+    scrollController: settings.scrollController,
+    undoController: settings.undoController,
+    decoration: null,
+    style: settings.style,
+    strutStyle: settings.strutStyle,
+    cursorColor: settings.cursorColor,
+    textDirection: TextDirection.ltr,
+    keyboardType: TextInputType.multiline,
+    textInputAction: TextInputAction.newline,
+    autocorrect: false,
+    enableSuggestions: false,
+    smartDashesType: SmartDashesType.disabled,
+    smartQuotesType: SmartQuotesType.disabled,
+    spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
+    autofillHints: null,
+    readOnly: settings.readOnly,
+    enabled: settings.enabled,
+    autofocus: settings.autofocus,
+    minLines: settings.minLines,
+    maxLines: settings.maxLines,
+    expands: settings.expands,
+    onChanged: settings.onChanged,
+    inputFormatters: settings.inputFormatters,
+  ),
 );
 ```
+
+`scrollbarBuilder` replaces the two scrollbars, which are plain ones otherwise.
+`shortcuts` replaces the keys; start from `GlazeCodeFieldShell.defaultShortcuts`
+to change a few. Without Tab among them, Tab moves the focus.
 
 `findGlazeBrackets` finds the pair at a position of a `Highlighter`, within
 2,000 lines.
@@ -220,8 +249,9 @@ Matches follow the text as it changes. In a snapshot of many lines,
 
 ## Selection
 
-`GlazeCodeView` has its own `SelectionArea`, and a selection may span lines that
-are not built. Pass `selectable: false` to turn it off.
+A selection in a `GlazeCodeView` may span lines that are not built. Pass
+`selectable: false` to turn selection off. Handles and a menu come from the
+`GlazeSelectionScope` above the view, or from `GlazeMaterial`.
 
 ## Behavior to know
 
@@ -229,9 +259,9 @@ are not built. Pass `selectable: false` to turn it off.
   its header cannot.
 - A `GlazeCodeBlock` with `maxHeight` scrolls vertically and virtualizes its
   rows once `virtualizeThreshold` is reached.
-- A `TextField`, and so `GlazeCodeField`, lays out its whole text after an edit.
+- A `TextField`, and so a code field, lays out its whole text after an edit.
   For a long file that is only read, use `GlazeCodeView`.
-- In a long text, `GlazeCodeField` shows one frame without colors after a jump
+- In a long text, a code field shows one frame without colors after a jump
   far away.
 - Without `softWrap`, a line of a long text that was not seen yet may wrap until
   it is scrolled into view.

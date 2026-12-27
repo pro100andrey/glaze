@@ -87,7 +87,8 @@ class _Bridge extends InheritedTheme {
   bool updateShouldNotify(_Bridge oldWidget) => appTheme != oldWidget.appTheme;
 
   // A dialog gets copies of the themes around the widget that opened it. The
-  // nearest GlazeTheme there may be one of the app, which is not to be marked.
+  // nearest GlazeTheme there may be one of the app, which is told apart by its
+  // data.
   @override
   Widget wrap(BuildContext context, Widget child) {
     final own = this.child;
